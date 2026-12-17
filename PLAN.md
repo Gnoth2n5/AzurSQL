@@ -154,22 +154,22 @@ Mỗi **Goal** có đầu ra chạy thật (`AzurSQL.exe`) và tiêu chí nghi�
 ### GOAL 2: Khung IDE Compact, Object Browser & SQL Window Đầy Đủ
 **Đầu ra độc lập (Definition of Done):** Sử dụng **AzurSQL** thay thế trọn vẹn công việc truy vấn, xem/sửa dữ liệu, xuất file và duyệt đối tượng DB hàng ngày thay cho SQL Window & Object Browser của PL/SQL Developer.
 
-- [ ] **Milestone 2.1: Khung Giao Diện IDE Compact & Phím Tắt Chuẩn**
-  - [ ] **Phase 2.1.1 — Workspace Shell:** Xây dựng giao diện compact (font 11–12px): Top Ribbon/Toolbar gọn, Resizable Left Sidebar (`Object Browser` + `Window List`), khu vực MDI Tabs trung tâm, Bottom Status Bar (Connection, Session ID, Tx Status, Elapsed time, Row count, Cursor Ln/Col).
-  - [ ] **Phase 2.1.2 — Global Shortcut Engine:** Hệ thống phím tắt tương thích PL/SQL Dev: `F8` Execute, `Shift+Esc` Break, `F5` Explain Plan, `F10` Commit, `Shift+F10` Rollback, `Ctrl+Tab` chuyển tab, `Ctrl+N` mở SQL Window mới.
-- [ ] **Milestone 2.2: Oracle SQL/PLSQL Lexical Splitter (`internal/sqlparse`)**
-  - [ ] **Phase 2.2.1 — Oracle Lexer:** Tokenizer xử lý đầy đủ `'a''b'`, alternative quoting `q'[...]'` / `q'(...)'` / `q'{...}'`, line comment `--`, block comment `/* ... */`, double-quoted identifier `"COL"`.
-  - [ ] **Phase 2.2.2 — Statement & Block Splitter (`F8` Auto-Select):** Phân tách chính xác nhiều câu SQL + khối PL/SQL lồng nhau (`DECLARE`/`BEGIN ... END;`, `CREATE [OR REPLACE] ... END;`, dấu `/` độc lập dòng). Nhận `(line, col)` của con trỏ → cắt đúng 1 statement đang trỏ (hoặc chạy toàn bộ vùng bôi đen nếu đang chọn text).
-- [ ] **Milestone 2.3: Streaming Query Executor & Custom Virtual Data Grid**
-  - [ ] **Phase 2.3.1 — Lazy Streaming Cursor Engine:** Giữ `*sql.Rows` cursor gắn với `tabID` (bảo vệ bằng mutex + dọn sạch khi đóng tab/chạy câu mới), chỉ fetch trang đầu (mặc định 100 dòng) kèm metadata cột. Hỗ trợ `FetchNextPage(tabID, n)`, `FetchAll(tabID)` (có giới hạn bảo vệ RAM + progress event), `CancelQuery(tabID)` (`Break`).
-  - [ ] **Phase 2.3.2 — Multi-Result Support:** Khi chạy nhiều câu SQL cùng lúc, tự sinh các sub-tab `Result 1`, `Result 2`, ... kèm tab `Output / Statistics` hiển thị số dòng ảnh hưởng & thời gian chạy từng câu.
-  - [ ] **Phase 2.3.3 — Custom Virtual Data Grid & LOB Viewer:** Ảo hóa hàng + cột (mượt 100,000+ dòng trên WebView2): chọn cell/range/column/row, copy Tab-delimited dán thẳng Excel, copy kèm header, lọc nhanh trên lưới (client-side filter), hiển thị `{NULL}` nhạt, và **LOB Modal** xem/sửa `CLOB`/`NCLOB`/`XML`/`JSON` (có format JSON/XML) hoặc tải `BLOB`.
-- [ ] **Milestone 2.4: Inline Data Editing (`FOR UPDATE` / `ROWID`) & Data Export**
-  - [ ] **Phase 2.4.1 — ROWID-Backed Inline Editor:** Tự nhận diện truy vấn có `ROWID` hoặc `FOR UPDATE` (hoặc mở từ *Edit Data*), nút ổ khóa `Edit` bật chế độ sửa ô, thêm dòng (`+`), xóa dòng (`-`), đánh dấu ô thay đổi, bấm `Post (✓)` chạy DML parameterized (`UPDATE/INSERT/DELETE WHERE ROWID = :rid`) nằm trong transaction hiện tại để người dùng chủ động `F10` Commit / `Shift+F10` Rollback.
-  - [ ] **Phase 2.4.2 — Export Engine:** Xuất kết quả (trang hiện tại hoặc streaming toàn cursor trực tiếp từ Go) ra **Excel `.xlsx`** (`github.com/xuri/excelize/v2`), **CSV**, và **SQL `INSERT INTO ...`** (escape chuẩn chuỗi, `TO_DATE`, `NULL`).
-- [ ] **Milestone 2.5: Object Browser Hoàn Chỉnh**
-  - [ ] **Phase 2.5.1 — Schema Tree & Filters:** Cây đối tượng lazy-load (`Tables`, `Views`, `Packages`, `Package Bodies`, `Procedures`, `Functions`, `Triggers`, `Types`, `Sequences`, `Synonyms`, `Indexes`, `DB Links`, `Jobs`), chọn Owner (`My Objects` / `All Objects` / schema cụ thể), ô lọc nhanh + Custom Browser Filters & Favorites.
-  - [ ] **Phase 2.5.2 — Sub-nodes & Context Menu:** Mở rộng Table xem `Columns` (data type, PK/Nullable), `Indexes`, `Constraints`, `Triggers`, `Referenced by`; chuột phải hỗ trợ `Query Data`, `Edit Data`, `Describe`, `View DDL` (`DBMS_METADATA.GET_DDL`), `Recompile`, `Drop` (có xác nhận), và kéo-thả tên bảng/cột vào Editor.
+- [x] **Milestone 2.1: Khung Giao Diện IDE Compact & Phím Tắt Chuẩn**
+  - [x] **Phase 2.1.1 — Workspace Shell:** Xây dựng giao diện compact (font 11–12px): Top Ribbon/Toolbar gọn, Resizable Left Sidebar (`Object Browser` + `Window List`), khu vực MDI Tabs trung tâm, Bottom Status Bar (Connection, Session ID, Tx Status, Elapsed time, Row count, Cursor Ln/Col).
+  - [x] **Phase 2.1.2 — Global Shortcut Engine:** Hệ thống phím tắt tương thích PL/SQL Dev: `F8` Execute, `Shift+Esc` Break, `F5` Explain Plan, `F10` Commit, `Shift+F10` Rollback, `Ctrl+Tab` chuyển tab, `Ctrl+N` mở SQL Window mới.
+- [x] **Milestone 2.2: Oracle SQL/PLSQL Lexical Splitter (`internal/sqlparse`)**
+  - [x] **Phase 2.2.1 — Oracle Lexer:** Tokenizer xử lý đầy đủ `'a''b'`, alternative quoting `q'[...]'` / `q'(...)'` / `q'{...}'`, line comment `--`, block comment `/* ... */`, double-quoted identifier `"COL"`.
+  - [x] **Phase 2.2.2 — Statement & Block Splitter (`F8` Auto-Select):** Phân tách chính xác nhiều câu SQL + khối PL/SQL lồng nhau (`DECLARE`/`BEGIN ... END;`, `CREATE [OR REPLACE] ... END;`, dấu `/` độc lập dòng). Nhận `(line, col)` của con trỏ → cắt đúng 1 statement đang trỏ (hoặc chạy toàn bộ vùng bôi đen nếu đang chọn text).
+- [x] **Milestone 2.3: Streaming Query Executor & Custom Virtual Data Grid**
+  - [x] **Phase 2.3.1 — Lazy Streaming Cursor Engine:** Giữ `*sql.Rows` cursor gắn với `tabID` (bảo vệ bằng mutex + dọn sạch khi đóng tab/chạy câu mới), chỉ fetch trang đầu (mặc định 100 dòng) kèm metadata cột. Hỗ trợ `FetchNextPage(tabID, n)`, `FetchAll(tabID)` (có giới hạn bảo vệ RAM + progress event), `CancelQuery(tabID)` (`Break`).
+  - [x] **Phase 2.3.2 — Multi-Result Support:** Khi chạy nhiều câu SQL cùng lúc, tự sinh các sub-tab `Result 1`, `Result 2`, ... kèm tab `Output / Statistics` hiển thị số dòng ảnh hưởng & thời gian chạy từng câu.
+  - [x] **Phase 2.3.3 — Custom Virtual Data Grid & LOB Viewer:** Ảo hóa hàng + cột (mượt 100,000+ dòng trên WebView2): chọn cell/range/column/row, copy Tab-delimited dán thẳng Excel, copy kèm header, lọc nhanh trên lưới (client-side filter), hiển thị `{NULL}` nhạt, và **LOB Modal** xem/sửa `CLOB`/`NCLOB`/`XML`/`JSON` (có format JSON/XML) hoặc tải `BLOB`.
+- [x] **Milestone 2.4: Inline Data Editing (`FOR UPDATE` / `ROWID`) & Data Export**
+  - [x] **Phase 2.4.1 — ROWID-Backed Inline Editor:** Tự nhận diện truy vấn có `ROWID` hoặc `FOR UPDATE` (hoặc mở từ *Edit Data*), nút ổ khóa `Edit` bật chế độ sửa ô, thêm dòng (`+`), xóa dòng (`-`), đánh dấu ô thay đổi, bấm `Post (✓)` chạy DML parameterized (`UPDATE/INSERT/DELETE WHERE ROWID = :rid`) nằm trong transaction hiện tại để người dùng chủ động `F10` Commit / `Shift+F10` Rollback.
+  - [x] **Phase 2.4.2 — Export Engine:** Xuất kết quả (trang hiện tại hoặc streaming toàn cursor trực tiếp từ Go) ra **Excel `.xlsx`** (`github.com/xuri/excelize/v2`), **CSV**, và **SQL `INSERT INTO ...`** (escape chuẩn chuỗi, `TO_DATE`, `NULL`).
+- [x] **Milestone 2.5: Object Browser Hoàn Chỉnh**
+  - [x] **Phase 2.5.1 — Schema Tree & Filters:** Cây đối tượng lazy-load (`Tables`, `Views`, `Packages`, `Package Bodies`, `Procedures`, `Functions`, `Triggers`, `Types`, `Sequences`, `Synonyms`, `Indexes`, `DB Links`, `Jobs`), chọn Owner (`My Objects` / `All Objects` / schema cụ thể), ô lọc nhanh + Custom Browser Filters & Favorites.
+  - [x] **Phase 2.5.2 — Sub-nodes & Context Menu:** Mở rộng Table xem `Columns` (data type, PK/Nullable), `Indexes`, `Constraints`, `Triggers`, `Referenced by`; chuột phải hỗ trợ `Query Data`, `Edit Data`, `Describe`, `View DDL` (`DBMS_METADATA.GET_DDL`), `Recompile`, `Drop` (có xác nhận), và kéo-thả tên bảng/cột vào Editor.
 
 ---
 
@@ -274,7 +274,7 @@ make build-win && file build/bin/AzurSQL.exe
 | Goal | Phạm vi chính | Trạng thái | Ghi chú / Cổng kiểm định |
 |---|---|---|---|
 | **Goal 1** | Portable Scaffold, `go-ora/v2`, TNS Parser, SessionManager, Connection UI | `Done` | Đã pass `go test -race`, `make build-win` (`AzurSQL.exe`) & 6/6 live smoke checks trên `WVN_LMS_QAS` |
-| **Goal 2** | IDE Shell Compact, `F8` Splitter, Streaming Grid, `ROWID` Edit, Export, Browser | `Pending` | Thay thế trọn vẹn SQL Window & Object Browser |
+| **Goal 2** | IDE Shell Compact, `F8` Splitter, Streaming Grid, `ROWID` Edit, Export, Browser | `Done` | Đã pass `go test -race`, `make build-win` (`35M`) & 3/3 live read-only checks trên `WVN_LMS_QAS` |
 | **Goal 3** | Program Window (Spec/Body), `ALL_ERRORS`, Diff QAS/PRD, Code Assistant | `Pending` | Compile Invalid Objects & Context IntelliSense |
 | **Goal 4** | Test Window, Bind Grid, `SYS_REFCURSOR`, `DBMS_OUTPUT`, Explain Plan `F5` | `Pending` | Tree Table + Cảnh báo Full Scan |
 | **Goal 5** | Parallel Quick Search, Session Monitor/Locks, Auto-Recovery, FTS5 History | `Pending` | Worker Pool + Recovery 20s |

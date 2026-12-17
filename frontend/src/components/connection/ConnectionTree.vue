@@ -132,9 +132,8 @@ async function handleLoadTNS() {
 
 <style scoped>
 .sidebar {
-  width: 245px;
-  min-width: 200px;
-  border-right: 1px solid var(--border-color);
+  width: 100%;
+  height: 100%;
   background: var(--bg-surface);
   display: flex;
   flex-direction: column;

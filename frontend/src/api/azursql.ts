@@ -99,11 +99,199 @@ interface ConnectionAPIBindings {
   ListTabSessions(): Promise<TabSessionInfo[]>
 }
 
+export interface ColumnMeta {
+  name: string
+  databaseType: string
+  nullable: boolean
+  isLob: boolean
+  isBinary: boolean
+  isRowId: boolean
+}
+
+export interface CellValue {
+  text: string
+  isNull: boolean
+  isLob: boolean
+  isBinary: boolean
+  byteLen?: number
+  rawBase64?: string
+}
+
+export interface EditableTarget {
+  owner: string
+  tableName: string
+  alias: string
+  hasRowId: boolean
+  isForUpdate: boolean
+}
+
+export interface ExecuteRequest {
+  tabId: string
+  sql: string
+  selectedText: string
+  cursorLine: number
+  cursorCol: number
+  autoSelect: boolean
+  pageSize: number
+}
+
+export interface QueryResultSet {
+  resultId: string
+  statement: string
+  kind: string
+  columns: ColumnMeta[]
+  rows: CellValue[][]
+  hasMore: boolean
+  totalFetched: number
+  rowsAffected: number
+  elapsedMs: number
+  message: string
+  error: string
+  editable?: EditableTarget
+  rowIdColIndex: number
+}
+
+export interface ExecuteBatchResponse {
+  results: QueryResultSet[]
+  totalElapsedMs: number
+  dirtyTx: boolean
+}
+
+export interface FetchPageResponse {
+  resultId: string
+  rows: CellValue[][]
+  hasMore: boolean
+  totalFetched: number
+  elapsedMs: number
+}
+
+export interface RowUpdate {
+  rowId: string
+  values: Record<string, string>
+  nulls: Record<string, boolean>
+}
+
+export interface RowInsert {
+  values: Record<string, string>
+  nulls: Record<string, boolean>
+}
+
+export interface InlineEditRequest {
+  owner: string
+  tableName: string
+  updates: RowUpdate[]
+  inserts: RowInsert[]
+  deletes: string[]
+}
+
+export interface InlineEditResult {
+  updated: number
+  inserted: number
+  deleted: number
+  dirtyTx: boolean
+  message: string
+}
+
+export interface ExportRequest {
+  filePath: string
+  format: 'xlsx' | 'csv' | 'sql'
+  tableName: string
+  resultId: string
+  streamAll: boolean
+  columns: ColumnMeta[]
+  rows: CellValue[][]
+}
+
+export interface ExportSummary {
+  filePath: string
+  format: string
+  rowCount: number
+}
+
+export interface ObjectItem {
+  owner: string
+  objectName: string
+  objectType: string
+  status: string
+}
+
+export interface ColumnDetail {
+  columnId: number
+  columnName: string
+  dataType: string
+  nullable: boolean
+  isPk: boolean
+  dataDefault: string
+}
+
+export interface IndexDetail {
+  indexName: string
+  uniqueness: string
+  columns: string
+  status: string
+}
+
+export interface ConstraintDetail {
+  constraintName: string
+  constraintType: string
+  columns: string
+  searchCond: string
+  status: string
+}
+
+export interface BrowserFavorite {
+  id: number
+  profileId: number
+  owner: string
+  objectType: string
+  objectName: string
+}
+
+export interface BrowserFilter {
+  id: number
+  name: string
+  ownerScope: string
+  namePattern: string
+  whereClause: string
+}
+
+interface QueryAPIBindings {
+  ExecuteSQL(req: ExecuteRequest): Promise<ExecuteBatchResponse>
+  FetchNextPage(resultId: string, pageSize: number): Promise<FetchPageResponse>
+  FetchAll(resultId: string, maxRows: number): Promise<FetchPageResponse>
+  CancelTab(tabId: string): Promise<void>
+  CloseTabCursors(tabId: string): Promise<void>
+  ApplyInlineEdits(tabId: string, req: InlineEditRequest): Promise<InlineEditResult>
+  ChooseExportPath(defaultName: string, format: string): Promise<string>
+  ExportResult(req: ExportRequest): Promise<ExportSummary>
+}
+
+interface BrowserAPIBindings {
+  ListOwners(tabId: string): Promise<string[]>
+  ListObjects(tabId: string, ownerScope: string, objectType: string, nameFilter: string): Promise<ObjectItem[]>
+  ListTableColumns(tabId: string, owner: string, tableName: string): Promise<ColumnDetail[]>
+  ListTableIndexes(tabId: string, owner: string, tableName: string): Promise<IndexDetail[]>
+  ListTableConstraints(tabId: string, owner: string, tableName: string): Promise<ConstraintDetail[]>
+  ListTableTriggers(tabId: string, owner: string, tableName: string): Promise<ObjectItem[]>
+  ListReferences(tabId: string, owner: string, objectName: string): Promise<ObjectItem[]>
+  GetObjectDDL(tabId: string, owner: string, objectType: string, objectName: string): Promise<string>
+  RecompileObject(tabId: string, owner: string, objectType: string, objectName: string): Promise<string>
+  DropObject(tabId: string, owner: string, objectType: string, objectName: string): Promise<void>
+  ListFavorites(profileId: number): Promise<BrowserFavorite[]>
+  AddFavorite(fav: BrowserFavorite): Promise<BrowserFavorite>
+  RemoveFavorite(profileId: number, owner: string, objectType: string, objectName: string): Promise<void>
+  ListFilters(): Promise<BrowserFilter[]>
+  SaveFilter(f: BrowserFilter): Promise<BrowserFilter>
+  DeleteFilter(id: number): Promise<void>
+}
+
 declare global {
   interface Window {
     go?: {
       app?: {
         ConnectionAPI?: ConnectionAPIBindings
+        QueryAPI?: QueryAPIBindings
+        BrowserAPI?: BrowserAPIBindings
       }
     }
     runtime?: {
@@ -116,6 +304,22 @@ function getConnAPI(): ConnectionAPIBindings {
   const api = window.go?.app?.ConnectionAPI
   if (!api) {
     throw new Error('Wails runtime is not attached. Launch inside AzurSQL.exe desktop shell.')
+  }
+  return api
+}
+
+function getQueryAPI(): QueryAPIBindings {
+  const api = window.go?.app?.QueryAPI
+  if (!api) {
+    throw new Error('QueryAPI unavailable outside Wails runtime.')
+  }
+  return api
+}
+
+function getBrowserAPI(): BrowserAPIBindings {
+  const api = window.go?.app?.BrowserAPI
+  if (!api) {
+    throw new Error('BrowserAPI unavailable outside Wails runtime.')
   }
   return api
 }
@@ -145,6 +349,49 @@ export const azurApi = {
   commitTab: (tabId: string): Promise<TabSessionInfo> => getConnAPI().CommitTab(tabId),
   rollbackTab: (tabId: string): Promise<TabSessionInfo> => getConnAPI().RollbackTab(tabId),
   listTabSessions: (): Promise<TabSessionInfo[]> => getConnAPI().ListTabSessions(),
+
+  // QueryAPI
+  executeSQL: (req: ExecuteRequest): Promise<ExecuteBatchResponse> => getQueryAPI().ExecuteSQL(req),
+  fetchNextPage: (resultId: string, pageSize = 100): Promise<FetchPageResponse> =>
+    getQueryAPI().FetchNextPage(resultId, pageSize),
+  fetchAll: (resultId: string, maxRows = 100000): Promise<FetchPageResponse> =>
+    getQueryAPI().FetchAll(resultId, maxRows),
+  cancelTab: (tabId: string): Promise<void> => getQueryAPI().CancelTab(tabId),
+  closeTabCursors: (tabId: string): Promise<void> => getQueryAPI().CloseTabCursors(tabId),
+  applyInlineEdits: (tabId: string, req: InlineEditRequest): Promise<InlineEditResult> =>
+    getQueryAPI().ApplyInlineEdits(tabId, req),
+  chooseExportPath: (defaultName: string, format: string): Promise<string> =>
+    getQueryAPI().ChooseExportPath(defaultName, format),
+  exportResult: (req: ExportRequest): Promise<ExportSummary> => getQueryAPI().ExportResult(req),
+
+  // BrowserAPI
+  listOwners: (tabId: string): Promise<string[]> => getBrowserAPI().ListOwners(tabId),
+  listObjects: (tabId: string, ownerScope: string, objectType: string, nameFilter: string): Promise<ObjectItem[]> =>
+    getBrowserAPI().ListObjects(tabId, ownerScope, objectType, nameFilter),
+  listTableColumns: (tabId: string, owner: string, tableName: string): Promise<ColumnDetail[]> =>
+    getBrowserAPI().ListTableColumns(tabId, owner, tableName),
+  listTableIndexes: (tabId: string, owner: string, tableName: string): Promise<IndexDetail[]> =>
+    getBrowserAPI().ListTableIndexes(tabId, owner, tableName),
+  listTableConstraints: (tabId: string, owner: string, tableName: string): Promise<ConstraintDetail[]> =>
+    getBrowserAPI().ListTableConstraints(tabId, owner, tableName),
+  listTableTriggers: (tabId: string, owner: string, tableName: string): Promise<ObjectItem[]> =>
+    getBrowserAPI().ListTableTriggers(tabId, owner, tableName),
+  listReferences: (tabId: string, owner: string, objectName: string): Promise<ObjectItem[]> =>
+    getBrowserAPI().ListReferences(tabId, owner, objectName),
+  getObjectDDL: (tabId: string, owner: string, objectType: string, objectName: string): Promise<string> =>
+    getBrowserAPI().GetObjectDDL(tabId, owner, objectType, objectName),
+  recompileObject: (tabId: string, owner: string, objectType: string, objectName: string): Promise<string> =>
+    getBrowserAPI().RecompileObject(tabId, owner, objectType, objectName),
+  dropObject: (tabId: string, owner: string, objectType: string, objectName: string): Promise<void> =>
+    getBrowserAPI().DropObject(tabId, owner, objectType, objectName),
+  listFavorites: (profileId: number): Promise<BrowserFavorite[]> => getBrowserAPI().ListFavorites(profileId),
+  addFavorite: (fav: BrowserFavorite): Promise<BrowserFavorite> => getBrowserAPI().AddFavorite(fav),
+  removeFavorite: (profileId: number, owner: string, objectType: string, objectName: string): Promise<void> =>
+    getBrowserAPI().RemoveFavorite(profileId, owner, objectType, objectName),
+  listFilters: (): Promise<BrowserFilter[]> => getBrowserAPI().ListFilters(),
+  saveFilter: (f: BrowserFilter): Promise<BrowserFilter> => getBrowserAPI().SaveFilter(f),
+  deleteFilter: (id: number): Promise<void> => getBrowserAPI().DeleteFilter(id),
+
   onEvent: (name: string, cb: (...args: unknown[]) => void): (() => void) => {
     if (window.runtime?.EventsOn) {
       return window.runtime.EventsOn(name, cb)

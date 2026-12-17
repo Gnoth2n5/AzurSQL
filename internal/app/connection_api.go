@@ -37,11 +37,12 @@ type TNSDiscovery struct {
 // ConnectionAPI is the Wails-bound facade for connection profiles, TNS discovery,
 // settings, and stateful tab Oracle sessions.
 type ConnectionAPI struct {
-	ctx      context.Context
-	paths    config.Paths
-	repo     *storage.ConnectionRepo
-	driver   oracle.Driver
-	sessions *oracle.SessionManager
+	ctx             context.Context
+	paths           config.Paths
+	repo            *storage.ConnectionRepo
+	driver          oracle.Driver
+	sessions        *oracle.SessionManager
+	onTabDisconnect func(tabID string)
 }
 
 func NewConnectionAPI(
@@ -252,7 +253,14 @@ func (a *ConnectionAPI) SwitchTabConnection(tabID string, profileID int64, passw
 	return a.ConnectTab(tabID, p, passwordOverride)
 }
 
+func (a *ConnectionAPI) SetOnTabDisconnect(fn func(tabID string)) {
+	a.onTabDisconnect = fn
+}
+
 func (a *ConnectionAPI) DisconnectTab(tabID string) error {
+	if a.onTabDisconnect != nil {
+		a.onTabDisconnect(tabID)
+	}
 	return a.sessions.DisconnectTab(tabID)
 }
 

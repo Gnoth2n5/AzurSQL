@@ -116,3 +116,49 @@ func TestSettingsPersistence(t *testing.T) {
 		t.Fatalf("settings mismatch: %+v", loaded)
 	}
 }
+
+func TestBrowserFavoritesAndFilters(t *testing.T) {
+	repo, cleanup := newTestRepo(t)
+	defer cleanup()
+	brepo := NewBrowserRepo(repo.db)
+
+	fav, err := brepo.AddFavorite(BrowserFavorite{
+		ProfileID:  1,
+		Owner:      "lms6v1",
+		ObjectType: "table",
+		ObjectName: "ppsfcdata",
+	})
+	if err != nil || fav.ID == 0 {
+		t.Fatalf("AddFavorite failed: fav=%+v err=%v", fav, err)
+	}
+	// Duplicate insert should be idempotent.
+	if _, err := brepo.AddFavorite(fav); err != nil {
+		t.Fatalf("duplicate AddFavorite failed: %v", err)
+	}
+	favs, err := brepo.ListFavorites(1)
+	if err != nil || len(favs) != 1 || favs[0].ObjectName != "PPSFCDATA" {
+		t.Fatalf("unexpected favorites: %+v err=%v", favs, err)
+	}
+	if err := brepo.RemoveFavorite(1, "LMS6V1", "TABLE", "PPSFCDATA"); err != nil {
+		t.Fatalf("RemoveFavorite: %v", err)
+	}
+	if favs, _ := brepo.ListFavorites(1); len(favs) != 0 {
+		t.Fatalf("expected 0 favorites after remove, got %d", len(favs))
+	}
+
+	flt, err := brepo.SaveFilter(BrowserFilter{
+		Name:        "SFC Tables",
+		OwnerScope:  "LMS6V1",
+		NamePattern: "PPSFC%",
+	})
+	if err != nil || flt.ID == 0 {
+		t.Fatalf("SaveFilter failed: %v", err)
+	}
+	flts, err := brepo.ListFilters()
+	if err != nil || len(flts) != 1 || flts[0].NamePattern != "PPSFC%" {
+		t.Fatalf("ListFilters mismatch: %+v err=%v", flts, err)
+	}
+	if err := brepo.DeleteFilter(flt.ID); err != nil {
+		t.Fatalf("DeleteFilter failed: %v", err)
+	}
+}

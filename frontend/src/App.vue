@@ -1,13 +1,60 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useConnectionStore } from './stores/connectionStore'
+import { useWorkspaceStore } from './stores/workspaceStore'
 import ConnectionTree from './components/connection/ConnectionTree.vue'
 import LogonModal from './components/connection/LogonModal.vue'
+import ObjectBrowser from './components/shell/ObjectBrowser.vue'
+import WindowList from './components/shell/WindowList.vue'
+import SqlWindow from './components/windows/SqlWindow.vue'
 
 const store = useConnectionStore()
+const workspace = useWorkspaceStore()
+
+const leftPanel = ref<'objects' | 'connections' | 'windows'>('objects')
+const sidebarWidth = ref(250)
+
+function onResizeSidebar(e: MouseEvent) {
+  e.preventDefault()
+  const startX = e.clientX
+  const startW = sidebarWidth.value
+  const onMove = (mv: MouseEvent) => {
+    sidebarWidth.value = Math.min(460, Math.max(180, startW + (mv.clientX - startX)))
+  }
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+  }
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
+}
+
+function handleNewTab() {
+  const prevSession = store.activeTab?.session
+  const created = store.createSqlTab(false)
+  if (prevSession?.profileId) {
+    store.switchActiveTabProfile(prevSession.profileId).catch(() => {})
+  }
+  return created
+}
+
+function handleCloseTab(tabId: string) {
+  workspace.removeTabState(tabId)
+  store.closeTab(tabId)
+}
 
 function onKeyDown(e: KeyboardEvent) {
-  if (e.key === 'F10' && !e.shiftKey) {
+  if (e.key === 'F8') {
+    e.preventDefault()
+    if (store.activeTabId) {
+      workspace.executeTab(store.activeTabId)
+    }
+  } else if (e.key === 'Escape' && e.shiftKey) {
+    e.preventDefault()
+    if (store.activeTabId) {
+      workspace.cancelTab(store.activeTabId)
+    }
+  } else if (e.key === 'F10' && !e.shiftKey) {
     e.preventDefault()
     if (store.activeTab?.session?.dirtyTx) {
       store.commitActiveTab()
@@ -19,7 +66,14 @@ function onKeyDown(e: KeyboardEvent) {
     }
   } else if (e.ctrlKey && e.key.toLowerCase() === 'n') {
     e.preventDefault()
-    store.createSqlTab(false)
+    handleNewTab()
+  } else if (e.ctrlKey && e.key === 'Tab') {
+    e.preventDefault()
+    const idx = store.tabs.findIndex((t) => t.tabId === store.activeTabId)
+    if (idx >= 0 && store.tabs.length > 1) {
+      const nextIdx = (idx + (e.shiftKey ? store.tabs.length - 1 : 1)) % store.tabs.length
+      store.activeTabId = store.tabs[nextIdx].tabId
+    }
   }
 }
 
@@ -43,6 +97,15 @@ function onPinConnection(ev: Event) {
     store.switchActiveTabProfile(id)
   }
 }
+
+const activeWs = computed(() => (store.activeTabId ? workspace.ensureTabState(store.activeTabId) : null))
+const activeGridRowCount = computed(() => {
+  const ws = activeWs.value
+  if (!ws || ws.activeResultIdx < 0) return null
+  const r = ws.results[ws.activeResultIdx]
+  if (!r || !r.columns?.length) return null
+  return `${r.rows.length}${r.hasMore ? '+' : ''} rows`
+})
 </script>
 
 <template>
@@ -51,18 +114,34 @@ function onPinConnection(ev: Event) {
     <header class="top-toolbar">
       <div class="brand mono">AzurSQL</div>
       <button class="primary" @click="store.openLogonModal(null)">Logon...</button>
-      <button @click="store.createSqlTab(false)">New Tab (Ctrl+N)</button>
+      <button @click="handleNewTab">New SQL (Ctrl+N)</button>
 
       <div class="divider"></div>
 
-      <label class="tb-lbl">Session Mode:</label>
+      <button
+        :disabled="!activeWs || activeWs.running || store.activeTab?.session?.status !== 'connected'"
+        @click="store.activeTabId && workspace.executeTab(store.activeTabId)"
+        title="Execute statement at cursor (F8)"
+      >
+        Execute (F8)
+      </button>
+      <button
+        class="danger"
+        :disabled="!activeWs?.running"
+        @click="store.activeTabId && workspace.cancelTab(store.activeTabId)"
+        title="Break running query (Shift+Esc)"
+      >
+        Break
+      </button>
+
+      <div class="divider"></div>
+
+      <label class="tb-lbl">Mode:</label>
       <select :value="store.settings.sessionMode" @change="onChangeSessionMode">
         <option value="multi">Multi Session</option>
         <option value="dual">Dual Session</option>
         <option value="single">Single Session</option>
       </select>
-
-      <div class="divider"></div>
 
       <button
         :disabled="!store.activeTab?.session?.dirtyTx"
@@ -76,7 +155,7 @@ function onPinConnection(ev: Event) {
         @click="store.rollbackActiveTab"
         title="Rollback transaction (Shift+F10)"
       >
-        Rollback (Shift+F10)
+        Rollback
       </button>
 
       <div class="spacer"></div>
@@ -88,7 +167,23 @@ function onPinConnection(ev: Event) {
 
     <!-- Main Split Workspace -->
     <div class="workspace-main">
-      <ConnectionTree />
+      <!-- Left Resizable Sidebar: Object Browser | Connections | Window List -->
+      <div class="left-sidebar" :style="{ width: sidebarWidth + 'px' }">
+        <div class="sb-switcher">
+          <button :class="{ active: leftPanel === 'objects' }" @click="leftPanel = 'objects'">Objects</button>
+          <button :class="{ active: leftPanel === 'connections' }" @click="leftPanel = 'connections'">Connections</button>
+          <button :class="{ active: leftPanel === 'windows' }" @click="leftPanel = 'windows'">
+            Windows ({{ store.tabs.length }})
+          </button>
+        </div>
+        <div class="sb-body">
+          <ObjectBrowser v-if="leftPanel === 'objects'" />
+          <ConnectionTree v-else-if="leftPanel === 'connections'" />
+          <WindowList v-else />
+        </div>
+      </div>
+
+      <div class="v-splitter" @mousedown="onResizeSidebar"></div>
 
       <section class="center-pane">
         <!-- MDI Tab Strip -->
@@ -103,24 +198,18 @@ function onPinConnection(ev: Event) {
             ]"
             @click="store.activeTabId = tab.tabId"
           >
-            <span
-              class="dot"
-              :class="tab.session ? 'st-' + tab.session.status : 'st-none'"
-            ></span>
+            <span class="dot" :class="tab.session ? 'st-' + tab.session.status : 'st-none'"></span>
             <span>{{ tab.title }}</span>
             <span v-if="tab.session?.dirtyTx" class="dirty-mark">*</span>
-            <button class="tab-close" @click.stop="store.closeTab(tab.tabId)">×</button>
+            <button class="tab-close" @click.stop="handleCloseTab(tab.tabId)">×</button>
           </div>
         </div>
 
-        <!-- Per-Tab Connection Header & Disconnect Guard -->
+        <!-- Per-Tab Connection Pinning Bar -->
         <div v-if="store.activeTab" class="tab-bar-sub">
-          <span class="sub-lbl">Tab Connection Pin:</span>
-          <select
-            :value="store.activeTab.session?.profileId ?? 0"
-            @change="onPinConnection"
-          >
-            <option :value="0">-- Select saved profile or click Logon --</option>
+          <span class="sub-lbl">Tab Connection:</span>
+          <select :value="store.activeTab.session?.profileId ?? 0" @change="onPinConnection">
+            <option :value="0">-- Select saved connection or Logon --</option>
             <option v-for="c in store.connections" :key="c.id" :value="c.id">
               [{{ c.envTag }}] {{ c.name }} ({{ c.username }})
             </option>
@@ -131,18 +220,14 @@ function onPinConnection(ev: Event) {
               {{ store.activeTab.session.envTag }}
             </span>
             <span class="mono">
-              {{ store.activeTab.session.username }}@{{ store.activeTab.session.database }}
-              (SID: {{ store.activeTab.session.sid }})
+              {{ store.activeTab.session.username }}@{{ store.activeTab.session.database }} (SID {{ store.activeTab.session.sid }})
             </span>
           </template>
         </div>
 
-        <div
-          v-if="store.activeTab?.session?.status === 'disconnected'"
-          class="disconnect-banner"
-        >
+        <div v-if="store.activeTab?.session?.status === 'disconnected'" class="disconnect-banner">
           <span>
-            Session disconnected safely ({{ store.activeTab.session.lastError }}). No application crash.
+            Session disconnected safely ({{ store.activeTab.session.lastError }}).
           </span>
           <button class="primary" @click="store.reconnectActiveTab">Reconnect Tab</button>
         </div>
@@ -152,44 +237,14 @@ function onPinConnection(ev: Event) {
           <button @click="store.lastBannerError = ''">Dismiss</button>
         </div>
 
-        <!-- Workspace Body (Goal 1 Foundation View; Goal 2 adds Monaco + Virtual Grid here) -->
+        <!-- SQL Window Body -->
         <div class="tab-content">
-          <div class="foundation-card">
-            <h3>AzurSQL — Goal 1 Foundation Ready</h3>
-            <p>
-              Portable Windows x64 architecture (Zero-CGO: <b>go-ora/v2</b> + <b>modernc.org/sqlite</b> + <b>Windows DPAPI</b>).
-            </p>
-            <table class="kv-table mono">
-              <tbody>
-                <tr>
-                  <td>Data Directory</td>
-                  <td>{{ store.appInfo?.dataDir || '(Browser preview - launch AzurSQL.exe)' }}</td>
-                </tr>
-                <tr>
-                  <td>SQLite Database</td>
-                  <td>{{ store.appInfo?.dbPath || 'data/azursql.db' }}</td>
-                </tr>
-                <tr>
-                  <td>Active TNS File</td>
-                  <td>{{ store.tnsDiscovery.activeFile || 'None loaded' }} ({{ store.tnsEntries.length }} aliases)</td>
-                </tr>
-                <tr>
-                  <td>Session Mode</td>
-                  <td>{{ store.settings.sessionMode }} (Keep-Alive: {{ store.settings.keepAliveSeconds }}s)</td>
-                </tr>
-                <tr>
-                  <td>Tab Status</td>
-                  <td>
-                    <template v-if="store.activeTab?.session">
-                      {{ store.activeTab.session.status }} | SID={{ store.activeTab.session.sid }} |
-                      DirtyTx={{ store.activeTab.session.dirtyTx }}
-                    </template>
-                    <template v-else>Not connected (double-click a profile or click Logon...)</template>
-                  </td>
-                </tr>
-              </tbody>
-            </table>
-          </div>
+          <SqlWindow
+            v-for="tab in store.tabs"
+            v-show="tab.tabId === store.activeTabId"
+            :key="tab.tabId"
+            :tab-id="tab.tabId"
+          />
         </div>
       </section>
     </div>
@@ -205,14 +260,26 @@ function onPinConnection(ev: Event) {
         </span>
         <span class="sb-sep">|</span>
         <span>Tx: {{ store.activeTab.session.dirtyTx ? 'Uncommitted (F10)' : 'Clean' }}</span>
-        <span class="sb-sep">|</span>
-        <span>Status: {{ store.activeTab.session.status }}</span>
       </template>
       <template v-else>
         <span>Disconnected — Ready</span>
       </template>
-      <div class="spacer"></div>
-      <span class="mono">{{ store.appInfo?.version || '0.1.0-g01' }}</span>
+
+      <template v-if="activeWs">
+        <span class="sb-sep">|</span>
+        <span class="mono">{{ activeWs.totalElapsedMs }} ms</span>
+        <template v-if="activeGridRowCount">
+          <span class="sb-sep">|</span>
+          <span class="mono">{{ activeGridRowCount }}</span>
+        </template>
+        <div class="spacer"></div>
+        <span class="mono">Ln {{ activeWs.cursorLine }}, Col {{ activeWs.cursorCol }}</span>
+      </template>
+      <template v-else>
+        <div class="spacer"></div>
+      </template>
+      <span class="sb-sep">|</span>
+      <span class="mono">{{ store.appInfo?.version || '0.2.0-g02' }}</span>
     </footer>
 
     <LogonModal />
@@ -257,6 +324,46 @@ function onPinConnection(ev: Event) {
   flex: 1;
   min-height: 0;
   display: flex;
+}
+.left-sidebar {
+  min-width: 180px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+}
+.sb-switcher {
+  display: flex;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border-color);
+}
+.sb-switcher button {
+  flex: 1;
+  height: 24px;
+  border: none;
+  border-right: 1px solid var(--border-color);
+  background: var(--bg-chrome);
+  border-radius: 0;
+  font-size: 11px;
+}
+.sb-switcher button:last-child {
+  border-right: none;
+}
+.sb-switcher button.active {
+  background: var(--bg-surface);
+  font-weight: 600;
+  border-bottom: 2px solid var(--accent);
+}
+.sb-body {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+}
+.v-splitter {
+  width: 4px;
+  background: var(--bg-chrome);
+  border-left: 1px solid var(--border-color);
+  border-right: 1px solid var(--border-color);
+  cursor: col-resize;
 }
 .center-pane {
   flex: 1;
@@ -330,7 +437,7 @@ function onPinConnection(ev: Event) {
   font-size: 12px;
 }
 .tab-bar-sub {
-  padding: 4px 8px;
+  padding: 3px 8px;
   background: var(--bg-subtle);
   border-bottom: 1px solid var(--border-color);
   display: flex;
@@ -352,37 +459,8 @@ function onPinConnection(ev: Event) {
 }
 .tab-content {
   flex: 1;
-  padding: 12px;
-  overflow: auto;
-}
-.foundation-card {
-  max-width: 720px;
-  padding: 12px 14px;
-  border: 1px solid var(--border-color);
-  background: var(--bg-chrome);
-}
-.foundation-card h3 {
-  margin: 0 0 6px;
-  font-size: 13px;
-}
-.foundation-card p {
-  margin: 0 0 10px;
-  color: var(--text-muted);
-}
-.kv-table {
-  width: 100%;
-  border-collapse: collapse;
-  background: var(--bg-surface);
-}
-.kv-table td {
-  border: 1px solid var(--border-color);
-  padding: 4px 8px;
-  font-size: 11px;
-}
-.kv-table td:first-child {
-  width: 150px;
-  color: var(--text-muted);
-  background: var(--bg-subtle);
+  min-height: 0;
+  overflow: hidden;
 }
 .status-bar {
   height: 22px;

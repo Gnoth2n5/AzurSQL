@@ -10,6 +10,7 @@ import (
 	"azursql/internal/config"
 	"azursql/internal/crypto"
 	"azursql/internal/oracle"
+	"azursql/internal/services"
 	"azursql/internal/storage"
 
 	"github.com/wailsapp/wails/v2"
@@ -38,6 +39,7 @@ func main() {
 	defer db.Close()
 
 	repo := storage.NewConnectionRepo(db, prot)
+	browserRepo := storage.NewBrowserRepo(db)
 	settings, err := repo.GetSettings()
 	if err != nil {
 		settings = config.DefaultSettings()
@@ -49,7 +51,16 @@ func main() {
 	sessMgr.SetMode(oracle.SessionMode(settings.SessionMode))
 	sessMgr.SetKeepAlive(time.Duration(settings.KeepAliveSeconds) * time.Second)
 
+	querySvc := services.NewQueryService(sessMgr, emitter)
+	browserSvc := services.NewBrowserService(sessMgr)
+
 	connAPI := app.NewConnectionAPI(paths, repo, drv, sessMgr)
+	connAPI.SetOnTabDisconnect(func(tabID string) {
+		querySvc.CancelTab(tabID)
+		querySvc.CloseTabCursors(tabID)
+	})
+	queryAPI := app.NewQueryAPI(querySvc)
+	browserAPI := app.NewBrowserAPI(browserSvc, browserRepo)
 
 	if err := wails.Run(&options.App{
 		Title:     "AzurSQL",
@@ -63,6 +74,8 @@ func main() {
 		OnStartup: func(ctx context.Context) {
 			emitter.SetContext(ctx)
 			connAPI.SetContext(ctx)
+			queryAPI.SetContext(ctx)
+			browserAPI.SetContext(ctx)
 			sessMgr.Start()
 		},
 		OnShutdown: func(ctx context.Context) {
@@ -70,6 +83,8 @@ func main() {
 		},
 		Bind: []interface{}{
 			connAPI,
+			queryAPI,
+			browserAPI,
 		},
 	}); err != nil {
 		log.Fatalf("wails run error: %v", err)

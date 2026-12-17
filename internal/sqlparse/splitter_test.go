@@ -1,0 +1,95 @@
+package sqlparse
+
+import (
+	"strings"
+	"testing"
+)
+
+func TestSplitQuotesCommentsAndMultipleStatements(t *testing.T) {
+	src := `
+-- Comment with ; and BEGIN
+SELECT 'a;b''c', q'[hello;world]', "COL;X" FROM DUAL;
+/* Block comment
+   with ; and END; */
+SELECT 2 FROM DUAL;
+`
+	stmts := Split(src)
+	if len(stmts) != 2 {
+		t.Fatalf("expected 2 statements, got %d: %+v", len(stmts), stmts)
+	}
+	if stmts[0].Kind != KindQuery || !strings.Contains(stmts[0].Trimmed, "q'[hello;world]'") {
+		t.Fatalf("unexpected stmt[0]: %+v", stmts[0])
+	}
+	if stmts[1].Trimmed != "SELECT 2 FROM DUAL" {
+		t.Fatalf("unexpected stmt[1]: %q", stmts[1].Trimmed)
+	}
+}
+
+func TestSplitNestedPLSQLAndSlashTerminator(t *testing.T) {
+	src := `
+DECLARE
+  v_x NUMBER := 0;
+BEGIN
+  IF v_x = 0 THEN
+    FOR r IN (SELECT 1 n FROM DUAL) LOOP
+      v_x := r.n;
+    END LOOP;
+  END IF;
+END;
+/
+
+CREATE OR REPLACE PACKAGE BODY pkg_test AS
+  PROCEDURE p1 IS
+  BEGIN
+    NULL;
+  END p1;
+END pkg_test;
+/
+
+UPDATE emp SET sal = sal + 1 WHERE empno = 1;
+`
+	stmts := Split(src)
+	if len(stmts) != 3 {
+		t.Fatalf("expected 3 statements, got %d: %+v", len(stmts), stmts)
+	}
+	if stmts[0].Kind != KindPLSQL || !strings.HasSuffix(stmts[0].Trimmed, "END;") {
+		t.Fatalf("stmt[0] should be full DECLARE..END; block, got: %+v", stmts[0])
+	}
+	if stmts[1].Kind != KindPLSQL || !strings.Contains(stmts[1].Trimmed, "PROCEDURE p1") {
+		t.Fatalf("stmt[1] should be full PACKAGE BODY, got: %+v", stmts[1])
+	}
+	if stmts[2].Kind != KindDML {
+		t.Fatalf("stmt[2] should be DML, got %s", stmts[2].Kind)
+	}
+}
+
+func TestStatementAtCursorF8(t *testing.T) {
+	src := "SELECT 1 FROM DUAL;\n\nSELECT 2\n  FROM DUAL;\n"
+	st1, ok := StatementAtCursor(src, 1, 8)
+	if !ok || st1.Trimmed != "SELECT 1 FROM DUAL" {
+		t.Fatalf("expected stmt 1 at line 1 col 8, got %+v", st1)
+	}
+	// Trailing after ';' on line 1 should still select stmt 1
+	st1Trail, ok := StatementAtCursor(src, 1, 20)
+	if !ok || st1Trail.Trimmed != "SELECT 1 FROM DUAL" {
+		t.Fatalf("expected stmt 1 at end of line 1, got %+v", st1Trail)
+	}
+	// Inside line 4 should select stmt 2
+	st2, ok := StatementAtCursor(src, 4, 5)
+	if !ok || !strings.Contains(st2.Trimmed, "SELECT 2") {
+		t.Fatalf("expected stmt 2 at line 4, got %+v", st2)
+	}
+}
+
+func TestDetectEditableTable(t *testing.T) {
+	et, ok := DetectEditableTable("SELECT t.*, t.rowid FROM lms6v1.ppsfcdata t WHERE ROWNUM <= 10")
+	if !ok || et.Owner != "LMS6V1" || et.TableName != "PPSFCDATA" || !et.HasRowID {
+		t.Fatalf("expected editable target, got ok=%v %+v", ok, et)
+	}
+	if _, ok := DetectEditableTable("SELECT a.rowid FROM a JOIN b ON a.id = b.id"); ok {
+		t.Fatalf("JOIN query must not be editable")
+	}
+	if _, ok := DetectEditableTable("SELECT * FROM emp"); ok {
+		t.Fatalf("query without ROWID or FOR UPDATE must not be editable")
+	}
+}

@@ -1,0 +1,236 @@
+package services
+
+import (
+	"bufio"
+	"context"
+	"encoding/csv"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+
+	"github.com/xuri/excelize/v2"
+)
+
+type ExportRequest struct {
+	FilePath  string       `json:"filePath"`
+	Format    string       `json:"format"` // xlsx | csv | sql
+	TableName string       `json:"tableName"`
+	ResultID  string       `json:"resultId"`
+	StreamAll bool         `json:"streamAll"`
+	Columns   []ColumnMeta `json:"columns"`
+	Rows      [][]CellValue `json:"rows"`
+}
+
+type ExportSummary struct {
+	FilePath string `json:"filePath"`
+	Format   string `json:"format"`
+	RowCount int    `json:"rowCount"`
+}
+
+// ExportResult exports the loaded rows (and optionally streams any remaining cursor rows)
+// directly to Excel (.xlsx), CSV (UTF-8 BOM), or SQL INSERT script.
+func (q *QueryService) ExportResult(ctx context.Context, req ExportRequest) (ExportSummary, error) {
+	if strings.TrimSpace(req.FilePath) == "" {
+		return ExportSummary{}, errors.New("filePath is required")
+	}
+	if len(req.Columns) == 0 {
+		return ExportSummary{}, errors.New("no columns to export")
+	}
+	fmtLower := strings.ToLower(strings.TrimSpace(req.Format))
+	if fmtLower == "" {
+		fmtLower = "xlsx"
+	}
+
+	// Row source: start with loaded rows in memory, then optionally stream remaining cursor rows.
+	var ac *activeCursor
+	if req.StreamAll && req.ResultID != "" {
+		if c, err := q.getCursor(req.ResultID); err == nil {
+			ac = c
+		}
+	}
+
+	iterRows := func(emit func([]CellValue) error) (int, error) {
+		count := 0
+		for _, r := range req.Rows {
+			if ctx.Err() != nil {
+				return count, ctx.Err()
+			}
+			if err := emit(r); err != nil {
+				return count, err
+			}
+			count++
+		}
+		if ac != nil {
+			for {
+				if ctx.Err() != nil {
+					return count, ctx.Err()
+				}
+				chunk, more, err := readCursorRows(ac, 1000)
+				if err != nil {
+					return count, err
+				}
+				for _, r := range chunk {
+					if err := emit(r); err != nil {
+						return count, err
+					}
+					count++
+				}
+				if !more {
+					q.removeCursor(ac.resultID)
+					break
+				}
+			}
+		}
+		return count, nil
+	}
+
+	switch fmtLower {
+	case "xlsx":
+		n, err := exportXLSX(req.FilePath, req.Columns, iterRows)
+		return ExportSummary{FilePath: req.FilePath, Format: "xlsx", RowCount: n}, err
+	case "csv":
+		n, err := exportCSV(req.FilePath, req.Columns, iterRows)
+		return ExportSummary{FilePath: req.FilePath, Format: "csv", RowCount: n}, err
+	case "sql":
+		tbl := strings.TrimSpace(req.TableName)
+		if tbl == "" {
+			tbl = "EXPORT_TABLE"
+		}
+		n, err := exportSQLInserts(req.FilePath, tbl, req.Columns, iterRows)
+		return ExportSummary{FilePath: req.FilePath, Format: "sql", RowCount: n}, err
+	default:
+		return ExportSummary{}, fmt.Errorf("unsupported export format %q", req.Format)
+	}
+}
+
+func exportXLSX(path string, cols []ColumnMeta, iter func(func([]CellValue) error) (int, error)) (int, error) {
+	f := excelize.NewFile()
+	defer f.Close()
+
+	sheet := f.GetSheetName(0)
+	sw, err := f.NewStreamWriter(sheet)
+	if err != nil {
+		return 0, err
+	}
+
+	headers := make([]any, len(cols))
+	for i, c := range cols {
+		headers[i] = c.Name
+	}
+	if err := sw.SetRow("A1", headers); err != nil {
+		return 0, err
+	}
+
+	rowIdx := 2
+	count, err := iter(func(row []CellValue) error {
+		vals := make([]any, len(cols))
+		for i := range cols {
+			if i >= len(row) || row[i].IsNull {
+				vals[i] = nil
+			} else {
+				vals[i] = row[i].Text
+			}
+		}
+		cell, _ := excelize.CoordinatesToCellName(1, rowIdx)
+		rowIdx++
+		return sw.SetRow(cell, vals)
+	})
+	if err != nil {
+		return count, err
+	}
+	if err := sw.Flush(); err != nil {
+		return count, err
+	}
+	if err := f.SaveAs(path); err != nil {
+		return count, err
+	}
+	return count, nil
+}
+
+func exportCSV(path string, cols []ColumnMeta, iter func(func([]CellValue) error) (int, error)) (int, error) {
+	f, err := os.Create(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+
+	// Write UTF-8 BOM for clean Vietnamese display in Excel on Windows.
+	if _, err := f.Write([]byte{0xEF, 0xBB, 0xBF}); err != nil {
+		return 0, err
+	}
+	w := csv.NewWriter(f)
+	headers := make([]string, len(cols))
+	for i, c := range cols {
+		headers[i] = c.Name
+	}
+	if err := w.Write(headers); err != nil {
+		return 0, err
+	}
+
+	count, err := iter(func(row []CellValue) error {
+		rec := make([]string, len(cols))
+		for i := range cols {
+			if i < len(row) && !row[i].IsNull {
+				rec[i] = row[i].Text
+			}
+		}
+		return w.Write(rec)
+	})
+	if err != nil {
+		return count, err
+	}
+	w.Flush()
+	return count, w.Error()
+}
+
+func exportSQLInserts(path string, tableName string, cols []ColumnMeta, iter func(func([]CellValue) error) (int, error)) (int, error) {
+	f, err := os.Create(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+
+	bw := bufio.NewWriter(f)
+
+	// Exclude synthetic ROWID column from INSERT statements.
+	exportIdx := make([]int, 0, len(cols))
+	colNames := make([]string, 0, len(cols))
+	for i, c := range cols {
+		if c.IsRowID {
+			continue
+		}
+		exportIdx = append(exportIdx, i)
+		colNames = append(colNames, `"`+strings.ReplaceAll(c.Name, `"`, `""`)+`"`)
+	}
+	prefix := fmt.Sprintf(`INSERT INTO %s (%s) VALUES (`, tableName, strings.Join(colNames, ", "))
+
+	count, err := iter(func(row []CellValue) error {
+		vals := make([]string, 0, len(exportIdx))
+		for _, ci := range exportIdx {
+			if ci >= len(row) || row[ci].IsNull {
+				vals = append(vals, "NULL")
+				continue
+			}
+			dbT := cols[ci].DatabaseType
+			txt := row[ci].Text
+			switch {
+			case strings.Contains(dbT, "DATE") || strings.Contains(dbT, "TIMESTAMP"):
+				vals = append(vals, fmt.Sprintf("TO_DATE('%s', 'YYYY-MM-DD HH24:MI:SS')", strings.ReplaceAll(txt, "'", "''")))
+			case strings.Contains(dbT, "NUM") || strings.Contains(dbT, "INT") || strings.Contains(dbT, "FLOAT"):
+				vals = append(vals, txt)
+			default:
+				vals = append(vals, "'"+strings.ReplaceAll(txt, "'", "''")+"'")
+			}
+		}
+		_, werr := fmt.Fprintf(bw, "%s%s);\n", prefix, strings.Join(vals, ", "))
+		return werr
+	})
+	if err != nil {
+		return count, err
+	}
+	if _, err := bw.WriteString("COMMIT;\n"); err != nil {
+		return count, err
+	}
+	return count, bw.Flush()
+}

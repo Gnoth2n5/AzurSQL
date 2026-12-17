@@ -113,7 +113,7 @@ func (s *goOraSession) BeginTx(ctx context.Context) error {
 	if s.tx != nil {
 		return nil
 	}
-	tx, err := s.conn.BeginTx(ctx, nil)
+	tx, err := s.conn.BeginTx(context.Background(), nil)
 	if err != nil {
 		return err
 	}

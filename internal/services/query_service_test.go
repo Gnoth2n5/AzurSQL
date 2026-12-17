@@ -1,0 +1,200 @@
+package services
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+
+	"azursql/internal/oracle"
+
+	"github.com/xuri/excelize/v2"
+	_ "modernc.org/sqlite"
+)
+
+type sqliteMockSession struct {
+	mu   sync.Mutex
+	db   *sql.DB
+	tx   *sql.Tx
+	inTx bool
+}
+
+func (s *sqliteMockSession) Ping(context.Context) error { return s.db.Ping() }
+func (s *sqliteMockSession) BeginTx(ctx context.Context) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tx != nil {
+		return nil
+	}
+	tx, err := s.db.BeginTx(context.Background(), nil)
+	if err != nil {
+		return err
+	}
+	s.tx = tx
+	s.inTx = true
+	return nil
+}
+func (s *sqliteMockSession) Commit() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tx == nil {
+		s.inTx = false
+		return nil
+	}
+	err := s.tx.Commit()
+	s.tx = nil
+	s.inTx = false
+	return err
+}
+func (s *sqliteMockSession) Rollback() error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tx == nil {
+		s.inTx = false
+		return nil
+	}
+	err := s.tx.Rollback()
+	s.tx = nil
+	s.inTx = false
+	return err
+}
+func (s *sqliteMockSession) InTx() bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.inTx
+}
+func (s *sqliteMockSession) SessionID(context.Context) (string, error) { return "99", nil }
+func (s *sqliteMockSession) Close() error                            { return s.db.Close() }
+func (s *sqliteMockSession) ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error) {
+	s.mu.Lock()
+	tx := s.tx
+	s.mu.Unlock()
+	if tx != nil {
+		return tx.ExecContext(ctx, query, args...)
+	}
+	return s.db.ExecContext(ctx, query, args...)
+}
+func (s *sqliteMockSession) QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	s.mu.Lock()
+	tx := s.tx
+	s.mu.Unlock()
+	if tx != nil {
+		return tx.QueryContext(ctx, query, args...)
+	}
+	return s.db.QueryContext(ctx, query, args...)
+}
+
+type sqliteMockDriver struct {
+	seedSQL string
+}
+
+func (d *sqliteMockDriver) Open(_ context.Context, _ oracle.ConnConfig) (oracle.RawSession, error) {
+	db, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		return nil, err
+	}
+	if d.seedSQL != "" {
+		if _, err := db.Exec(d.seedSQL); err != nil {
+			return nil, err
+		}
+	}
+	return &sqliteMockSession{db: db}, nil
+}
+
+func TestQueryServicePaginationBatchAndExport(t *testing.T) {
+	seed := `CREATE TABLE items (id INTEGER PRIMARY KEY, name TEXT);`
+	for i := 1; i <= 15; i++ {
+		seed += "INSERT INTO items(id, name) VALUES(" + string(rune('0'+i/10)) + string(rune('0'+i%10)) + ", 'Row " + string(rune('0'+i/10)) + string(rune('0'+i%10)) + "');"
+	}
+
+	drv := &sqliteMockDriver{seedSQL: seed}
+	mgr := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+	ctx := context.Background()
+	if _, err := mgr.ConnectTab(ctx, "tab-1", 1, "DEV", "DEV", oracle.ConnConfig{Username: "U", Host: "H", ServiceName: "S"}); err != nil {
+		t.Fatal(err)
+	}
+	defer mgr.Stop()
+
+	qs := NewQueryService(mgr, oracle.NoopEmitter{})
+
+	// 1. Query with lazy pagination
+	resp, err := qs.Execute(ctx, ExecuteRequest{
+		TabID:    "tab-1",
+		SQL:      "SELECT id, name FROM items ORDER BY id;",
+		PageSize: 5,
+	})
+	if err != nil {
+		t.Fatalf("Execute: %v", err)
+	}
+	if len(resp.Results) != 1 {
+		t.Fatalf("expected 1 result, got %d", len(resp.Results))
+	}
+	r0 := resp.Results[0]
+	if r0.Error != "" || len(r0.Rows) != 5 || !r0.HasMore {
+		t.Fatalf("unexpected page 1: rows=%d hasMore=%v err=%s", len(r0.Rows), r0.HasMore, r0.Error)
+	}
+	if resp.DirtyTx {
+		t.Fatalf("expected DirtyTx=false after SELECT")
+	}
+
+	// Fetch page 2 (5 rows)
+	p2, err := qs.FetchNextPage(r0.ResultID, 5)
+	if err != nil || len(p2.Rows) != 5 || !p2.HasMore || p2.TotalFetched != 10 {
+		t.Fatalf("unexpected page 2: %+v err=%v", p2, err)
+	}
+
+	// Export loaded + stream remaining directly to XLSX, CSV, SQL
+	dir := t.TempDir()
+	xlsxPath := filepath.Join(dir, "out.xlsx")
+	sumX, err := qs.ExportResult(ctx, ExportRequest{
+		FilePath:  xlsxPath,
+		Format:    "xlsx",
+		ResultID:  r0.ResultID,
+		StreamAll: true,
+		Columns:   r0.Columns,
+		Rows:      append(r0.Rows, p2.Rows...),
+	})
+	if err != nil || sumX.RowCount != 15 {
+		t.Fatalf("Export XLSX failed: sum=%+v err=%v", sumX, err)
+	}
+	xf, err := excelize.OpenFile(xlsxPath)
+	if err != nil {
+		t.Fatalf("Open exported xlsx: %v", err)
+	}
+	xrows, err := xf.GetRows(xf.GetSheetName(0))
+	_ = xf.Close()
+	if err != nil || len(xrows) != 16 { // 1 header + 15 rows
+		t.Fatalf("expected 16 xlsx rows, got %d err=%v", len(xrows), err)
+	}
+
+	csvPath := filepath.Join(dir, "out.csv")
+	if sumC, err := qs.ExportResult(ctx, ExportRequest{FilePath: csvPath, Format: "csv", Columns: r0.Columns, Rows: r0.Rows}); err != nil || sumC.RowCount != 5 {
+		t.Fatalf("Export CSV failed: %+v err=%v", sumC, err)
+	}
+	sqlPath := filepath.Join(dir, "out.sql")
+	if sumS, err := qs.ExportResult(ctx, ExportRequest{FilePath: sqlPath, Format: "sql", TableName: "ITEMS", Columns: r0.Columns, Rows: r0.Rows}); err != nil || sumS.RowCount != 5 {
+		t.Fatalf("Export SQL failed: %+v err=%v", sumS, err)
+	}
+	sqlBytes, _ := os.ReadFile(sqlPath)
+	if !strings.Contains(string(sqlBytes), `INSERT INTO ITEMS`) || !strings.Contains(string(sqlBytes), `COMMIT;`) {
+		t.Fatalf("unexpected SQL export content: %s", string(sqlBytes))
+	}
+
+	// 2. Multi-statement DML batch + Commit clears DirtyTx
+	dmlResp, err := qs.Execute(ctx, ExecuteRequest{
+		TabID: "tab-1",
+		SQL:   "UPDATE items SET name = 'Updated' WHERE id = 1; SELECT name FROM items WHERE id = 1;",
+	})
+	if err != nil || len(dmlResp.Results) != 2 || !dmlResp.DirtyTx {
+		t.Fatalf("DML batch failed: resp=%+v err=%v", dmlResp, err)
+	}
+	if dmlResp.Results[0].RowsAffected != 1 || dmlResp.Results[1].Rows[0][0].Text != "Updated" {
+		t.Fatalf("unexpected DML batch results: %+v", dmlResp.Results)
+	}
+	if info, err := mgr.CommitTab("tab-1"); err != nil || info.DirtyTx {
+		t.Fatalf("CommitTab failed: %+v err=%v", info, err)
+	}
+}

@@ -56,6 +56,28 @@ CREATE TABLE IF NOT EXISTS app_settings (
 );
 `,
 	},
+	{
+		version: 2,
+		sql: `
+CREATE TABLE IF NOT EXISTS browser_favorites (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	profile_id INTEGER NOT NULL DEFAULT 0,
+	owner TEXT NOT NULL,
+	object_type TEXT NOT NULL,
+	object_name TEXT NOT NULL,
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	UNIQUE(profile_id, owner, object_type, object_name)
+);
+
+CREATE TABLE IF NOT EXISTS browser_filters (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	name TEXT NOT NULL UNIQUE,
+	owner_scope TEXT NOT NULL DEFAULT 'MY',
+	name_pattern TEXT NOT NULL DEFAULT '',
+	where_clause TEXT NOT NULL DEFAULT ''
+);
+`,
+	},
 }
 
 // ApplyMigrations executes pending SQLite schema migrations atomically.

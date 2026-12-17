@@ -12,6 +12,7 @@ import (
 
 	"azursql/internal/oracle"
 	"azursql/internal/oracle/tns"
+	"azursql/internal/services"
 
 	go_ora "github.com/sijms/go-ora/v2"
 )
@@ -58,6 +59,7 @@ func main() {
 	user := flag.String("user", "", "Oracle username")
 	pass := flag.String("pass", "", "Oracle password")
 	timeout := flag.Duration("timeout", 15*time.Second, "Per-check timeout")
+	runG02 := flag.Bool("g02", false, "Also run read-only Goal 2 QueryService & BrowserService checks")
 	flag.Parse()
 
 	u, p := *user, *pass
@@ -241,4 +243,82 @@ func main() {
 		os.Exit(1)
 	}
 	fmt.Println("ALL 6 LIVE ORACLE CHECKS PASSED!")
+
+	if *runG02 {
+		mgr := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+		defer mgr.Stop()
+		cfg := oracle.ConnConfig{
+			ConnType:       "tns",
+			TNSDescriptor:  selected.RawDescriptor,
+			TNSAlias:       selected.Alias,
+			Username:       u,
+			Password:       p,
+			ConnectAs:      "NORMAL",
+			TimeoutSeconds: int(timeout.Seconds()),
+		}
+		if _, err := mgr.ConnectTab(ctx, "g02-smoke", 1, "SMOKE", "QAS", cfg); err != nil {
+			fmt.Printf("[FAIL] G02 ConnectTab: %v\n", err)
+			os.Exit(1)
+		}
+		qs := services.NewQueryService(mgr, oracle.NoopEmitter{})
+		bs := services.NewBrowserService(mgr)
+
+		var firstTable string
+		g2ok := runCheck("G02.1 Query Paging", func() (string, error) {
+			resp, err := qs.Execute(ctx, services.ExecuteRequest{
+				TabID:      "g02-smoke",
+				SQL:        "SELECT owner, object_name, object_type FROM all_objects WHERE ROWNUM <= 12;",
+				AutoSelect: true,
+				CursorLine: 1,
+				CursorCol:  5,
+				PageSize:   5,
+			})
+			if err != nil {
+				return "", err
+			}
+			if len(resp.Results) != 1 || resp.Results[0].Error != "" {
+				return "", fmt.Errorf("unexpected query result: %+v", resp.Results)
+			}
+			r0 := resp.Results[0]
+			if len(r0.Rows) != 5 || !r0.HasMore {
+				return "", fmt.Errorf("expected 5 rows + HasMore=true, got rows=%d hasMore=%v", len(r0.Rows), r0.HasMore)
+			}
+			p2, err := qs.FetchNextPage(r0.ResultID, 5)
+			if err != nil {
+				return "", err
+			}
+			qs.CloseTabCursors("g02-smoke")
+			return fmt.Sprintf("page1=%d page2=%d hasMore=%v", len(r0.Rows), len(p2.Rows), p2.HasMore), nil
+		})
+
+		g2ok = runCheck("G02.2 Browser Tables", func() (string, error) {
+			objs, err := bs.ListObjects(ctx, "g02-smoke", "MY", "Tables", "")
+			if err != nil {
+				return "", err
+			}
+			if len(objs) > 0 {
+				firstTable = objs[0].ObjectName
+			}
+			return fmt.Sprintf("my_tables=%d first=%s", len(objs), firstTable), nil
+		}) && g2ok
+
+		if firstTable != "" {
+			g2ok = runCheck("G02.3 Columns & DDL", func() (string, error) {
+				cols, err := bs.ListTableColumns(ctx, "g02-smoke", u, firstTable)
+				if err != nil {
+					return "", err
+				}
+				ddl, err := bs.GetObjectDDL(ctx, "g02-smoke", u, "TABLE", firstTable)
+				if err != nil {
+					return "", err
+				}
+				return fmt.Sprintf("table=%s cols=%d ddl_len=%d", firstTable, len(cols), len(ddl)), nil
+			}) && g2ok
+		}
+
+		if !g2ok {
+			os.Exit(1)
+		}
+		fmt.Println("ALL GOAL 2 LIVE READ-ONLY CHECKS PASSED!")
+	}
 }
