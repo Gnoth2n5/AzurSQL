@@ -1,15 +1,24 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
-import { azurApi, type ObjectItem } from '../../api/azursql'
+import { azurApi, type ObjectItem, type PackageMemberHint } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { OBJECT_GROUPS, useBrowserStore } from '../../stores/browserStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useProgramStore } from '../../stores/programStore'
+import { useTestStore } from '../../stores/testStore'
 
 const connStore = useConnectionStore()
 const browser = useBrowserStore()
 const workspace = useWorkspaceStore()
 const prog = useProgramStore()
+const testStore = useTestStore()
+
+const pkgMemberModal = ref<{ open: boolean; owner: string; pkgName: string; members: PackageMemberHint[] }>({
+  open: false,
+  owner: '',
+  pkgName: '',
+  members: []
+})
 
 const activeSession = computed(() => connStore.activeTab?.session ?? null)
 const tabId = computed(() => connStore.activeTabId)
@@ -158,6 +167,43 @@ function onDblClickObject(item: ObjectItem) {
 
 function ctxEditProgram(item: ObjectItem) {
   prog.openDbObject(item.owner, item.objectType, item.objectName)
+}
+
+function isTestableObject(objType: string) {
+  return ['PROCEDURE', 'FUNCTION', 'PACKAGE', 'PACKAGE BODY'].includes(objType.toUpperCase())
+}
+
+async function ctxTestObject(item: ObjectItem) {
+  const up = item.objectType.toUpperCase()
+  if (up === 'PROCEDURE' || up === 'FUNCTION') {
+    await testStore.openTestForObject(item.owner, '', item.objectName)
+    return
+  }
+  const profId = activeSession.value?.profileId ?? 0
+  const pk = profId > 0 ? `prof:${profId}` : 'default'
+  try {
+    const members = await azurApi.getPackageMembers(tabId.value, pk, item.owner, item.objectName)
+    if (members.length === 1) {
+      await testStore.openTestForObject(item.owner, item.objectName, members[0].memberName)
+    } else if (members.length > 1) {
+      pkgMemberModal.value = {
+        open: true,
+        owner: item.owner,
+        pkgName: item.objectName,
+        members
+      }
+    } else {
+      await testStore.openTestForObject(item.owner, item.objectName, item.objectName)
+    }
+  } catch (e) {
+    browser.browserErr = e instanceof Error ? e.message : String(e)
+  }
+}
+
+async function pickPackageMemberForTest(m: PackageMemberHint) {
+  const { owner, pkgName } = pkgMemberModal.value
+  pkgMemberModal.value.open = false
+  await testStore.openTestForObject(owner, pkgName, m.memberName)
 }
 
 function ctxDiffProgram(item: ObjectItem) {
@@ -366,6 +412,13 @@ async function ctxDrop(item: ObjectItem) {
         Edit Source (Program Window)
       </div>
       <div
+        v-if="isTestableObject(ctxMenu.item.objectType)"
+        class="ctx-item"
+        @click="ctxTestObject(ctxMenu.item)"
+      >
+        Test (Generate Script)...
+      </div>
+      <div
         v-if="isProgramObject(ctxMenu.item.objectType)"
         class="ctx-item"
         @click="ctxDiffProgram(ctxMenu.item)"
@@ -384,6 +437,27 @@ async function ctxDrop(item: ObjectItem) {
       </div>
       <div class="ctx-sep"></div>
       <div class="ctx-item danger" @click="ctxDrop(ctxMenu.item)">Drop {{ ctxMenu.item.objectType }}...</div>
+    </div>
+
+    <!-- Package Member Picker Modal for Test Window -->
+    <div v-if="pkgMemberModal.open" class="pkg-modal-bg" @click.self="pkgMemberModal.open = false">
+      <div class="pkg-modal">
+        <div class="pkg-modal-hdr">
+          <span>Select {{ pkgMemberModal.pkgName }} Member to Test</span>
+          <button @click="pkgMemberModal.open = false">×</button>
+        </div>
+        <div class="pkg-modal-list">
+          <div
+            v-for="(m, i) in pkgMemberModal.members"
+            :key="m.memberName + ':' + i"
+            class="pkg-member-row mono"
+            @click="pickPackageMemberForTest(m)"
+          >
+            <span class="type-tag">{{ m.kind }}</span>
+            <span>{{ m.memberName }}{{ m.signature }}</span>
+          </div>
+        </div>
+      </div>
     </div>
   </div>
 </template>
@@ -522,5 +596,44 @@ async function ctxDrop(item: ObjectItem) {
 .ctx-sep {
   border-top: 1px solid var(--border-color);
   margin: 2px 0;
+}
+.pkg-modal-bg {
+  position: fixed;
+  inset: 0;
+  z-index: 95;
+  background: rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.pkg-modal {
+  width: 440px;
+  max-height: 60vh;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  display: flex;
+  flex-direction: column;
+}
+.pkg-modal-hdr {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  padding: 6px 8px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border-color);
+  font-weight: 600;
+}
+.pkg-modal-list {
+  overflow-y: auto;
+  max-height: 300px;
+}
+.pkg-member-row {
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--border-color);
+  cursor: pointer;
+  font-size: 11px;
+}
+.pkg-member-row:hover {
+  background: var(--bg-selected);
 }
 </style>

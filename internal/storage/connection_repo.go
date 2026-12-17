@@ -287,32 +287,49 @@ func (r *ConnectionRepo) GetSettings() (config.AppSettings, error) {
 	if err := json.Unmarshal([]byte(raw), &def); err != nil {
 		return config.DefaultSettings(), nil
 	}
-	if def.SessionMode == "" {
-		def.SessionMode = "multi"
-	}
-	if def.Theme == "" {
-		def.Theme = "classic"
-	}
-	if def.KeepAliveSeconds < 0 {
-		def.KeepAliveSeconds = 0
-	}
-	return def, nil
+	return normalizeAppSettings(def), nil
 }
 
-func (r *ConnectionRepo) SaveSettings(s config.AppSettings) (config.AppSettings, error) {
+func normalizeAppSettings(s config.AppSettings) config.AppSettings {
+	def := config.DefaultSettings()
 	switch s.SessionMode {
 	case "multi", "dual", "single":
 	default:
-		s.SessionMode = "multi"
+		s.SessionMode = def.SessionMode
 	}
 	switch s.Theme {
 	case "classic", "night":
 	default:
-		s.Theme = "classic"
+		s.Theme = def.Theme
 	}
 	if s.KeepAliveSeconds < 0 {
 		s.KeepAliveSeconds = 0
 	}
+	if strings.TrimSpace(s.EditorFontFamily) == "" {
+		s.EditorFontFamily = def.EditorFontFamily
+	}
+	if s.EditorFontSize < 9 || s.EditorFontSize > 24 {
+		s.EditorFontSize = def.EditorFontSize
+	}
+	if s.GridFontSize < 9 || s.GridFontSize > 22 {
+		s.GridFontSize = def.GridFontSize
+	}
+	if strings.TrimSpace(s.DateFormat) == "" {
+		s.DateFormat = def.DateFormat
+	}
+	if s.NumberFormat != "grouped" {
+		s.NumberFormat = "plain"
+	}
+	if s.RecentFiles == nil {
+		s.RecentFiles = []string{}
+	} else if len(s.RecentFiles) > 15 {
+		s.RecentFiles = s.RecentFiles[:15]
+	}
+	return s
+}
+
+func (r *ConnectionRepo) SaveSettings(s config.AppSettings) (config.AppSettings, error) {
+	s = normalizeAppSettings(s)
 	b, err := json.Marshal(s)
 	if err != nil {
 		return s, err

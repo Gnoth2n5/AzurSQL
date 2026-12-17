@@ -3,21 +3,35 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useConnectionStore } from './stores/connectionStore'
 import { useWorkspaceStore } from './stores/workspaceStore'
 import { useProgramStore } from './stores/programStore'
+import { useTestStore } from './stores/testStore'
+import { useToolsStore } from './stores/toolsStore'
+import { azurApi, isWailsRuntime } from './api/azursql'
 import ConnectionTree from './components/connection/ConnectionTree.vue'
 import LogonModal from './components/connection/LogonModal.vue'
+import SettingsModal from './components/shell/SettingsModal.vue'
 import ObjectBrowser from './components/shell/ObjectBrowser.vue'
 import WindowList from './components/shell/WindowList.vue'
 import SqlWindow from './components/windows/SqlWindow.vue'
 import ProgramWindow from './components/windows/ProgramWindow.vue'
 import DiffWindow from './components/windows/DiffWindow.vue'
+import TestWindow from './components/windows/TestWindow.vue'
+import PlanWindow from './components/windows/PlanWindow.vue'
+import QuickSearchWindow from './components/windows/QuickSearchWindow.vue'
+import SessionMonitorWindow from './components/windows/SessionMonitorWindow.vue'
+import HistoryRecallModal from './components/windows/HistoryRecallModal.vue'
+import WorkspaceModal from './components/windows/WorkspaceModal.vue'
 import CompileInvalidModal from './components/windows/CompileInvalidModal.vue'
 
 const store = useConnectionStore()
 const workspace = useWorkspaceStore()
 const prog = useProgramStore()
+const testStore = useTestStore()
+const tools = useToolsStore()
 
 const leftPanel = ref<'objects' | 'connections' | 'windows'>('objects')
 const sidebarWidth = ref(250)
+const dragOverActive = ref(false)
+const recentOpen = ref(false)
 
 function onResizeSidebar(e: MouseEvent) {
   e.preventDefault()
@@ -43,10 +57,107 @@ function handleNewTab() {
   return created
 }
 
+function isTabUnsaved(tabId: string): boolean {
+  const tab = store.tabs.find((t) => t.tabId === tabId)
+  if (!tab) return false
+  if (tab.kind === 'sql') {
+    const ws = workspace.stateMap[tabId]
+    if (!ws) return false
+    const trimmed = ws.sqlText.trim()
+    return (
+      trimmed !== '' &&
+      trimmed !== '-- Press F8 to execute statement at cursor\nSELECT USER, SYSDATE FROM DUAL;'
+    )
+  }
+  if (tab.kind === 'program') {
+    const p = prog.programMap[tabId]
+    if (!p) return false
+    return p.specSource !== p.savedSpecSource || (p.hasBody && p.bodySource !== p.savedBodySource)
+  }
+  return false
+}
+
+const dirtyUnsavedCount = computed(() => {
+  let n = 0
+  for (const t of store.tabs) {
+    if (isTabUnsaved(t.tabId)) n++
+  }
+  return n
+})
+
+watch(
+  dirtyUnsavedCount,
+  (n) => {
+    if (isWailsRuntime()) {
+      azurApi.setDirtyEditorCount(n).catch(() => {})
+    }
+  },
+  { immediate: true }
+)
+
 function handleCloseTab(tabId: string) {
+  const tab = store.tabs.find((t) => t.tabId === tabId)
+  const hasTx = Boolean(tab?.session?.dirtyTx)
+  const hasEdits = isTabUnsaved(tabId)
+  if (hasTx || hasEdits) {
+    const reasons: string[] = []
+    if (hasEdits) reasons.push('unsaved changes')
+    if (hasTx) reasons.push('an uncommitted Oracle transaction')
+    if (!window.confirm(`Close "${tab?.title || tabId}" with ${reasons.join(' and ')}?`)) {
+      return
+    }
+  }
   workspace.removeTabState(tabId)
   prog.removeTabState(tabId)
+  testStore.removeTabState(tabId)
+  tools.removeTabState(tabId)
   store.closeTab(tabId)
+}
+
+async function openFileByPath(filePath: string) {
+  recentOpen.value = false
+  if (!filePath) return
+  try {
+    const res = await azurApi.openFileByPath(filePath)
+    if (res.kind === 'program' && res.program) {
+      const tab = store.createProgramTab(res.program.objectName || res.name)
+      const st = prog.ensureProgramState(tab.tabId)
+      st.owner = res.program.owner
+      st.objectName = res.program.objectName
+      st.objectType = res.program.objectType || 'PROCEDURE'
+      st.hasBody = res.program.hasBody
+      st.specSource = res.program.specSource
+      st.bodySource = res.program.bodySource
+      st.savedSpecSource = res.program.specSource
+      st.savedBodySource = res.program.bodySource
+      st.filePath = res.filePath
+      st.activeSection = !res.program.specSource && res.program.bodySource ? 'body' : 'spec'
+      st.lastMessage = `Opened ${res.filePath}`
+    } else {
+      workspace.openSqlInNewTab(res.name || 'SQL File', res.text, false)
+    }
+    await store.trackRecentFile(res.filePath)
+  } catch (e) {
+    store.lastBannerError = e instanceof Error ? e.message : String(e)
+  }
+}
+
+async function onHtmlFileDrop(e: DragEvent) {
+  dragOverActive.value = false
+  const files = e.dataTransfer?.files
+  if (!files || files.length === 0) return
+  for (let i = 0; i < files.length; i++) {
+    const f = files[i] as File & { path?: string }
+    if (f.path && isWailsRuntime()) {
+      await openFileByPath(f.path)
+      continue
+    }
+    const ext = (f.name.split('.').pop() || '').toLowerCase()
+    if (['sql', 'pck', 'spc', 'bdy', 'prc', 'fnc', 'trg', 'vw'].includes(ext)) {
+      const txt = await f.text()
+      workspace.openSqlInNewTab(f.name, txt, false)
+    }
+  }
 }
 
 function handleF8Action() {
@@ -55,16 +166,38 @@ function handleF8Action() {
     prog.compileProgram(store.activeTab.tabId)
   } else if (store.activeTab.kind === 'sql') {
     workspace.executeTab(store.activeTab.tabId)
+  } else if (store.activeTab.kind === 'test') {
+    testStore.executeTestTab(store.activeTab.tabId)
+  } else if (store.activeTab.kind === 'plan') {
+    testStore.runExplainPlan(store.activeTab.tabId)
   }
+}
+
+function handleExplainAction() {
+  if (!store.activeTab) return
+  if (store.activeTab.kind === 'plan') {
+    testStore.runExplainPlan(store.activeTab.tabId)
+    return
+  }
+  const sqlTxt =
+    store.activeTab.kind === 'sql'
+      ? workspace.ensureTabState(store.activeTab.tabId).sqlText
+      : ''
+  testStore.openExplainPlan(sqlTxt, store.activeTab.tabId)
 }
 
 function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'F8') {
     e.preventDefault()
     handleF8Action()
+  } else if (e.key === 'F5') {
+    e.preventDefault()
+    handleExplainAction()
   } else if (e.key === 'Escape' && e.shiftKey) {
     e.preventDefault()
-    if (store.activeTabId) {
+    if (store.activeTab?.kind === 'test') {
+      testStore.cancelTestTab(store.activeTab.tabId)
+    } else if (store.activeTabId) {
       workspace.cancelTab(store.activeTabId)
     }
   } else if (e.ctrlKey && e.key.toLowerCase() === 's') {
@@ -85,6 +218,9 @@ function onKeyDown(e: KeyboardEvent) {
   } else if (e.ctrlKey && e.key.toLowerCase() === 'n') {
     e.preventDefault()
     handleNewTab()
+  } else if (e.ctrlKey && e.key.toLowerCase() === 'e') {
+    e.preventDefault()
+    tools.openHistoryModal()
   } else if (e.ctrlKey && e.key === 'Tab') {
     e.preventDefault()
     const idx = store.tabs.findIndex((t) => t.tabId === store.activeTabId)
@@ -95,10 +231,31 @@ function onKeyDown(e: KeyboardEvent) {
   }
 }
 
-onMounted(() => {
-  store.init()
+let recoveryTimer: ReturnType<typeof setInterval> | null = null
+
+onMounted(async () => {
+  await store.init()
+  await tools.restoreRecoveryIfAvailable()
+  if (isWailsRuntime()) {
+    azurApi.onEvent('app:file-dropped', (payload) => {
+      const paths = Array.isArray(payload) ? (payload as string[]) : []
+      for (const p of paths) {
+        openFileByPath(p)
+      }
+    })
+  }
   window.addEventListener('keydown', onKeyDown)
+  recoveryTimer = setInterval(() => {
+    tools.saveRecoveryNow()
+  }, 20000)
 })
+
+watch(
+  () => store.activeTabId,
+  () => {
+    tools.saveRecoveryNow()
+  }
+)
 
 watch(
   () => [store.activeTab?.tabId, store.activeTab?.session?.status, store.activeTab?.session?.profileId] as const,
@@ -111,6 +268,10 @@ watch(
 
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
+  if (recoveryTimer) {
+    clearInterval(recoveryTimer)
+    recoveryTimer = null
+  }
 })
 
 function onChangeSessionMode(ev: Event) {
@@ -131,6 +292,12 @@ const activeWs = computed(() =>
 const activeProg = computed(() =>
   store.activeTabId && store.activeTab?.kind === 'program' ? prog.ensureProgramState(store.activeTabId) : null
 )
+const activeTest = computed(() =>
+  store.activeTabId && store.activeTab?.kind === 'test' ? testStore.ensureTestState(store.activeTabId) : null
+)
+const activePlan = computed(() =>
+  store.activeTabId && store.activeTab?.kind === 'plan' ? testStore.ensurePlanState(store.activeTabId) : null
+)
 const isConnected = computed(() => store.activeTab?.session?.status === 'connected')
 const activeGridRowCount = computed(() => {
   const ws = activeWs.value
@@ -142,16 +309,47 @@ const activeGridRowCount = computed(() => {
 </script>
 
 <template>
-  <div class="ide-shell">
+  <div
+    class="ide-shell"
+    style="--wails-drop-target: drop"
+    @dragover.prevent="dragOverActive = true"
+    @dragleave.self="dragOverActive = false"
+    @drop.prevent="onHtmlFileDrop"
+  >
+    <div v-if="dragOverActive" class="drop-overlay">Drop .sql / .pck / .prc / .fnc / .trg / .vw files to open</div>
     <!-- Top Compact Toolbar -->
     <header class="top-toolbar">
       <div class="brand mono">AzurSQL</div>
       <button class="primary" @click="store.openLogonModal(null)">Logon...</button>
       <button @click="handleNewTab">New SQL (Ctrl+N)</button>
       <button @click="prog.createBlankProgram('PACKAGE')">New Program</button>
+      <button @click="testStore.openBlankTestTab()">New Test</button>
+      <button :disabled="!isConnected" title="Explain Plan (F5)" @click="handleExplainAction">Explain (F5)</button>
       <button @click="prog.openProgramFromFile()">Open...</button>
+      <div class="recent-wrap">
+        <button @click="recentOpen = !recentOpen">Recent ({{ store.settings.recentFiles?.length ?? 0 }})</button>
+        <div v-if="recentOpen" class="recent-menu">
+          <div v-if="!store.settings.recentFiles?.length" class="recent-empty">No recent files</div>
+          <div
+            v-for="rf in store.settings.recentFiles"
+            :key="rf"
+            class="recent-item mono"
+            :title="rf"
+            @click="openFileByPath(rf)"
+          >
+            {{ rf }}
+          </div>
+          <div v-if="store.settings.recentFiles?.length" class="recent-clear" @click="store.clearRecentFiles(); recentOpen = false">
+            Clear Recent Files
+          </div>
+        </div>
+      </div>
       <button @click="prog.openDiffTab()">Diff</button>
       <button :disabled="!isConnected" @click="prog.openInvalidModal()">Invalid Objects</button>
+      <button :disabled="!isConnected" @click="tools.openQuickSearchTab()">Quick Search</button>
+      <button :disabled="!isConnected" @click="tools.openMonitorTab()">Sessions</button>
+      <button title="Recall History & Snippets (Ctrl+E)" @click="tools.openHistoryModal()">History (Ctrl+E)</button>
+      <button @click="tools.openWorkspaceModal()">Workspace</button>
       <button
         :disabled="!isConnected || prog.assistRefreshing"
         title="Refresh Code Assistant schema metadata cache"
@@ -167,18 +365,22 @@ const activeGridRowCount = computed(() => {
           !isConnected ||
           (store.activeTab?.kind === 'sql' && Boolean(activeWs?.running)) ||
           (store.activeTab?.kind === 'program' && Boolean(activeProg?.compiling)) ||
-          store.activeTab?.kind === 'diff'
+          (store.activeTab?.kind === 'test' && Boolean(activeTest?.running)) ||
+          (store.activeTab?.kind === 'plan' && Boolean(activePlan?.running)) ||
+          store.activeTab?.kind === 'diff' ||
+          store.activeTab?.kind === 'search' ||
+          store.activeTab?.kind === 'monitor'
         "
         @click="handleF8Action"
-        title="SQL Execute / Program Compile (F8)"
+        title="SQL/Test Execute or Program Compile (F8)"
       >
         {{ store.activeTab?.kind === 'program' ? 'Compile (F8)' : 'Execute (F8)' }}
       </button>
       <button
         class="danger"
-        :disabled="!activeWs?.running"
-        @click="store.activeTabId && workspace.cancelTab(store.activeTabId)"
-        title="Break running query (Shift+Esc)"
+        :disabled="!(activeWs?.running || activeTest?.running)"
+        @click="store.activeTabId && (store.activeTab?.kind === 'test' ? testStore.cancelTestTab(store.activeTabId) : workspace.cancelTab(store.activeTabId))"
+        title="Break running execution (Shift+Esc)"
       >
         Break
       </button>
@@ -209,6 +411,7 @@ const activeGridRowCount = computed(() => {
 
       <div class="spacer"></div>
 
+      <button @click="store.settingsOpen = true">Settings</button>
       <button @click="store.toggleTheme">
         Theme: {{ store.settings.theme === 'classic' ? 'Classic Light' : 'Night' }}
       </button>
@@ -286,7 +489,12 @@ const activeGridRowCount = computed(() => {
           <button @click="store.lastBannerError = ''">Dismiss</button>
         </div>
 
-        <!-- Window Body (SQL | Program | Diff) -->
+        <div v-if="tools.recoveryNotice" class="info-banner">
+          <span>{{ tools.recoveryNotice }}</span>
+          <button @click="tools.recoveryNotice = ''">Dismiss</button>
+        </div>
+
+        <!-- Window Body (SQL | Program | Diff | Test | Plan | Search | Monitor) -->
         <div class="tab-content">
           <template v-for="tab in store.tabs" :key="tab.tabId">
             <ProgramWindow
@@ -296,6 +504,26 @@ const activeGridRowCount = computed(() => {
             />
             <DiffWindow
               v-else-if="tab.kind === 'diff'"
+              v-show="tab.tabId === store.activeTabId"
+              :tab-id="tab.tabId"
+            />
+            <TestWindow
+              v-else-if="tab.kind === 'test'"
+              v-show="tab.tabId === store.activeTabId"
+              :tab-id="tab.tabId"
+            />
+            <PlanWindow
+              v-else-if="tab.kind === 'plan'"
+              v-show="tab.tabId === store.activeTabId"
+              :tab-id="tab.tabId"
+            />
+            <QuickSearchWindow
+              v-else-if="tab.kind === 'search'"
+              v-show="tab.tabId === store.activeTabId"
+              :tab-id="tab.tabId"
+            />
+            <SessionMonitorWindow
+              v-else-if="tab.kind === 'monitor'"
               v-show="tab.tabId === store.activeTabId"
               :tab-id="tab.tabId"
             />
@@ -341,15 +569,29 @@ const activeGridRowCount = computed(() => {
         <div class="spacer"></div>
         <span class="mono">Ln {{ activeProg.cursorLine }}, Col {{ activeProg.cursorCol }}</span>
       </template>
+      <template v-else-if="activeTest">
+        <span class="sb-sep">|</span>
+        <span class="mono">{{ activeTest.elapsedMs }} ms</span>
+        <div class="spacer"></div>
+        <span class="mono">Ln {{ activeTest.cursorLine }}, Col {{ activeTest.cursorCol }}</span>
+      </template>
+      <template v-else-if="activePlan && activePlan.plan">
+        <span class="sb-sep">|</span>
+        <span class="mono">Cost {{ Math.round(activePlan.plan.totalCost) }} | {{ activePlan.plan.elapsedMs }} ms</span>
+        <div class="spacer"></div>
+      </template>
       <template v-else>
         <div class="spacer"></div>
       </template>
       <span class="sb-sep">|</span>
-      <span class="mono">{{ store.appInfo?.version || '0.3.0-g03' }}</span>
+      <span class="mono">{{ store.appInfo?.version || '1.0.0' }}</span>
     </footer>
 
     <LogonModal />
+    <SettingsModal />
     <CompileInvalidModal />
+    <HistoryRecallModal />
+    <WorkspaceModal />
   </div>
 </template>
 
@@ -524,6 +766,15 @@ const activeGridRowCount = computed(() => {
   color: var(--danger);
   border-bottom: 1px solid var(--danger);
 }
+.info-banner {
+  padding: 5px 10px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  background: var(--env-dev-bg);
+  color: var(--env-dev-fg);
+  border-bottom: 1px solid var(--env-dev-fg);
+}
 .tab-content {
   flex: 1;
   min-height: 0;
@@ -541,5 +792,60 @@ const activeGridRowCount = computed(() => {
 }
 .sb-sep {
   color: var(--border-color);
+}
+.drop-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 120;
+  background: rgba(31, 111, 235, 0.14);
+  border: 2px dashed var(--accent);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--accent);
+  pointer-events: none;
+}
+.recent-wrap {
+  position: relative;
+}
+.recent-menu {
+  position: absolute;
+  top: 24px;
+  left: 0;
+  z-index: 90;
+  min-width: 280px;
+  max-width: 440px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+}
+.recent-item {
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  border-bottom: 1px solid var(--border-color);
+}
+.recent-item:hover {
+  background: var(--bg-selected);
+}
+.recent-empty {
+  padding: 8px;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.recent-clear {
+  padding: 4px 8px;
+  font-size: 11px;
+  color: var(--danger);
+  cursor: pointer;
+  text-align: center;
+}
+.recent-clear:hover {
+  background: var(--bg-subtle);
 }
 </style>

@@ -3,8 +3,10 @@ import { computed, ref } from 'vue'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useProgramStore } from '../../stores/programStore'
+import { useTestStore } from '../../stores/testStore'
 import MonacoSqlEditor from '../editor/MonacoSqlEditor.vue'
 import VirtualDataGrid from '../grid/VirtualDataGrid.vue'
+import DbmsOutputPanel from './DbmsOutputPanel.vue'
 
 const props = defineProps<{
   tabId: string
@@ -13,6 +15,7 @@ const props = defineProps<{
 const connStore = useConnectionStore()
 const workspace = useWorkspaceStore()
 const prog = useProgramStore()
+const testStore = useTestStore()
 
 const editorRef = ref<InstanceType<typeof MonacoSqlEditor> | null>(null)
 const containerRef = ref<HTMLElement | null>(null)
@@ -30,7 +33,13 @@ function runBreak() {
   workspace.cancelTab(props.tabId)
 }
 
-defineExpose({ runExecute, runBreak })
+function runExplain() {
+  const sel = editorRef.value?.getSelectedText() ?? ''
+  const sqlToExplain = sel.trim() || st.value.sqlText
+  testStore.openExplainPlan(sqlToExplain, props.tabId)
+}
+
+defineExpose({ runExecute, runBreak, runExplain })
 
 function onSplitDragStart(e: MouseEvent) {
   e.preventDefault()
@@ -82,6 +91,22 @@ const activeResult = computed(() => {
       >
         A
       </button>
+      <button
+        class="v-btn"
+        :class="{ 'v-active': st.enableDbmsOutput }"
+        title="Toggle DBMS_OUTPUT capture"
+        @click="st.enableDbmsOutput = !st.enableDbmsOutput"
+      >
+        O
+      </button>
+      <button
+        class="v-btn"
+        :disabled="tabObj?.session?.status !== 'connected'"
+        title="Explain Plan (F5)"
+        @click="runExplain"
+      >
+        P
+      </button>
       <div class="v-sep"></div>
       <button
         class="v-btn"
@@ -114,6 +139,7 @@ const activeResult = computed(() => {
           @cursor-change="(pos) => { st.cursorLine = pos.line; st.cursorCol = pos.col }"
           @execute="runExecute"
           @break="runBreak"
+          @explain="runExplain"
         />
       </div>
 
@@ -139,6 +165,13 @@ const activeResult = computed(() => {
           >
             Output / Statistics
           </button>
+          <button
+            class="res-tab"
+            :class="{ active: st.activeResultIdx === -2 }"
+            @click="st.activeResultIdx = -2"
+          >
+            DBMS_OUTPUT ({{ st.dbmsOutput.length }})
+          </button>
           <div class="spacer"></div>
           <span v-if="st.running" class="run-ind mono">
             Running... {{ st.progressCount > 0 ? st.progressCount + ' rows' : '' }}
@@ -159,6 +192,14 @@ const activeResult = computed(() => {
           </template>
           <template v-else-if="activeResult && activeResult.error">
             <pre class="out-log err mono">{{ activeResult.error }}</pre>
+          </template>
+          <template v-else-if="st.activeResultIdx === -2">
+            <DbmsOutputPanel
+              :lines="st.dbmsOutput"
+              :enabled="st.enableDbmsOutput"
+              @toggle-enabled="st.enableDbmsOutput = !st.enableDbmsOutput"
+              @clear="st.dbmsOutput = []"
+            />
           </template>
           <template v-else>
             <div class="out-wrap mono">

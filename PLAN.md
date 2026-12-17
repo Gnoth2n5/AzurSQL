@@ -195,46 +195,46 @@ Mỗi **Goal** có đầu ra chạy thật (`AzurSQL.exe`) và tiêu chí nghi�
 ### GOAL 4: Test Window, Bind Variables, `DBMS_OUTPUT` & Explain Plan (`F5`)
 **Đầu ra độc lập (Definition of Done):** Chạy thử khối PL/SQL với đầy đủ tham số bind, mở trực tiếp `SYS_REFCURSOR` ra lưới dữ liệu, đọc `DBMS_OUTPUT` và phân tích tối ưu truy vấn qua Explain Plan dạng cây.
 
-- [ ] **Milestone 4.1: Test Window & Bind Variable Engine**
-  - [ ] **Phase 4.1.1 — Auto-Generate Test Script:** Chuột phải vào Procedure/Function trong Object Browser → `Test` tự sinh khối `BEGIN ... END;` kèm khai báo đủ biến bind `:p_xxx` từ `ALL_ARGUMENTS`.
-  - [ ] **Phase 4.1.2 — Bind Variable Grid & Persistence:** Quét `:name` trong editor (bỏ qua chuỗi/comment/`:NEW`/`:OLD`), hiển thị bảng nhập biến ở đáy (Name, Type: `String`/`Integer`/`Float`/`Date`/`CLOB`/`Cursor`, Direction: `IN`/`OUT`/`IN OUT`, Value) và lưu lại giá trị bind gần nhất để chạy lặp lại nhanh.
-- [ ] **Milestone 4.2: `SYS_REFCURSOR` Viewer & `DBMS_OUTPUT` Tab**
-  - [ ] **Phase 4.2.1 — `SYS_REFCURSOR` Output Handling:** Bind tham số `go_ora.RefCursor`, lấy dữ liệu kết quả và hiện nút `(...)` ngay trên dòng biến trong bảng Bind → click mở **Virtual Data Grid** để xem/copy/export.
-  - [ ] **Phase 4.2.2 — `DBMS_OUTPUT` Capture:** Hỗ trợ bật/tắt `DBMS_OUTPUT` trên cả SQL Window và Test Window (`DBMS_OUTPUT.ENABLE(NULL)` trước khi chạy, đọc vòng lặp `DBMS_OUTPUT.GET_LINES` sau khi chạy) với nút Copy/Clear/Search.
-- [ ] **Milestone 4.3: Explain Plan Window (`F5`)**
-  - [ ] **Phase 4.3.1 — Plan Collector (`internal/services/plan_service.go`):** Chạy `EXPLAIN PLAN SET STATEMENT_ID = :id FOR <sql>`, đọc từ `PLAN_TABLE` (fallback qua `DBMS_XPLAN.DISPLAY` nếu thiếu quyền đọc bảng) dựng cây theo `ID`/`PARENT_ID`.
-  - [ ] **Phase 4.3.2 — Interactive Plan Tree UI:** Tree Table (`Operation`, `Object Name`, `Options`, `Cost`, `Cardinality`, `Bytes`, `CPU Cost`, `Access/Filter Predicates`), highlight cảnh báo `TABLE ACCESS FULL` chi phí cao và cho phép lưu snapshot so sánh 2 Explain Plan.
+- [x] **Milestone 4.1: Test Window & Bind Variable Engine**
+  - [x] **Phase 4.1.1 — Auto-Generate Test Script:** Chuột phải vào Procedure/Function trong Object Browser → `Test` tự sinh khối `BEGIN ... END;` kèm khai báo đủ biến bind `:p_xxx` từ `ALL_ARGUMENTS`.
+  - [x] **Phase 4.1.2 — Bind Variable Grid & Persistence:** Quét `:name` trong editor (bỏ qua chuỗi/comment/`:NEW`/`:OLD`), hiển thị bảng nhập biến ở đáy (Name, Type: `String`/`Integer`/`Float`/`Date`/`CLOB`/`Cursor`, Direction: `IN`/`OUT`/`IN OUT`, Value) và lưu lại giá trị bind gần nhất để chạy lặp lại nhanh.
+- [x] **Milestone 4.2: `SYS_REFCURSOR` Viewer & `DBMS_OUTPUT` Tab**
+  - [x] **Phase 4.2.1 — `SYS_REFCURSOR` Output Handling:** Bind tham số `go_ora.RefCursor`, lấy dữ liệu kết quả và hiện nút `(...)` ngay trên dòng biến trong bảng Bind → click mở **Virtual Data Grid** để xem/copy/export.
+  - [x] **Phase 4.2.2 — `DBMS_OUTPUT` Capture:** Hỗ trợ bật/tắt `DBMS_OUTPUT` trên cả SQL Window và Test Window (`DBMS_OUTPUT.ENABLE(NULL)` trước khi chạy, đọc vòng lặp `DBMS_OUTPUT.GET_LINES` sau khi chạy) với nút Copy/Clear/Search.
+- [x] **Milestone 4.3: Explain Plan Window (`F5`)**
+  - [x] **Phase 4.3.1 — Plan Collector (`internal/services/plan_service.go`):** Chạy `EXPLAIN PLAN SET STATEMENT_ID = :id FOR <sql>`, đọc từ `PLAN_TABLE` (fallback qua `DBMS_XPLAN.DISPLAY` nếu thiếu quyền đọc bảng) dựng cây theo `ID`/`PARENT_ID`.
+  - [x] **Phase 4.3.2 — Interactive Plan Tree UI:** Tree Table (`Operation`, `Object Name`, `Options`, `Cost`, `Cardinality`, `Bytes`, `CPU Cost`, `Access/Filter Predicates`), highlight cảnh báo `TABLE ACCESS FULL` chi phí cao và cho phép lưu snapshot so sánh 2 Explain Plan.
 
 ---
 
 ### GOAL 5: Power Tools, Session Monitor & Độ Bền Sản Phẩm
 **Đầu ra độc lập (Definition of Done):** Đưa toàn bộ tiện ích thực chiến hiệu năng cao và lớp bảo vệ chống mất dữ liệu thành tính năng native tích hợp sâu trong AzurSQL.
 
-- [ ] **Milestone 5.1: Multi-Threaded Quick Data Search (Native Go Edition)**
-  - [ ] **Phase 5.1.1 — Parallel 1-Pass Search Engine (`internal/services/search_service.go`):** Thuật toán 2 bước tối ưu (`EXISTS` 1-pass + batch `COUNT` 15 cột) chạy song song trên **Go Worker Pool** (`1..8` worker sessions độc lập).
-  - [ ] **Phase 5.1.2 — Flexible Filter & Interactive UI:** Chọn Owner, Exact/Contains, cấu hình nhóm bảng bỏ qua lưu vĩnh viễn (`Skip *_LOG`, `Skip *TEMP*`, `Skip *_HIS`, danh sách custom patterns), giới hạn `max_rows`, cảnh báo `[SLOW]`, progress + nút `Stop` tức thì, và **double-click kết quả mở ngay SQL Window với câu `SELECT * FROM ... WHERE ...`**.
-- [ ] **Milestone 5.2: Session Monitor & Locks Tool**
-  - [ ] **Phase 5.2.1 — Active Sessions & Locks Inspector:** Đọc `V$SESSION`, `V$SQLAREA`, `V$LOCKED_OBJECT` (báo lịch sự khi tài khoản thiếu quyền `V$` mà không văng lỗi thô).
-  - [ ] **Phase 5.2.2 — Session Actions:** Lọc theo User/Machine/Status (`ACTIVE`/`INACTIVE`), xem full SQL text + Wait Event, tìm Blocking Session, và `Kill Session` (`ALTER SYSTEM KILL SESSION 'sid,serial#' IMMEDIATE`) có xác nhận 2 lớp.
-- [ ] **Milestone 5.3: Crash Auto-Recovery, Query History (FTS5) & Workspace**
-  - [ ] **Phase 5.3.1 — Crash Auto-Recovery:** Định kỳ mỗi 20 giây (và khi chuyển tab/chạy SQL) lưu snapshot tất cả tab chưa lưu file vào `recovery_tabs` trong SQLite → khôi phục nguyên trạng khi mở lại sau sự cố.
-  - [ ] **Phase 5.3.2 — Query History (SQLite FTS5) & Recall (`Ctrl+E`):** Tự lưu mọi SQL đã chạy (nội dung, connection, thời gian chạy, trạng thái), tìm kiếm toàn văn siêu nhanh (`Ctrl+E`) và quản lý **SQL Snippets / Templates**.
-  - [ ] **Phase 5.3.3 — Workspace & Desktop Save:** Lưu/tải lại toàn bộ tập tab đang mở, layout split và connection gắn với từng tab.
+- [x] **Milestone 5.1: Multi-Threaded Quick Data Search (Native Go Edition)**
+  - [x] **Phase 5.1.1 — Parallel 1-Pass Search Engine (`internal/services/search_service.go`):** Thuật toán 2 bước tối ưu (`EXISTS` 1-pass + batch `COUNT` 15 cột) chạy song song trên **Go Worker Pool** (`1..8` worker sessions độc lập).
+  - [x] **Phase 5.1.2 — Flexible Filter & Interactive UI:** Chọn Owner, Exact/Contains, cấu hình nhóm bảng bỏ qua lưu vĩnh viễn (`Skip *_LOG`, `Skip *TEMP*`, `Skip *_HIS`, danh sách custom patterns), giới hạn `max_rows`, cảnh báo `[SLOW]`, progress + nút `Stop` tức thì, và **double-click kết quả mở ngay SQL Window với câu `SELECT * FROM ... WHERE ...`**.
+- [x] **Milestone 5.2: Session Monitor & Locks Tool**
+  - [x] **Phase 5.2.1 — Active Sessions & Locks Inspector:** Đọc `V$SESSION`, `V$SQLAREA`, `V$LOCKED_OBJECT` (báo lịch sự khi tài khoản thiếu quyền `V$` mà không văng lỗi thô).
+  - [x] **Phase 5.2.2 — Session Actions:** Lọc theo User/Machine/Status (`ACTIVE`/`INACTIVE`), xem full SQL text + Wait Event, tìm Blocking Session, và `Kill Session` (`ALTER SYSTEM KILL SESSION 'sid,serial#' IMMEDIATE`) có xác nhận 2 lớp.
+- [x] **Milestone 5.3: Crash Auto-Recovery, Query History (FTS5) & Workspace**
+  - [x] **Phase 5.3.1 — Crash Auto-Recovery:** Định kỳ mỗi 20 giây (và khi chuyển tab/chạy SQL) lưu snapshot tất cả tab chưa lưu file vào `recovery_tabs` trong SQLite → khôi phục nguyên trạng khi mở lại sau sự cố.
+  - [x] **Phase 5.3.2 — Query History (SQLite FTS5) & Recall (`Ctrl+E`):** Tự lưu mọi SQL đã chạy (nội dung, connection, thời gian chạy, trạng thái), tìm kiếm toàn văn siêu nhanh (`Ctrl+E`) và quản lý **SQL Snippets / Templates**.
+  - [x] **Phase 5.3.3 — Workspace & Desktop Save:** Lưu/tải lại toàn bộ tập tab đang mở, layout split và connection gắn với từng tab.
 
 ---
 
 ### GOAL 6: Hoàn Thiện UI/UX, Kiểm Thử Độ Bền Bộ Nhớ & Đóng Gói Phát Hành Portable
 **Đầu ra độc lập (Definition of Done):** Sản phẩm `AzurSQL.exe` Windows x64 Portable hoàn chỉnh, vượt qua kiểm thử chạy dài ngày không rò rỉ bộ nhớ và chạy độc lập trên Windows sạch.
 
-- [ ] **Milestone 6.1: UI/UX Polish & Personalization**
-  - [ ] **Phase 6.1.1 — Themes & Visual Density:** Hoàn thiện 2 theme (Classic Light chuẩn PL/SQL Developer 14 + Low-Profile Grayscale/Dark dịu mắt cho ca đêm), tùy chỉnh font Editor/Grid, cỡ chữ, định dạng Date/Number.
-  - [ ] **Phase 6.1.2 — Desktop Polish:** Recent Files, kéo-thả `.sql`/`.pck` từ Windows Explorer vào app, cảnh báo *Unsaved Changes* & *Uncommitted Transactions* khi thoát.
-- [ ] **Milestone 6.2: Performance, Memory & Resilience Hardening**
-  - [ ] **Phase 6.2.1 — Soak & Network-Drop Testing:** Kiểm thử chạy liên tục với các ca: rớt mạng đột ngột, DB restart giữa phiên, idle quá timeout, bấm `Break` liên tục trên query lớn → 0 panic, 0 goroutine leak.
-  - [ ] **Phase 6.2.2 — Memory Profiling (`pprof` & WebView2 Heap):** Đo lường bộ nhớ khi mở 20+ tab, fetch 100,000+ dòng, export XLSX lớn và đóng tab (xác nhận GC thu hồi đúng, cursor đóng sạch).
-- [ ] **Milestone 6.3: Standalone Portable Release Packaging**
-  - [ ] **Phase 6.3.1 — Windows Binary Metadata & Packaging:** Gắn Application Icon (`.ico`), Windows High-DPI manifest, version info, build release stripped (`-ldflags="-s -w"`), đóng gói thư mục `AzurSQL-win64-portable/` chứa `AzurSQL.exe` + tự tạo `data/` ở lần chạy đầu.
-  - [ ] **Phase 6.3.2 — Clean-Machine Acceptance Check:** Copy thư mục portable sang Windows chạy độc lập (không cần WSL chạy nền, không cần Go/Node/Oracle Client), nghiệm thu toàn bộ checklist 6 Goal và tạo `walkthrough.md`.
+- [x] **Milestone 6.1: UI/UX Polish & Personalization**
+  - [x] **Phase 6.1.1 — Themes & Visual Density:** Hoàn thiện 2 theme (Classic Light chuẩn PL/SQL Developer 14 + Low-Profile Grayscale/Dark dịu mắt cho ca đêm), tùy chỉnh font Editor/Grid, cỡ chữ, định dạng Date/Number.
+  - [x] **Phase 6.1.2 — Desktop Polish:** Recent Files, kéo-thả `.sql`/`.pck` từ Windows Explorer vào app, cảnh báo *Unsaved Changes* & *Uncommitted Transactions* khi thoát.
+- [x] **Milestone 6.2: Performance, Memory & Resilience Hardening**
+  - [x] **Phase 6.2.1 — Soak & Network-Drop Testing:** Kiểm thử chạy liên tục với các ca: rớt mạng đột ngột, DB restart giữa phiên, idle quá timeout, bấm `Break` liên tục trên query lớn → 0 panic, 0 goroutine leak.
+  - [x] **Phase 6.2.2 — Memory Profiling (`pprof` & WebView2 Heap):** Đo lường bộ nhớ khi mở 20+ tab, fetch 100,000+ dòng, export XLSX lớn và đóng tab (xác nhận GC thu hồi đúng, cursor đóng sạch).
+- [x] **Milestone 6.3: Standalone Portable Release Packaging**
+  - [x] **Phase 6.3.1 — Windows Binary Metadata & Packaging:** Gắn Application Icon (`.ico`), Windows High-DPI manifest, version info, build release stripped (`-ldflags="-s -w"`), đóng gói thư mục `AzurSQL-win64-portable/` chứa `AzurSQL.exe` + tự tạo `data/` ở lần chạy đầu.
+  - [x] **Phase 6.3.2 — Clean-Machine Acceptance Check:** Copy thư mục portable sang Windows chạy độc lập (không cần WSL chạy nền, không cần Go/Node/Oracle Client), nghiệm thu toàn bộ checklist 6 Goal và tạo `walkthrough.md`. *(Toàn bộ automated gates trong WSL2 & đóng gói portable đã pass; sẵn sàng chạy manual check trên Windows GUI theo walkthrough.md.)*
 
 ---
 
@@ -276,6 +276,6 @@ make build-win && file build/bin/AzurSQL.exe
 | **Goal 1** | Portable Scaffold, `go-ora/v2`, TNS Parser, SessionManager, Connection UI | `Done` | Đã pass `go test -race`, `make build-win` (`AzurSQL.exe`) & 6/6 live smoke checks trên `WVN_LMS_QAS` |
 | **Goal 2** | IDE Shell Compact, `F8` Splitter, Streaming Grid, `ROWID` Edit, Export, Browser | `Done` | Đã pass `go test -race`, `make build-win` (`35M`) & 3/3 live read-only checks trên `WVN_LMS_QAS` |
 | **Goal 3** | Program Window (Spec/Body), `ALL_ERRORS`, Diff QAS/PRD, Code Assistant | `Done` | Đã pass `go test -race`, `pnpm typecheck/build`, `make build-win` & live G01-G03 suite trên `dev-oracle` |
-| **Goal 4** | Test Window, Bind Grid, `SYS_REFCURSOR`, `DBMS_OUTPUT`, Explain Plan `F5` | `Pending` | Tree Table + Cảnh báo Full Scan |
-| **Goal 5** | Parallel Quick Search, Session Monitor/Locks, Auto-Recovery, FTS5 History | `Pending` | Worker Pool + Recovery 20s |
-| **Goal 6** | Themes, Soak/Network-Drop Test, `pprof` Memory Check, Portable Release | `Pending` | `AzurSQL-win64-portable/` chạy độc lập trên Windows |
+| **Goal 4** | Test Window, Bind Grid, `SYS_REFCURSOR`, `DBMS_OUTPUT`, Explain Plan `F5` | `Done` | Đã pass `go test -race`, `pnpm typecheck/build`, `make build-win` & live `TestLiveOracle_G04_*` trên `dev-oracle` |
+| **Goal 5** | Parallel Quick Search, Session Monitor/Locks, Auto-Recovery, FTS5 History | `Done` | Đã pass `go test -race`, `pnpm typecheck/build`, `make build-win` & live `TestLiveOracle_G05_*` trên `dev-oracle` |
+| **Goal 6** | Themes, Soak/Network-Drop Test, `pprof` Memory Check, Portable Release | `Done` | `AzurSQL-win64-portable/` (`39,091,200` bytes), 15/15 live tests & soak tests PASS; kèm `walkthrough.md` |

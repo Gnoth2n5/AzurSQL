@@ -3,7 +3,10 @@ package main
 import (
 	"context"
 	"embed"
+	"flag"
 	"log"
+	"net/http"
+	_ "net/http/pprof"
 	"time"
 
 	"azursql/internal/app"
@@ -16,12 +19,25 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 //go:embed all:frontend/dist
 var assets embed.FS
 
 func main() {
+	pprofAddr := flag.String("pprof", "", "Optional loopback address for net/http/pprof diagnostics (e.g. 127.0.0.1:6060)")
+	flag.Parse()
+
+	if *pprofAddr != "" {
+		go func(addr string) {
+			log.Printf("AzurSQL pprof diagnostics listening on http://%s/debug/pprof/", addr)
+			if err := http.ListenAndServe(addr, nil); err != nil {
+				log.Printf("pprof server stopped: %v", err)
+			}
+		}(*pprofAddr)
+	}
+
 	paths, err := config.ResolvePaths("")
 	if err != nil {
 		log.Fatalf("resolve portable paths: %v", err)
@@ -41,6 +57,8 @@ func main() {
 	repo := storage.NewConnectionRepo(db, prot)
 	browserRepo := storage.NewBrowserRepo(db)
 	metadataRepo := storage.NewMetadataRepo(db)
+	testRepo := storage.NewTestRepo(db)
+	toolsRepo := storage.NewToolsRepo(db)
 	settings, err := repo.GetSettings()
 	if err != nil {
 		settings = config.DefaultSettings()
@@ -53,19 +71,40 @@ func main() {
 	sessMgr.SetKeepAlive(time.Duration(settings.KeepAliveSeconds) * time.Second)
 
 	querySvc := services.NewQueryService(sessMgr, emitter)
+	querySvc.SetHistoryRecorder(func(profileID int64, profileName, username, dbName, sqlText string, elapsedMs int64, status, errMsg, rowsInfo string) {
+		_, _ = toolsRepo.AddHistoryEntry(storage.QueryHistoryEntry{
+			ProfileID:    profileID,
+			ProfileName:  profileName,
+			Username:     username,
+			DatabaseName: dbName,
+			SQLText:      sqlText,
+			ElapsedMs:    elapsedMs,
+			Status:       status,
+			ErrorMsg:     errMsg,
+			RowsInfo:     rowsInfo,
+		})
+	})
 	browserSvc := services.NewBrowserService(sessMgr)
 	programSvc := services.NewProgramService(sessMgr, emitter)
 	metadataSvc := services.NewMetadataService(sessMgr, metadataRepo)
+	testSvc := services.NewTestService(sessMgr, testRepo)
+	planSvc := services.NewPlanService(sessMgr, testRepo)
+	searchSvc := services.NewSearchService(drv, sessMgr, emitter)
+	monitorSvc := services.NewMonitorService(sessMgr)
 
 	connAPI := app.NewConnectionAPI(paths, repo, drv, sessMgr)
 	connAPI.SetOnTabDisconnect(func(tabID string) {
 		querySvc.CancelTab(tabID)
 		querySvc.CloseTabCursors(tabID)
 		programSvc.CancelInvalidCompile(tabID)
+		testSvc.CancelTab(tabID)
+		searchSvc.CancelTab(tabID)
 	})
 	queryAPI := app.NewQueryAPI(querySvc)
 	browserAPI := app.NewBrowserAPI(browserSvc, browserRepo)
 	programAPI := app.NewProgramAPI(paths, repo, drv, programSvc, metadataSvc)
+	testAPI := app.NewTestAPI(testSvc, planSvc)
+	toolsAPI := app.NewToolsAPI(searchSvc, monitorSvc, toolsRepo)
 
 	if err := wails.Run(&options.App{
 		Title:     "AzurSQL",
@@ -76,13 +115,55 @@ func main() {
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
+		DragAndDrop: &options.DragAndDrop{
+			EnableFileDrop:     true,
+			DisableWebViewDrop: true,
+		},
 		OnStartup: func(ctx context.Context) {
 			emitter.SetContext(ctx)
 			connAPI.SetContext(ctx)
 			queryAPI.SetContext(ctx)
 			browserAPI.SetContext(ctx)
 			programAPI.SetContext(ctx)
+			testAPI.SetContext(ctx)
+			toolsAPI.SetContext(ctx)
 			sessMgr.Start()
+
+			runtime.OnFileDrop(ctx, func(x, y int, dropped []string) {
+				if len(dropped) > 0 {
+					emitter.Emit("app:file-dropped", dropped)
+				}
+			})
+		},
+		OnBeforeClose: func(ctx context.Context) (prevent bool) {
+			hasTx := sessMgr.HasDirtyTransactions()
+			dirtyCount := connAPI.DirtyEditorCount()
+			if !hasTx && dirtyCount == 0 {
+				return false
+			}
+			msg := "You have"
+			if dirtyCount > 0 {
+				msg += " unsaved editor changes"
+			}
+			if dirtyCount > 0 && hasTx {
+				msg += " and"
+			}
+			if hasTx {
+				msg += " uncommitted Oracle transactions (F10 Commit / Shift+F10 Rollback)"
+			}
+			msg += ".\n\nAre you sure you want to exit AzurSQL?"
+			choice, err := runtime.MessageDialog(ctx, runtime.MessageDialogOptions{
+				Type:          runtime.QuestionDialog,
+				Title:         "Confirm Exit — AzurSQL",
+				Message:       msg,
+				Buttons:       []string{"Yes", "No"},
+				DefaultButton: "No",
+				CancelButton:  "No",
+			})
+			if err != nil {
+				return false
+			}
+			return choice != "Yes"
 		},
 		OnShutdown: func(ctx context.Context) {
 			sessMgr.Stop()
@@ -92,6 +173,8 @@ func main() {
 			queryAPI,
 			browserAPI,
 			programAPI,
+			testAPI,
+			toolsAPI,
 		},
 	}); err != nil {
 		log.Fatalf("wails run error: %v", err)

@@ -3,11 +3,15 @@ import { computed, reactive, ref, watch } from 'vue'
 import {
   azurApi,
   type CellValue,
+  type ColumnMeta,
   type QueryResultSet,
   type RowInsert,
   type RowUpdate
 } from '../../api/azursql'
+import { useConnectionStore } from '../../stores/connectionStore'
 import LobModal from './LobModal.vue'
+
+const connStore = useConnectionStore()
 
 const ROW_HEIGHT = 22
 
@@ -173,6 +177,26 @@ function getCellDisplay(origRowIdx: number, colIdx: number): { text: string; isN
   const c = props.result.rows[origRowIdx]?.[colIdx]
   if (!c) return { text: '', isNull: true, modified: false }
   return { text: c.text, isNull: c.isNull, modified: false }
+}
+
+function formatDisplayCell(rawText: string, col: ColumnMeta | undefined): string {
+  if (!rawText || !col || col.isRowId || col.isLob || col.isBinary) return rawText
+  const dbType = (col.databaseType || '').toUpperCase()
+  if (dbType.includes('DATE') || dbType.includes('TIME')) {
+    const fmt = connStore.settings.dateFormat
+    const m = /^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}:\d{2}:\d{2}))?/.exec(rawText)
+    if (m) {
+      if (fmt === 'YYYY-MM-DD') return `${m[1]}-${m[2]}-${m[3]}`
+      if (fmt === 'DD/MM/YYYY HH24:MI:SS') return m[4] ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : `${m[3]}/${m[2]}/${m[1]}`
+    }
+  }
+  if (connStore.settings.numberFormat === 'grouped' && (dbType.includes('NUM') || dbType.includes('INT') || dbType.includes('DEC') || dbType.includes('FLOAT'))) {
+    const m = /^(-?\d+)(\.\d+)?$/.exec(rawText.trim())
+    if (m) {
+      return m[1].replace(/\B(?=(\d{3})+(?!\d))/g, ',') + (m[2] ?? '')
+    }
+  }
+  return rawText
 }
 
 // LOB Modal
@@ -468,7 +492,7 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
               </template>
               <template v-else>
                 <span v-if="getCellDisplay(item.origIdx, cIdx).isNull" class="null-tag">{NULL}</span>
-                <span v-else>{{ getCellDisplay(item.origIdx, cIdx).text }}</span>
+                <span v-else>{{ getCellDisplay(item.origIdx, cIdx).modified ? getCellDisplay(item.origIdx, cIdx).text : formatDisplayCell(getCellDisplay(item.origIdx, cIdx).text, col) }}</span>
               </template>
             </td>
           </tr>
@@ -575,7 +599,7 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
   border-collapse: collapse;
   table-layout: fixed;
   width: max-content;
-  font-size: 12px;
+  font-size: var(--grid-font-size, 12px);
 }
 .data-tbl thead th {
   position: sticky;

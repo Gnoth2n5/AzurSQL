@@ -9,11 +9,13 @@ export interface SqlTabRuntime {
   cursorLine: number
   cursorCol: number
   autoSelect: boolean
+  enableDbmsOutput: boolean
   running: boolean
   progressCount: number
   totalElapsedMs: number
   results: QueryResultSet[]
-  activeResultIdx: number // -1 = Output/Stats tab
+  dbmsOutput: string[]
+  activeResultIdx: number // -1 = Output/Stats tab, -2 = DBMS_OUTPUT tab
   errorText: string
 }
 
@@ -30,10 +32,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         cursorLine: 2,
         cursorCol: 1,
         autoSelect: true,
+        enableDbmsOutput: false,
         running: false,
         progressCount: 0,
         totalElapsedMs: 0,
         results: [],
+        dbmsOutput: [],
         activeResultIdx: 0,
         errorText: ''
       }
@@ -74,12 +78,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         cursorLine: st.cursorLine,
         cursorCol: st.cursorCol,
         autoSelect: st.autoSelect,
-        pageSize: 100
+        pageSize: 100,
+        enableDbmsOutput: st.enableDbmsOutput
       })
       st.results = resp.results
+      st.dbmsOutput = resp.dbmsOutput ?? []
       st.totalElapsedMs = resp.totalElapsedMs
       const firstGrid = resp.results.findIndex((r) => r.columns && r.columns.length > 0 && !r.error)
-      st.activeResultIdx = firstGrid >= 0 ? firstGrid : -1
+      st.activeResultIdx = firstGrid >= 0 ? firstGrid : st.enableDbmsOutput && st.dbmsOutput.length > 0 ? -2 : -1
 
       const activeTabObj = connStore.tabs.find((t) => t.tabId === tabId)
       if (activeTabObj?.session) {

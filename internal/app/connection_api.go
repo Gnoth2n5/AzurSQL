@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"azursql/internal/config"
@@ -43,6 +44,7 @@ type ConnectionAPI struct {
 	driver          oracle.Driver
 	sessions        *oracle.SessionManager
 	onTabDisconnect func(tabID string)
+	dirtyEditors    atomic.Int32
 }
 
 func NewConnectionAPI(
@@ -66,11 +68,57 @@ func (a *ConnectionAPI) SetContext(ctx context.Context) {
 func (a *ConnectionAPI) GetAppInfo() AppInfo {
 	return AppInfo{
 		Name:    "AzurSQL",
-		Version: "0.3.0-g03",
+		Version: "1.0.0",
 		DataDir: a.paths.DataDir,
 		DBPath:  a.paths.DBPath,
 		ExeDir:  a.paths.ExeDir,
 	}
+}
+
+func (a *ConnectionAPI) SetDirtyEditorCount(n int) {
+	if n < 0 {
+		n = 0
+	}
+	a.dirtyEditors.Store(int32(n))
+}
+
+func (a *ConnectionAPI) DirtyEditorCount() int {
+	return int(a.dirtyEditors.Load())
+}
+
+func (a *ConnectionAPI) AddRecentFile(path string) ([]string, error) {
+	p := strings.TrimSpace(path)
+	if p == "" {
+		st, err := a.repo.GetSettings()
+		return st.RecentFiles, err
+	}
+	st, err := a.repo.GetSettings()
+	if err != nil {
+		return nil, err
+	}
+	next := make([]string, 0, 15)
+	next = append(next, p)
+	for _, existing := range st.RecentFiles {
+		if !strings.EqualFold(existing, p) {
+			next = append(next, existing)
+			if len(next) >= 15 {
+				break
+			}
+		}
+	}
+	st.RecentFiles = next
+	saved, err := a.repo.SaveSettings(st)
+	return saved.RecentFiles, err
+}
+
+func (a *ConnectionAPI) ClearRecentFiles() ([]string, error) {
+	st, err := a.repo.GetSettings()
+	if err != nil {
+		return nil, err
+	}
+	st.RecentFiles = []string{}
+	saved, err := a.repo.SaveSettings(st)
+	return saved.RecentFiles, err
 }
 
 func (a *ConnectionAPI) GetSettings() (config.AppSettings, error) {

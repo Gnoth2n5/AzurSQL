@@ -11,6 +11,20 @@ export interface AppSettings {
   keepAliveSeconds: number
   tnsAdminPath: string
   theme: 'classic' | 'night'
+  editorFontFamily: string
+  editorFontSize: number
+  gridFontSize: number
+  dateFormat: string
+  numberFormat: 'plain' | 'grouped'
+  recentFiles: string[]
+}
+
+export interface OpenedFileResult {
+  kind: 'sql' | 'program'
+  filePath: string
+  name: string
+  text: string
+  program?: ProgramSource
 }
 
 export interface TNSEntry {
@@ -97,6 +111,9 @@ interface ConnectionAPIBindings {
   CommitTab(tabId: string): Promise<TabSessionInfo>
   RollbackTab(tabId: string): Promise<TabSessionInfo>
   ListTabSessions(): Promise<TabSessionInfo[]>
+  SetDirtyEditorCount(n: number): Promise<void>
+  AddRecentFile(path: string): Promise<string[]>
+  ClearRecentFiles(): Promise<string[]>
 }
 
 export interface ColumnMeta {
@@ -133,6 +150,7 @@ export interface ExecuteRequest {
   cursorCol: number
   autoSelect: boolean
   pageSize: number
+  enableDbmsOutput?: boolean
 }
 
 export interface QueryResultSet {
@@ -153,6 +171,7 @@ export interface QueryResultSet {
 
 export interface ExecuteBatchResponse {
   results: QueryResultSet[]
+  dbmsOutput?: string[]
   totalElapsedMs: number
   dirtyTx: boolean
 }
@@ -348,6 +367,223 @@ export interface SchemaCatalogSummary {
   updatedAt: string
 }
 
+export interface BindVariable {
+  name: string
+  type: 'String' | 'Integer' | 'Float' | 'Date' | 'CLOB' | 'Cursor'
+  direction: 'IN' | 'OUT' | 'IN OUT'
+  value: string
+  isNull: boolean
+}
+
+export interface GeneratedTestScript {
+  script: string
+  binds: BindVariable[]
+  scriptKey: string
+}
+
+export interface TestExecuteRequest {
+  tabId: string
+  script: string
+  scriptKey: string
+  binds: BindVariable[]
+  enableDbmsOutput: boolean
+  maxCursorRows: number
+}
+
+export interface TestExecuteResponse {
+  binds: BindVariable[]
+  cursors: Record<string, QueryResultSet>
+  dbmsOutput: string[]
+  elapsedMs: number
+  dirtyTx: boolean
+  message: string
+  error: string
+}
+
+export interface BindValueRecord {
+  scriptKey: string
+  varName: string
+  varType: string
+  direction: string
+  varValue: string
+  isNull: boolean
+  updatedAt: string
+}
+
+export interface PlanNode {
+  id: number
+  parentId: number
+  depth: number
+  operation: string
+  options: string
+  objectOwner: string
+  objectName: string
+  cost: number
+  cardinality: number
+  bytes: number
+  cpuCost: number
+  ioCost: number
+  accessPredicates: string
+  filterPredicates: string
+  fullTableScan: boolean
+  warningLevel: '' | 'warn' | 'high'
+}
+
+export interface ExplainPlanResult {
+  statementId: string
+  sql: string
+  nodes: PlanNode[]
+  rawText: string
+  totalCost: number
+  warnings: string[]
+  usedFallback: boolean
+  elapsedMs: number
+}
+
+export interface PlanSnapshotRecord {
+  id: number
+  name: string
+  sqlText: string
+  totalCost: number
+  planJson: string
+  rawText: string
+  createdAt: string
+}
+
+export interface QuickSearchRequest {
+  tabId: string
+  owner: string
+  searchValue: string
+  exactMatch: boolean
+  tableFilter: string
+  skipPatterns: string[]
+  maxRows: number
+  workers: number
+  slowThresholdMs: number
+}
+
+export interface SearchHit {
+  owner: string
+  tableName: string
+  columnName: string
+  matchCount: number
+  sampleSql: string
+  elapsedMs: number
+}
+
+export interface SlowTableNotice {
+  owner: string
+  tableName: string
+  numRows: number
+  elapsedMs: number
+}
+
+export interface QuickSearchSummary {
+  searchId: string
+  totalTables: number
+  scannedTables: number
+  matchedTables: number
+  totalHits: number
+  elapsedMs: number
+  canceled: boolean
+  hits: SearchHit[]
+  slowTables: SlowTableNotice[]
+  error: string
+}
+
+export interface SearchPreset {
+  id: number
+  name: string
+  skipPatterns: string[]
+  maxRows: number
+  workerCount: number
+  slowThresholdMs: number
+  updatedAt: string
+}
+
+export interface OracleSessionRow {
+  sid: number
+  serial: number
+  username: string
+  osUser: string
+  machine: string
+  program: string
+  status: string
+  event: string
+  waitClass: string
+  secondsInWait: number
+  blockingSession: number | null
+  sqlId: string
+  sqlText: string
+  logonTime: string
+}
+
+export interface OracleLockRow {
+  sid: number
+  serial: number
+  username: string
+  objectOwner: string
+  objectName: string
+  objectType: string
+  lockedMode: string
+  osUser: string
+  machine: string
+}
+
+export interface MonitorSessionsResponse {
+  sessions: OracleSessionRow[]
+  permissionDenied: boolean
+  permissionMessage: string
+}
+
+export interface MonitorLocksResponse {
+  locks: OracleLockRow[]
+  permissionDenied: boolean
+  permissionMessage: string
+}
+
+export interface RecoveryTab {
+  tabId: string
+  kind: string
+  title: string
+  profileId: number
+  filePath: string
+  contentJson: string
+  isDirty: boolean
+  sortOrder: number
+  updatedAt: string
+}
+
+export interface QueryHistoryEntry {
+  id: number
+  executedAt: string
+  profileId: number
+  profileName: string
+  username: string
+  databaseName: string
+  sqlText: string
+  elapsedMs: number
+  status: 'OK' | 'ERROR'
+  errorMsg: string
+  rowsInfo: string
+}
+
+export interface SqlSnippet {
+  id: number
+  name: string
+  category: string
+  shortcut: string
+  body: string
+  updatedAt: string
+}
+
+export interface WorkspaceRecord {
+  id: number
+  name: string
+  layoutJson: string
+  updatedAt: string
+}
+
 interface QueryAPIBindings {
   ExecuteSQL(req: ExecuteRequest): Promise<ExecuteBatchResponse>
   FetchNextPage(resultId: string, pageSize: number): Promise<FetchPageResponse>
@@ -386,6 +622,7 @@ interface ProgramAPIBindings {
   CancelInvalidCompile(tabId: string): Promise<void>
   OpenProgramFile(): Promise<ProgramSource>
   OpenTextFile(): Promise<LocalTextFile>
+  OpenFileByPath(filePath: string): Promise<OpenedFileResult>
   SaveProgramFile(src: ProgramSource, saveAs: boolean): Promise<string>
   LoadObjectSourceFromProfile(
     profileId: number,
@@ -401,6 +638,41 @@ interface ProgramAPIBindings {
   GetPackageMembers(tabId: string, profileKey: string, owner: string, pkgName: string): Promise<PackageMemberHint[]>
 }
 
+interface TestAPIBindings {
+  ExtractBinds(script: string): Promise<string[]>
+  GenerateTestScript(tabId: string, owner: string, packageName: string, objectName: string, overload: string): Promise<GeneratedTestScript>
+  ExecuteTest(req: TestExecuteRequest): Promise<TestExecuteResponse>
+  CancelTestTab(tabId: string): Promise<void>
+  LoadBindValues(scriptKey: string): Promise<BindValueRecord[]>
+  ExplainPlan(tabId: string, sqlText: string): Promise<ExplainPlanResult>
+  SavePlanSnapshot(name: string, sqlText: string, plan: ExplainPlanResult): Promise<PlanSnapshotRecord>
+  ListPlanSnapshots(): Promise<PlanSnapshotRecord[]>
+  DeletePlanSnapshot(id: number): Promise<void>
+}
+
+interface ToolsAPIBindings {
+  StartQuickSearch(req: QuickSearchRequest): Promise<QuickSearchSummary>
+  CancelQuickSearch(searchId: string): Promise<void>
+  ListSearchPresets(): Promise<SearchPreset[]>
+  SaveSearchPreset(p: SearchPreset): Promise<SearchPreset>
+  DeleteSearchPreset(id: number): Promise<void>
+  ListOracleSessions(tabId: string, userFilter: string, machineFilter: string, statusFilter: string): Promise<MonitorSessionsResponse>
+  ListOracleLocks(tabId: string): Promise<MonitorLocksResponse>
+  KillOracleSession(tabId: string, sid: number, serial: number, immediate: boolean): Promise<void>
+  SaveRecoverySnapshot(tabs: RecoveryTab[]): Promise<void>
+  LoadRecoverySnapshot(): Promise<RecoveryTab[]>
+  ClearRecoverySnapshot(): Promise<void>
+  SearchQueryHistory(query: string, limit: number): Promise<QueryHistoryEntry[]>
+  DeleteHistoryEntry(id: number): Promise<void>
+  ClearQueryHistory(): Promise<void>
+  ListSnippets(): Promise<SqlSnippet[]>
+  SaveSnippet(s: SqlSnippet): Promise<SqlSnippet>
+  DeleteSnippet(id: number): Promise<void>
+  ListWorkspaces(): Promise<WorkspaceRecord[]>
+  SaveWorkspace(w: WorkspaceRecord): Promise<WorkspaceRecord>
+  DeleteWorkspace(id: number): Promise<void>
+}
+
 declare global {
   interface Window {
     go?: {
@@ -409,6 +681,8 @@ declare global {
         QueryAPI?: QueryAPIBindings
         BrowserAPI?: BrowserAPIBindings
         ProgramAPI?: ProgramAPIBindings
+        TestAPI?: TestAPIBindings
+        ToolsAPI?: ToolsAPIBindings
       }
     }
     runtime?: {
@@ -449,6 +723,22 @@ function getProgramAPI(): ProgramAPIBindings {
   return api
 }
 
+function getTestAPI(): TestAPIBindings {
+  const api = window.go?.app?.TestAPI
+  if (!api) {
+    throw new Error('TestAPI unavailable outside Wails runtime.')
+  }
+  return api
+}
+
+function getToolsAPI(): ToolsAPIBindings {
+  const api = window.go?.app?.ToolsAPI
+  if (!api) {
+    throw new Error('ToolsAPI unavailable outside Wails runtime.')
+  }
+  return api
+}
+
 export const isWailsRuntime = (): boolean => Boolean(window.go?.app?.ConnectionAPI)
 
 export const azurApi = {
@@ -474,6 +764,9 @@ export const azurApi = {
   commitTab: (tabId: string): Promise<TabSessionInfo> => getConnAPI().CommitTab(tabId),
   rollbackTab: (tabId: string): Promise<TabSessionInfo> => getConnAPI().RollbackTab(tabId),
   listTabSessions: (): Promise<TabSessionInfo[]> => getConnAPI().ListTabSessions(),
+  setDirtyEditorCount: (n: number): Promise<void> => getConnAPI().SetDirtyEditorCount(n),
+  addRecentFile: (path: string): Promise<string[]> => getConnAPI().AddRecentFile(path),
+  clearRecentFiles: (): Promise<string[]> => getConnAPI().ClearRecentFiles(),
 
   // QueryAPI
   executeSQL: (req: ExecuteRequest): Promise<ExecuteBatchResponse> => getQueryAPI().ExecuteSQL(req),
@@ -529,6 +822,7 @@ export const azurApi = {
   cancelInvalidCompile: (tabId: string): Promise<void> => getProgramAPI().CancelInvalidCompile(tabId),
   openProgramFile: (): Promise<ProgramSource> => getProgramAPI().OpenProgramFile(),
   openTextFile: (): Promise<LocalTextFile> => getProgramAPI().OpenTextFile(),
+  openFileByPath: (filePath: string): Promise<OpenedFileResult> => getProgramAPI().OpenFileByPath(filePath),
   saveProgramFile: (src: ProgramSource, saveAs: boolean): Promise<string> =>
     getProgramAPI().SaveProgramFile(src, saveAs),
   loadObjectSourceFromProfile: (
@@ -548,6 +842,49 @@ export const azurApi = {
     getProgramAPI().GetTableColumns(tabId, profileKey, owner, tableName),
   getPackageMembers: (tabId: string, profileKey: string, owner: string, pkgName: string): Promise<PackageMemberHint[]> =>
     getProgramAPI().GetPackageMembers(tabId, profileKey, owner, pkgName),
+
+  // TestAPI & Explain Plan
+  extractBinds: (script: string): Promise<string[]> => getTestAPI().ExtractBinds(script),
+  generateTestScript: (
+    tabId: string,
+    owner: string,
+    packageName: string,
+    objectName: string,
+    overload = ''
+  ): Promise<GeneratedTestScript> => getTestAPI().GenerateTestScript(tabId, owner, packageName, objectName, overload),
+  executeTest: (req: TestExecuteRequest): Promise<TestExecuteResponse> => getTestAPI().ExecuteTest(req),
+  cancelTestTab: (tabId: string): Promise<void> => getTestAPI().CancelTestTab(tabId),
+  loadBindValues: (scriptKey: string): Promise<BindValueRecord[]> => getTestAPI().LoadBindValues(scriptKey),
+  explainPlan: (tabId: string, sqlText: string): Promise<ExplainPlanResult> => getTestAPI().ExplainPlan(tabId, sqlText),
+  savePlanSnapshot: (name: string, sqlText: string, plan: ExplainPlanResult): Promise<PlanSnapshotRecord> =>
+    getTestAPI().SavePlanSnapshot(name, sqlText, plan),
+  listPlanSnapshots: (): Promise<PlanSnapshotRecord[]> => getTestAPI().ListPlanSnapshots(),
+  deletePlanSnapshot: (id: number): Promise<void> => getTestAPI().DeletePlanSnapshot(id),
+
+  // ToolsAPI (Search, Monitor, Recovery, History FTS5, Snippets, Workspaces)
+  startQuickSearch: (req: QuickSearchRequest): Promise<QuickSearchSummary> => getToolsAPI().StartQuickSearch(req),
+  cancelQuickSearch: (searchId: string): Promise<void> => getToolsAPI().CancelQuickSearch(searchId),
+  listSearchPresets: (): Promise<SearchPreset[]> => getToolsAPI().ListSearchPresets(),
+  saveSearchPreset: (p: SearchPreset): Promise<SearchPreset> => getToolsAPI().SaveSearchPreset(p),
+  deleteSearchPreset: (id: number): Promise<void> => getToolsAPI().DeleteSearchPreset(id),
+  listOracleSessions: (tabId: string, userFilter: string, machineFilter: string, statusFilter: string): Promise<MonitorSessionsResponse> =>
+    getToolsAPI().ListOracleSessions(tabId, userFilter, machineFilter, statusFilter),
+  listOracleLocks: (tabId: string): Promise<MonitorLocksResponse> => getToolsAPI().ListOracleLocks(tabId),
+  killOracleSession: (tabId: string, sid: number, serial: number, immediate: boolean): Promise<void> =>
+    getToolsAPI().KillOracleSession(tabId, sid, serial, immediate),
+  saveRecoverySnapshot: (tabs: RecoveryTab[]): Promise<void> => getToolsAPI().SaveRecoverySnapshot(tabs),
+  loadRecoverySnapshot: (): Promise<RecoveryTab[]> => getToolsAPI().LoadRecoverySnapshot(),
+  clearRecoverySnapshot: (): Promise<void> => getToolsAPI().ClearRecoverySnapshot(),
+  searchQueryHistory: (query: string, limit = 200): Promise<QueryHistoryEntry[]> =>
+    getToolsAPI().SearchQueryHistory(query, limit),
+  deleteHistoryEntry: (id: number): Promise<void> => getToolsAPI().DeleteHistoryEntry(id),
+  clearQueryHistory: (): Promise<void> => getToolsAPI().ClearQueryHistory(),
+  listSnippets: (): Promise<SqlSnippet[]> => getToolsAPI().ListSnippets(),
+  saveSnippet: (s: SqlSnippet): Promise<SqlSnippet> => getToolsAPI().SaveSnippet(s),
+  deleteSnippet: (id: number): Promise<void> => getToolsAPI().DeleteSnippet(id),
+  listWorkspaces: (): Promise<WorkspaceRecord[]> => getToolsAPI().ListWorkspaces(),
+  saveWorkspace: (w: WorkspaceRecord): Promise<WorkspaceRecord> => getToolsAPI().SaveWorkspace(w),
+  deleteWorkspace: (id: number): Promise<void> => getToolsAPI().DeleteWorkspace(id),
 
   onEvent: (name: string, cb: (...args: unknown[]) => void): (() => void) => {
     if (window.runtime?.EventsOn) {

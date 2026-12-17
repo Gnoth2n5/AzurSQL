@@ -195,3 +195,149 @@ func TestMetadataRepoCRUD(t *testing.T) {
 		t.Fatalf("expected deleted prefix entry to be gone")
 	}
 }
+
+func TestTestRepoBindsAndPlanSnapshots(t *testing.T) {
+	repo, cleanup := newTestRepo(t)
+	defer cleanup()
+	trepo := NewTestRepo(repo.db)
+
+	err := trepo.SaveBindValues("APP.MY_PROC", []BindValueRecord{
+		{VarName: "p_id", VarType: "Integer", Direction: "IN", VarValue: "42", IsNull: false},
+		{VarName: "p_out", VarType: "String", Direction: "OUT", VarValue: "", IsNull: true},
+	})
+	if err != nil {
+		t.Fatalf("SaveBindValues: %v", err)
+	}
+	err = trepo.SaveBindValues("APP.MY_PROC", []BindValueRecord{
+		{VarName: "P_ID", VarType: "Integer", Direction: "IN", VarValue: "99", IsNull: false},
+	})
+	if err != nil {
+		t.Fatalf("SaveBindValues upsert: %v", err)
+	}
+	binds, err := trepo.LoadBindValues("APP.MY_PROC")
+	if err != nil || len(binds) != 2 {
+		t.Fatalf("LoadBindValues mismatch: len=%d err=%v binds=%+v", len(binds), err, binds)
+	}
+	if binds[0].VarName != "P_ID" || binds[0].VarValue != "99" || !binds[1].IsNull {
+		t.Fatalf("unexpected binds: %+v", binds)
+	}
+
+	snap, err := trepo.SavePlanSnapshot(PlanSnapshotRecord{
+		Name:      "Before Index",
+		SQLText:   "SELECT * FROM orders",
+		TotalCost: 1234,
+		PlanJSON:  `[{"id":0,"operation":"SELECT STATEMENT"}]`,
+		RawText:   "Plan hash value: 1",
+	})
+	if err != nil || snap.ID == 0 {
+		t.Fatalf("SavePlanSnapshot: %v", err)
+	}
+	list, err := trepo.ListPlanSnapshots(10)
+	if err != nil || len(list) != 1 || list[0].TotalCost != 1234 {
+		t.Fatalf("ListPlanSnapshots mismatch: %+v err=%v", list, err)
+	}
+	if err := trepo.DeletePlanSnapshot(snap.ID); err != nil {
+		t.Fatalf("DeletePlanSnapshot: %v", err)
+	}
+	if list2, _ := trepo.ListPlanSnapshots(10); len(list2) != 0 {
+		t.Fatalf("expected 0 snapshots after delete, got %d", len(list2))
+	}
+}
+
+func TestToolsRepoHistoryFTSRecoveryPresetsSnippetsWorkspaces(t *testing.T) {
+	repo, cleanup := newTestRepo(t)
+	defer cleanup()
+	tr := NewToolsRepo(repo.db)
+
+	// 1. Search Presets
+	preset, err := tr.SaveSearchPreset(SearchPreset{
+		Name:            "LMS Default",
+		SkipPatterns:    []string{"*_LOG", "*TEMP*", "*_HIS"},
+		MaxRows:         1500000,
+		WorkerCount:     6,
+		SlowThresholdMs: 2500,
+	})
+	if err != nil || preset.ID == 0 {
+		t.Fatalf("SaveSearchPreset: %v", err)
+	}
+	presets, err := tr.ListSearchPresets()
+	if err != nil || len(presets) != 1 || len(presets[0].SkipPatterns) != 3 || presets[0].WorkerCount != 6 {
+		t.Fatalf("ListSearchPresets mismatch: %+v err=%v", presets, err)
+	}
+
+	// 2. Auto-Recovery Snapshot
+	err = tr.SaveRecoverySnapshot([]RecoveryTab{
+		{TabID: "sql-1", Kind: "sql", Title: "CheckOrders.sql", ProfileID: 1, ContentJSON: `{"sqlText":"SELECT 1 FROM DUAL;"}`, IsDirty: true},
+		{TabID: "prog-2", Kind: "program", Title: "PKG_TEST", ProfileID: 1, ContentJSON: `{"specSource":"CREATE ..."}`, IsDirty: false},
+	})
+	if err != nil {
+		t.Fatalf("SaveRecoverySnapshot: %v", err)
+	}
+	recTabs, err := tr.LoadRecoverySnapshot()
+	if err != nil || len(recTabs) != 2 || !recTabs[0].IsDirty || recTabs[1].TabID != "prog-2" {
+		t.Fatalf("LoadRecoverySnapshot mismatch: %+v err=%v", recTabs, err)
+	}
+
+	// 3. Query History + FTS5 Search (including punctuation like ORA-00942 & t.col)
+	if _, err := tr.AddHistoryEntry(QueryHistoryEntry{
+		ProfileName:  "QAS_MAIN",
+		Username:     "LMS6G1",
+		DatabaseName: "WVN_LMS_QAS",
+		SQLText:      "SELECT t.order_no FROM ppsfcdata t WHERE t.lot_code = 'P136F'",
+		ElapsedMs:    42,
+		Status:       "OK",
+		RowsInfo:     "12 rows",
+	}); err != nil {
+		t.Fatalf("AddHistoryEntry 1: %v", err)
+	}
+	if _, err := tr.AddHistoryEntry(QueryHistoryEntry{
+		ProfileName: "DEV_LOCAL",
+		Username:    "APP",
+		SQLText:     "SELECT * FROM missing_tbl",
+		ElapsedMs:   15,
+		Status:      "ERROR",
+		ErrorMsg:    "ORA-00942: table or view does not exist",
+	}); err != nil {
+		t.Fatalf("AddHistoryEntry 2: %v", err)
+	}
+	hits, err := tr.SearchHistory("ppsfcdata", 20)
+	if err != nil || len(hits) != 1 || hits[0].ElapsedMs != 42 {
+		t.Fatalf("SearchHistory 'ppsfcdata' mismatch: hits=%+v err=%v", hits, err)
+	}
+	// Special-char punctuation query must never crash FTS5
+	hitsSpecial, err := tr.SearchHistory("t.lot_code ORA-00942", 20)
+	if err != nil {
+		t.Fatalf("SearchHistory special chars failed: %v", err)
+	}
+	_ = hitsSpecial
+	allHist, err := tr.SearchHistory("", 20)
+	if err != nil || len(allHist) != 2 {
+		t.Fatalf("SearchHistory all mismatch: len=%d err=%v", len(allHist), err)
+	}
+
+	// 4. Snippets (seeded defaults + custom save/delete)
+	snips, err := tr.ListSnippets()
+	if err != nil || len(snips) < 5 {
+		t.Fatalf("expected >= 5 seeded snippets, got len=%d err=%v", len(snips), err)
+	}
+	customSnip, err := tr.SaveSnippet(SqlSnippet{Name: "My Custom Check", Category: "Custom", Shortcut: "mcc", Body: "SELECT 99 FROM DUAL;"})
+	if err != nil || customSnip.ID == 0 {
+		t.Fatalf("SaveSnippet: %v", err)
+	}
+	if err := tr.DeleteSnippet(customSnip.ID); err != nil {
+		t.Fatalf("DeleteSnippet: %v", err)
+	}
+
+	// 5. Workspaces
+	ws, err := tr.SaveWorkspace(WorkspaceRecord{Name: "Night Shift", LayoutJSON: `{"tabs":["sql-1"]}`})
+	if err != nil || ws.ID == 0 {
+		t.Fatalf("SaveWorkspace: %v", err)
+	}
+	wss, err := tr.ListWorkspaces()
+	if err != nil || len(wss) != 1 || wss[0].Name != "Night Shift" {
+		t.Fatalf("ListWorkspaces mismatch: %+v err=%v", wss, err)
+	}
+	if err := tr.DeleteWorkspace(ws.ID); err != nil {
+		t.Fatalf("DeleteWorkspace: %v", err)
+	}
+}

@@ -88,6 +88,117 @@ CREATE TABLE IF NOT EXISTS schema_metadata_cache (
 );
 `,
 	},
+	{
+		version: 4,
+		sql: `
+CREATE TABLE IF NOT EXISTS bind_history (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	script_key TEXT NOT NULL,
+	var_name   TEXT NOT NULL,
+	var_type   TEXT NOT NULL,
+	direction  TEXT NOT NULL,
+	var_value  TEXT NOT NULL,
+	is_null    INTEGER NOT NULL DEFAULT 0,
+	updated_at TEXT NOT NULL,
+	UNIQUE(script_key, var_name)
+);
+
+CREATE INDEX IF NOT EXISTS idx_bind_history_key ON bind_history(script_key);
+
+CREATE TABLE IF NOT EXISTS plan_snapshots (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	name       TEXT NOT NULL,
+	sql_text   TEXT NOT NULL,
+	total_cost REAL NOT NULL DEFAULT 0,
+	plan_json  TEXT NOT NULL,
+	raw_text   TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+`,
+	},
+	{
+		version: 5,
+		sql: `
+CREATE TABLE IF NOT EXISTS search_presets (
+	id                INTEGER PRIMARY KEY AUTOINCREMENT,
+	name              TEXT NOT NULL UNIQUE,
+	skip_patterns_json TEXT NOT NULL,
+	max_rows          INTEGER NOT NULL DEFAULT 2000000,
+	worker_count      INTEGER NOT NULL DEFAULT 4,
+	slow_threshold_ms INTEGER NOT NULL DEFAULT 2000,
+	updated_at        TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS recovery_tabs (
+	tab_id       TEXT PRIMARY KEY,
+	kind         TEXT NOT NULL,
+	title        TEXT NOT NULL,
+	profile_id   INTEGER NOT NULL DEFAULT 0,
+	file_path    TEXT NOT NULL DEFAULT '',
+	content_json TEXT NOT NULL,
+	is_dirty     INTEGER NOT NULL DEFAULT 0,
+	sort_order   INTEGER NOT NULL DEFAULT 0,
+	updated_at   TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS query_history (
+	id            INTEGER PRIMARY KEY AUTOINCREMENT,
+	executed_at   TEXT NOT NULL,
+	profile_id    INTEGER NOT NULL DEFAULT 0,
+	profile_name  TEXT NOT NULL DEFAULT '',
+	username      TEXT NOT NULL DEFAULT '',
+	database_name TEXT NOT NULL DEFAULT '',
+	sql_text      TEXT NOT NULL,
+	elapsed_ms    INTEGER NOT NULL DEFAULT 0,
+	status        TEXT NOT NULL DEFAULT 'OK',
+	error_msg     TEXT NOT NULL DEFAULT '',
+	rows_info     TEXT NOT NULL DEFAULT ''
+);
+
+CREATE INDEX IF NOT EXISTS idx_query_history_time ON query_history(executed_at DESC);
+
+CREATE VIRTUAL TABLE IF NOT EXISTS query_history_fts USING fts5(
+	sql_text,
+	profile_name,
+	database_name,
+	content='query_history',
+	content_rowid='id'
+);
+
+CREATE TRIGGER IF NOT EXISTS trg_query_history_ai AFTER INSERT ON query_history BEGIN
+	INSERT INTO query_history_fts(rowid, sql_text, profile_name, database_name)
+	VALUES (new.id, new.sql_text, new.profile_name, new.database_name);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_query_history_ad AFTER DELETE ON query_history BEGIN
+	INSERT INTO query_history_fts(query_history_fts, rowid, sql_text, profile_name, database_name)
+	VALUES ('delete', old.id, old.sql_text, old.profile_name, old.database_name);
+END;
+
+CREATE TRIGGER IF NOT EXISTS trg_query_history_au AFTER UPDATE ON query_history BEGIN
+	INSERT INTO query_history_fts(query_history_fts, rowid, sql_text, profile_name, database_name)
+	VALUES ('delete', old.id, old.sql_text, old.profile_name, old.database_name);
+	INSERT INTO query_history_fts(rowid, sql_text, profile_name, database_name)
+	VALUES (new.id, new.sql_text, new.profile_name, new.database_name);
+END;
+
+CREATE TABLE IF NOT EXISTS sql_snippets (
+	id         INTEGER PRIMARY KEY AUTOINCREMENT,
+	name       TEXT NOT NULL UNIQUE,
+	category   TEXT NOT NULL DEFAULT 'General',
+	shortcut   TEXT NOT NULL DEFAULT '',
+	body       TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS workspaces (
+	id          INTEGER PRIMARY KEY AUTOINCREMENT,
+	name        TEXT NOT NULL UNIQUE,
+	layout_json TEXT NOT NULL,
+	updated_at  TEXT NOT NULL
+);
+`,
+	},
 }
 
 // ApplyMigrations executes pending SQLite schema migrations atomically.

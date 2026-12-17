@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { initMonaco, type monaco as MonacoType } from './monacoSetup'
 import { setCodeAssistantContext } from './codeAssistant'
+import { useConnectionStore } from '../../stores/connectionStore'
 
 export interface EditorMarker {
   line: number
@@ -27,8 +28,10 @@ const emit = defineEmits<{
   (e: 'execute'): void
   (e: 'break'): void
   (e: 'save'): void
+  (e: 'explain'): void
 }>()
 
+const connStore = useConnectionStore()
 const hostRef = ref<HTMLElement | null>(null)
 let monacoApi: typeof MonacoType | null = null
 let editor: MonacoType.editor.IStandaloneCodeEditor | null = null
@@ -99,9 +102,9 @@ onMounted(() => {
     theme: props.theme === 'night' ? 'azursql-night' : 'azursql-classic',
     readOnly: Boolean(props.readOnly),
     automaticLayout: true,
-    fontFamily: 'Consolas, "Cascadia Mono", "Courier New", monospace',
-    fontSize: 12,
-    lineHeight: 18,
+    fontFamily: connStore.settings.editorFontFamily || 'Consolas, "Cascadia Mono", "Courier New", monospace',
+    fontSize: connStore.settings.editorFontSize || 12,
+    lineHeight: Math.max(16, (connStore.settings.editorFontSize || 12) + 6),
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
     renderLineHighlight: 'line',
@@ -131,6 +134,9 @@ onMounted(() => {
   editor.addCommand(monacoApi.KeyCode.F8, () => {
     emit('execute')
   })
+  editor.addCommand(monacoApi.KeyCode.F5, () => {
+    emit('explain')
+  })
   editor.addCommand(monacoApi.KeyMod.Shift | monacoApi.KeyCode.Escape, () => {
     emit('break')
   })
@@ -157,6 +163,18 @@ watch(
   () => props.theme,
   (t) => {
     monacoApi?.editor.setTheme(t === 'night' ? 'azursql-night' : 'azursql-classic')
+  }
+)
+
+watch(
+  () => [connStore.settings.editorFontFamily, connStore.settings.editorFontSize] as const,
+  ([fontFamily, fontSize]) => {
+    const fs = fontSize || 12
+    editor?.updateOptions({
+      fontFamily: fontFamily || 'Consolas, "Cascadia Mono", "Courier New", monospace',
+      fontSize: fs,
+      lineHeight: Math.max(16, fs + 6)
+    })
   }
 )
 

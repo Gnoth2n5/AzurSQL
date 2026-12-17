@@ -40,13 +40,14 @@ type CellValue struct {
 }
 
 type ExecuteRequest struct {
-	TabID        string `json:"tabId"`
-	SQL          string `json:"sql"`
-	SelectedText string `json:"selectedText"`
-	CursorLine   int    `json:"cursorLine"`
-	CursorCol    int    `json:"cursorCol"`
-	AutoSelect   bool   `json:"autoSelect"`
-	PageSize     int    `json:"pageSize"`
+	TabID            string `json:"tabId"`
+	SQL              string `json:"sql"`
+	SelectedText     string `json:"selectedText"`
+	CursorLine       int    `json:"cursorLine"`
+	CursorCol        int    `json:"cursorCol"`
+	AutoSelect       bool   `json:"autoSelect"`
+	PageSize         int    `json:"pageSize"`
+	EnableDBMSOutput bool   `json:"enableDbmsOutput"`
 }
 
 type QueryResultSet struct {
@@ -67,6 +68,7 @@ type QueryResultSet struct {
 
 type ExecuteBatchResponse struct {
 	Results        []QueryResultSet `json:"results"`
+	DBMSOutput     []string         `json:"dbmsOutput,omitempty"`
 	TotalElapsedMs int64            `json:"totalElapsedMs"`
 	DirtyTx        bool             `json:"dirtyTx"`
 }
@@ -134,17 +136,20 @@ func (ac *activeCursor) close() {
 	}
 }
 
+type HistoryRecorder func(profileID int64, profileName, username, dbName, sqlText string, elapsedMs int64, status, errMsg, rowsInfo string)
+
 // QueryService executes SQL/PLSQL batches, holds lazy streaming cursors per tab,
 // supports cooperative cancellation, inline ROWID DML, and export streaming.
 type QueryService struct {
-	sessions *oracle.SessionManager
-	emitter  oracle.EventEmitter
+	sessions        *oracle.SessionManager
+	emitter         oracle.EventEmitter
+	historyRecorder HistoryRecorder
 
 	nextID atomic.Int64
 
 	mu      sync.Mutex
-	cursors map[string]*activeCursor     // resultID -> cursor
-	tabCur  map[string][]string          // tabID -> []resultID
+	cursors map[string]*activeCursor      // resultID -> cursor
+	tabCur  map[string][]string           // tabID -> []resultID
 	cancels map[string]context.CancelFunc // tabID -> active cancel func
 }
 
@@ -159,6 +164,12 @@ func NewQueryService(sessions *oracle.SessionManager, emitter oracle.EventEmitte
 		tabCur:   make(map[string][]string),
 		cancels:  make(map[string]context.CancelFunc),
 	}
+}
+
+func (q *QueryService) SetHistoryRecorder(fn HistoryRecorder) {
+	q.mu.Lock()
+	q.historyRecorder = fn
+	q.mu.Unlock()
 }
 
 func (q *QueryService) setTabCancel(tabID string, cancel context.CancelFunc) {
@@ -240,6 +251,13 @@ func (q *QueryService) removeCursor(resultID string) {
 	}
 }
 
+// ActiveCursorCount returns the number of currently open streaming cursors across all tabs.
+func (q *QueryService) ActiveCursorCount() int {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	return len(q.cursors)
+}
+
 func (q *QueryService) Execute(ctx context.Context, req ExecuteRequest) (ExecuteBatchResponse, error) {
 	if req.TabID == "" {
 		return ExecuteBatchResponse{}, errors.New("tabId is required")
@@ -286,6 +304,9 @@ func (q *QueryService) Execute(ctx context.Context, req ExecuteRequest) (Execute
 	}()
 
 	batchStart := time.Now()
+	if req.EnableDBMSOutput {
+		_ = EnableDBMSOutput(runCtx, sess)
+	}
 	results := make([]QueryResultSet, 0, len(stmts))
 
 	for _, st := range stmts {
@@ -300,12 +321,53 @@ func (q *QueryService) Execute(ctx context.Context, req ExecuteRequest) (Execute
 		}
 	}
 
+	var dbmsOut []string
+	if req.EnableDBMSOutput && runCtx.Err() == nil {
+		if lines, dErr := DrainDBMSOutput(runCtx, sess, 50000); dErr == nil && len(lines) > 0 {
+			dbmsOut = lines
+		}
+	}
+
 	dirty := sess.InTx()
+	q.recordExecutionHistory(req.TabID, results)
 	return ExecuteBatchResponse{
 		Results:        results,
+		DBMSOutput:     dbmsOut,
 		TotalElapsedMs: time.Since(batchStart).Milliseconds(),
 		DirtyTx:        dirty,
 	}, nil
+}
+
+func (q *QueryService) recordExecutionHistory(tabID string, results []QueryResultSet) {
+	q.mu.Lock()
+	rec := q.historyRecorder
+	q.mu.Unlock()
+	if rec == nil || len(results) == 0 {
+		return
+	}
+	_, info, err := q.sessions.GetTabConnConfig(tabID)
+	var profID int64
+	var profName, user, dbName string
+	if err == nil {
+		profID = info.ProfileID
+		profName = info.ProfileName
+		user = info.Username
+		dbName = info.Database
+	}
+	for _, r := range results {
+		if strings.TrimSpace(r.Statement) == "" {
+			continue
+		}
+		status := "OK"
+		if r.Error != "" {
+			status = "ERROR"
+		}
+		rowsInfo := r.Message
+		if rowsInfo == "" && len(r.Rows) > 0 {
+			rowsInfo = fmt.Sprintf("%d rows", len(r.Rows))
+		}
+		rec(profID, profName, user, dbName, r.Statement, r.ElapsedMs, status, r.Error, rowsInfo)
+	}
 }
 
 func (q *QueryService) execSingle(

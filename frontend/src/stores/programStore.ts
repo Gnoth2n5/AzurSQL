@@ -260,6 +260,9 @@ export const useProgramStore = defineStore('program', () => {
     st.filePath = loaded.filePath
     st.activeSection = !loaded.specSource && loaded.bodySource ? 'body' : 'spec'
     st.lastMessage = `Opened ${loaded.filePath}`
+    if (loaded.filePath) {
+      connStore.trackRecentFile(loaded.filePath).catch(() => {})
+    }
     pinTabToActiveProfile(tab.tabId, prevTabId).catch(() => {})
   }
 
@@ -286,6 +289,7 @@ export const useProgramStore = defineStore('program', () => {
       st.savedSpecSource = st.specSource
       st.savedBodySource = st.bodySource
       st.lastMessage = `Saved to ${path}`
+      connStore.trackRecentFile(path).catch(() => {})
     }
   }
 

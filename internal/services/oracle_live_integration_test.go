@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -1309,6 +1310,444 @@ END %s;`, pkg, pkg),
 	}
 	if byMember["GET_STATUS"].Kind != "FUNCTION" || !strings.Contains(byMember["GET_STATUS"].Signature, "RETURN VARCHAR2") {
 		t.Fatalf("unexpected GET_STATUS signature: %+v", byMember["GET_STATUS"])
+	}
+}
+
+func TestLiveOracle_G04_TestWindowBindsRefCursorAndDbmsOutput(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	suf := uniqueSuffix()
+	tbl := "AZUR_TEST_TWT_" + suf
+	pkg := "AZUR_TEST_TWP_" + suf
+	cleanupOracleObjects(t, cfg,
+		fmt.Sprintf("DROP PACKAGE %s", pkg),
+		fmt.Sprintf("DROP TABLE %s PURGE", tbl),
+	)
+
+	dir := t.TempDir()
+	db, err := storage.Open(filepath.Join(dir, "g04.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	trepo := storage.NewTestRepo(db)
+
+	sm := oracle.NewSessionManager(oracle.NewGoOraDriver(), oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	if _, err := sm.ConnectTab(ctx, "tw-live", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect tw-live: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	ps := services.NewProgramService(sm, oracle.NoopEmitter{})
+	ts := services.NewTestService(sm, trepo)
+	ownerUpper := strings.ToUpper(cfg.Username)
+
+	if r, e := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tw-live",
+		SQL:   fmt.Sprintf("CREATE TABLE %s (ID NUMBER PRIMARY KEY, LABEL VARCHAR2(100), PAYLOAD CLOB)", tbl),
+	}); e != nil || r.Results[0].Error != "" {
+		t.Fatalf("create table failed: e=%v r=%+v", e, r.Results)
+	}
+
+	compRes, err := ps.CompileProgram(ctx, "tw-live", services.CompileRequest{
+		Owner:      ownerUpper,
+		ObjectName: pkg,
+		ObjectType: "PACKAGE",
+		Section:    "both",
+		SpecSource: fmt.Sprintf(`CREATE OR REPLACE PACKAGE %s AS
+  PROCEDURE run_demo(
+    p_id    IN NUMBER,
+    p_note  IN OUT VARCHAR2,
+    p_clob  IN CLOB,
+    p_out_c OUT CLOB,
+    p_cur   OUT SYS_REFCURSOR
+  );
+END %s;`, pkg, pkg),
+		BodySource: fmt.Sprintf(`CREATE OR REPLACE PACKAGE BODY %s AS
+  PROCEDURE run_demo(
+    p_id    IN NUMBER,
+    p_note  IN OUT VARCHAR2,
+    p_clob  IN CLOB,
+    p_out_c OUT CLOB,
+    p_cur   OUT SYS_REFCURSOR
+  ) IS
+  BEGIN
+    INSERT INTO %s (ID, LABEL, PAYLOAD) VALUES (p_id, p_note || ' [VN]', p_clob);
+    DBMS_OUTPUT.PUT_LINE('ROW_INSERTED=' || p_id);
+    p_note := p_note || '_DONE';
+    p_out_c := p_clob || '_ECHO';
+    OPEN p_cur FOR SELECT ID, LABEL FROM %s ORDER BY ID;
+  END run_demo;
+END %s;`, pkg, tbl, tbl, pkg),
+	})
+	if err != nil || !compRes.OK {
+		t.Fatalf("compile test pkg failed: err=%v res=%+v", err, compRes)
+	}
+
+	// 1. Auto-generate test script from ALL_ARGUMENTS
+	gen, err := ts.GenerateTestScript(ctx, "tw-live", ownerUpper, pkg, "RUN_DEMO", "")
+	if err != nil {
+		t.Fatalf("GenerateTestScript: %v", err)
+	}
+	if len(gen.Binds) != 5 {
+		t.Fatalf("expected 5 binds from ALL_ARGUMENTS, got %+v", gen.Binds)
+	}
+
+	// Populate IN / IN OUT bind values
+	for i := range gen.Binds {
+		switch strings.ToUpper(gen.Binds[i].Name) {
+		case "P_ID":
+			gen.Binds[i].Type = "Integer"
+			gen.Binds[i].Value = "7"
+			gen.Binds[i].IsNull = false
+		case "P_NOTE":
+			gen.Binds[i].Type = "String"
+			gen.Binds[i].Direction = "IN OUT"
+			gen.Binds[i].Value = "Tiếng Việt"
+			gen.Binds[i].IsNull = false
+		case "P_CLOB":
+			gen.Binds[i].Type = "CLOB"
+			gen.Binds[i].Value = "CLOB_INPUT_PAYLOAD"
+			gen.Binds[i].IsNull = false
+		case "P_OUT_C":
+			gen.Binds[i].Type = "CLOB"
+			gen.Binds[i].Direction = "OUT"
+		case "P_CUR":
+			gen.Binds[i].Type = "Cursor"
+			gen.Binds[i].Direction = "OUT"
+		}
+	}
+
+	execRes, err := ts.ExecuteTest(ctx, services.TestExecuteRequest{
+		TabID:            "tw-live",
+		Script:           gen.Script,
+		ScriptKey:        gen.ScriptKey,
+		Binds:            gen.Binds,
+		EnableDBMSOutput: true,
+		MaxCursorRows:    100,
+	})
+	if err != nil || execRes.Error != "" {
+		t.Fatalf("ExecuteTest failed: err=%v execErr=%q res=%+v", err, execRes.Error, execRes)
+	}
+	if !execRes.DirtyTx {
+		t.Fatalf("expected DirtyTx=true after DML inside PL/SQL test block")
+	}
+
+	// Check OUT / IN OUT values + SYS_REFCURSOR
+	bindMap := map[string]services.BindVariable{}
+	for _, b := range execRes.Binds {
+		bindMap[strings.ToUpper(b.Name)] = b
+	}
+	if bindMap["P_NOTE"].Value != "Tiếng Việt_DONE" {
+		t.Fatalf("expected IN OUT P_NOTE='Tiếng Việt_DONE', got %+v", bindMap["P_NOTE"])
+	}
+	if !strings.Contains(bindMap["P_OUT_C"].Value, "CLOB_INPUT_PAYLOAD_ECHO") {
+		t.Fatalf("expected OUT CLOB P_OUT_C to contain echo, got %+v", bindMap["P_OUT_C"])
+	}
+	curRS, ok := execRes.Cursors["p_cur"]
+	if !ok || len(curRS.Rows) != 1 || curRS.Rows[0][0].Text != "7" || curRS.Rows[0][1].Text != "Tiếng Việt [VN]" {
+		t.Fatalf("unexpected SYS_REFCURSOR result: ok=%v rs=%+v all=%+v", ok, curRS, execRes.Cursors)
+	}
+	if len(execRes.DBMSOutput) != 1 || execRes.DBMSOutput[0] != "ROW_INSERTED=7" {
+		t.Fatalf("unexpected TestWindow DBMS_OUTPUT: %+v", execRes.DBMSOutput)
+	}
+
+	// 2. Verify SQL Window QueryService DBMS_OUTPUT toggle too
+	qRes, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID:            "tw-live",
+		SQL:              "BEGIN DBMS_OUTPUT.PUT_LINE('SQL_WIN_LINE_1'); DBMS_OUTPUT.PUT_LINE('SQL_WIN_LINE_2'); END;",
+		EnableDBMSOutput: true,
+	})
+	if err != nil || qRes.Results[0].Error != "" {
+		t.Fatalf("SQL Window DBMS_OUTPUT execute failed: err=%v res=%+v", err, qRes)
+	}
+	if len(qRes.DBMSOutput) != 2 || qRes.DBMSOutput[0] != "SQL_WIN_LINE_1" || qRes.DBMSOutput[1] != "SQL_WIN_LINE_2" {
+		t.Fatalf("unexpected SQL Window DBMS_OUTPUT: %+v", qRes.DBMSOutput)
+	}
+
+	// 3. Verify persisted bind values load cleanly
+	loadedBinds, err := ts.LoadBindValues(gen.ScriptKey)
+	if err != nil || len(loadedBinds) != 5 {
+		t.Fatalf("LoadBindValues mismatch: len=%d err=%v", len(loadedBinds), err)
+	}
+	_, _ = sm.RollbackTab("tw-live")
+}
+
+func TestLiveOracle_G04_ExplainPlanAndSnapshots(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	tbl := "AZUR_TEST_PLAN_" + uniqueSuffix()
+	cleanupOracleObjects(t, cfg, fmt.Sprintf("DROP TABLE %s PURGE", tbl))
+
+	dir := t.TempDir()
+	db, err := storage.Open(filepath.Join(dir, "plan_live.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	trepo := storage.NewTestRepo(db)
+
+	sm := oracle.NewSessionManager(oracle.NewGoOraDriver(), oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := sm.ConnectTab(ctx, "plan-live", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect plan-live: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	ps := services.NewPlanService(sm, trepo)
+
+	if r, e := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "plan-live",
+		SQL:   fmt.Sprintf("CREATE TABLE %s (ID NUMBER PRIMARY KEY, STATUS VARCHAR2(20), NOTE VARCHAR2(100))", tbl),
+	}); e != nil || r.Results[0].Error != "" {
+		t.Fatalf("create plan table failed: e=%v r=%+v", e, r.Results)
+	}
+
+	planSQL := fmt.Sprintf("SELECT id, note FROM %s WHERE status = 'NEW' ORDER BY id", tbl)
+	planRes, err := ps.Explain(ctx, "plan-live", planSQL)
+	if err != nil {
+		t.Fatalf("Explain failed: %v", err)
+	}
+	if len(planRes.Nodes) < 2 {
+		t.Fatalf("expected >= 2 plan nodes, got %+v", planRes)
+	}
+	if !strings.Contains(planRes.RawText, tbl) {
+		t.Fatalf("expected DBMS_XPLAN RawText to contain %s, got:\n%s", tbl, planRes.RawText)
+	}
+	foundFTS := false
+	for _, n := range planRes.Nodes {
+		if n.FullTableScan && n.ObjectName == tbl {
+			foundFTS = true
+		}
+	}
+	if !foundFTS || len(planRes.Warnings) == 0 {
+		t.Fatalf("expected TABLE ACCESS FULL warning on %s, got nodes=%+v warnings=%+v", tbl, planRes.Nodes, planRes.Warnings)
+	}
+
+	snap, err := ps.SaveSnapshot("Before Index", planSQL, planRes)
+	if err != nil || snap.ID == 0 {
+		t.Fatalf("SaveSnapshot failed: %v", err)
+	}
+	snaps, err := ps.ListSnapshots(10)
+	if err != nil || len(snaps) != 1 {
+		t.Fatalf("ListSnapshots mismatch: %+v err=%v", snaps, err)
+	}
+}
+
+func TestLiveOracle_G05_ParallelQuickSearchAndCancel(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	suf := uniqueSuffix()
+	tblData := "AZUR_TEST_SRCH_" + suf + "_DATA"
+	tblLog := "AZUR_TEST_SRCH_" + suf + "_LOG"
+	tblTemp := "AZUR_TEST_SRCH_" + suf + "_TEMP"
+	cleanupOracleObjects(t, cfg,
+		fmt.Sprintf("DROP TABLE %s PURGE", tblData),
+		fmt.Sprintf("DROP TABLE %s PURGE", tblLog),
+		fmt.Sprintf("DROP TABLE %s PURGE", tblTemp),
+	)
+
+	drv := oracle.NewGoOraDriver()
+	sm := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+	if _, err := sm.ConnectTab(ctx, "srch-live", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect srch-live: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+
+	for _, tbl := range []string{tblData, tblLog, tblTemp} {
+		if r, e := qs.Execute(ctx, services.ExecuteRequest{
+			TabID: "srch-live",
+			SQL:   fmt.Sprintf("CREATE TABLE %s (ID NUMBER PRIMARY KEY, CODE VARCHAR2(64), NOTE NVARCHAR2(100))", tbl),
+		}); e != nil || r.Results[0].Error != "" {
+			t.Fatalf("create %s failed: e=%v r=%+v", tbl, e, r.Results)
+		}
+		if r, e := qs.Execute(ctx, services.ExecuteRequest{
+			TabID: "srch-live",
+			SQL: fmt.Sprintf(`
+BEGIN
+  INSERT INTO %s VALUES (1, 'AZUR_NEEDLE_9981', 'Dòng mẫu số 1');
+  INSERT INTO %s VALUES (2, 'AZUR_NEEDLE_9981_TWO', 'Khác');
+  INSERT INTO %s VALUES (3, 'OTHER', 'AZUR_NEEDLE_9981');
+  COMMIT;
+END;`, tbl, tbl, tbl),
+		}); e != nil || r.Results[0].Error != "" {
+			t.Fatalf("seed %s failed: e=%v r=%+v", tbl, e, r.Results)
+		}
+	}
+
+	ss := services.NewSearchService(drv, sm, oracle.NoopEmitter{})
+	summary, err := ss.StartQuickSearch(ctx, services.QuickSearchRequest{
+		TabID:           "srch-live",
+		Owner:           strings.ToUpper(cfg.Username),
+		SearchValue:     "AZUR_NEEDLE_9981",
+		ExactMatch:      false,
+		TableFilter:     "AZUR_TEST_SRCH_" + suf + "_%",
+		SkipPatterns:    []string{"*_LOG", "*TEMP*"},
+		MaxRows:         2000000,
+		Workers:         3,
+		SlowThresholdMs: 5000,
+	})
+	if err != nil || summary.Error != "" {
+		t.Fatalf("StartQuickSearch failed: err=%v summary=%+v", err, summary)
+	}
+	// Only _DATA should be scanned (_LOG and _TEMP skipped) and both CODE (2 rows) + NOTE (1 row) matched
+	if summary.TotalTables != 1 || summary.ScannedTables != 1 || summary.MatchedTables != 1 || summary.TotalHits != 2 {
+		t.Fatalf("unexpected QuickSearch summary: %+v", summary)
+	}
+	hitMap := map[string]int64{}
+	for _, h := range summary.Hits {
+		if h.TableName != tblData {
+			t.Fatalf("unexpected hit from skipped table %s: %+v", h.TableName, h)
+		}
+		hitMap[h.ColumnName] = h.MatchCount
+	}
+	if hitMap["CODE"] != 2 || hitMap["NOTE"] != 1 {
+		t.Fatalf("unexpected hit counts: %+v", hitMap)
+	}
+}
+
+func TestLiveOracle_G05_SessionMonitorAndHistory(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	dir := t.TempDir()
+	db, err := storage.Open(filepath.Join(dir, "g05_hist.db"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	tr := storage.NewToolsRepo(db)
+
+	drv := oracle.NewGoOraDriver()
+	sm := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := sm.ConnectTab(ctx, "mon-live", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect mon-live: %v", err)
+	}
+
+	ms := services.NewMonitorService(sm)
+	sessRes, err := ms.ListSessions(ctx, "mon-live", "", "", "ALL")
+	if err != nil {
+		t.Fatalf("ListSessions returned fatal error instead of graceful response: %v", err)
+	}
+	if !sessRes.PermissionDenied && len(sessRes.Sessions) == 0 {
+		t.Fatalf("expected either live sessions or graceful PermissionDenied")
+	}
+	lockRes, err := ms.ListLocks(ctx, "mon-live")
+	if err != nil {
+		t.Fatalf("ListLocks returned fatal error: %v", err)
+	}
+	_ = lockRes
+
+	// QueryService -> FTS5 history recorder + recovery round-trip
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	qs.SetHistoryRecorder(func(profileID int64, profileName, username, dbName, sqlText string, elapsedMs int64, status, errMsg, rowsInfo string) {
+		_, _ = tr.AddHistoryEntry(storage.QueryHistoryEntry{
+			ProfileID:    profileID,
+			ProfileName:  profileName,
+			Username:     username,
+			DatabaseName: dbName,
+			SQLText:      sqlText,
+			ElapsedMs:    elapsedMs,
+			Status:       status,
+			ErrorMsg:     errMsg,
+			RowsInfo:     rowsInfo,
+		})
+	})
+
+	qRes, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "mon-live",
+		SQL:   "SELECT 'AZUR_HISTORY_TOKEN' AS TAG FROM DUAL;",
+	})
+	if err != nil || qRes.Results[0].Error != "" {
+		t.Fatalf("Execute failed: err=%v res=%+v", err, qRes)
+	}
+	hits, err := tr.SearchHistory("AZUR_HISTORY_TOKEN", 10)
+	if err != nil || len(hits) != 1 || hits[0].Status != "OK" {
+		t.Fatalf("FTS5 history lookup failed: hits=%+v err=%v", hits, err)
+	}
+}
+
+func TestLiveOracle_G06_MultiTabAndLargeCursor(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	drv := oracle.NewGoOraDriver()
+	sm := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	baseG := runtime.NumGoroutine()
+	const tabs = 8
+	for i := 0; i < tabs; i++ {
+		tabID := fmt.Sprintf("g06-tab-%d", i)
+		if _, err := sm.ConnectTab(ctx, tabID, 1, "Dev", "DEV", cfg); err != nil {
+			t.Fatalf("connect %s: %v", tabID, err)
+		}
+	}
+
+	// Stream 25,000 rows from DUAL on tab 0 -> Export full stream to CSV
+	res0, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID:    "g06-tab-0",
+		SQL:      "SELECT LEVEL AS ID, RPAD('X', 64, 'A') AS PAYLOAD FROM DUAL CONNECT BY LEVEL <= 25000",
+		PageSize: 100,
+	})
+	if err != nil || len(res0.Results) != 1 || res0.Results[0].Error != "" || !res0.Results[0].HasMore {
+		t.Fatalf("25k cursor open failed: err=%v res=%+v", err, res0)
+	}
+	csvPath := filepath.Join(t.TempDir(), "live_25k.csv")
+	sum, err := qs.ExportResult(ctx, services.ExportRequest{
+		FilePath:  csvPath,
+		Format:    "csv",
+		ResultID:  res0.Results[0].ResultID,
+		StreamAll: true,
+		Columns:   res0.Results[0].Columns,
+		Rows:      res0.Results[0].Rows,
+	})
+	if err != nil || sum.RowCount != 25000 {
+		t.Fatalf("25k live CSV stream failed: err=%v sum=%+v", err, sum)
+	}
+
+	// Open lazy cursors on tabs 1..7 then close all cleanly
+	for i := 1; i < tabs; i++ {
+		tabID := fmt.Sprintf("g06-tab-%d", i)
+		r, e := qs.Execute(ctx, services.ExecuteRequest{
+			TabID:    tabID,
+			SQL:      "SELECT LEVEL AS N FROM DUAL CONNECT BY LEVEL <= 500",
+			PageSize: 50,
+		})
+		if e != nil || r.Results[0].Error != "" || !r.Results[0].HasMore {
+			t.Fatalf("lazy open on %s failed: e=%v r=%+v", tabID, e, r)
+		}
+	}
+
+	for i := 0; i < tabs; i++ {
+		tabID := fmt.Sprintf("g06-tab-%d", i)
+		qs.CloseTabCursors(tabID)
+		_ = sm.DisconnectTab(tabID)
+	}
+	sm.Stop()
+
+	if qs.ActiveCursorCount() != 0 {
+		t.Fatalf("expected 0 active cursors after closing all live tabs, got %d", qs.ActiveCursorCount())
+	}
+	runtime.GC()
+	time.Sleep(30 * time.Millisecond)
+	if afterG := runtime.NumGoroutine(); afterG > baseG+6 {
+		t.Fatalf("goroutine leak on live Oracle multi-tab test: base=%d after=%d", baseG, afterG)
 	}
 }
 

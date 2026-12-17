@@ -15,7 +15,7 @@ import {
 export interface WorkspaceTab {
   tabId: string
   title: string
-  kind: 'sql' | 'program' | 'diff' | 'welcome'
+  kind: 'sql' | 'program' | 'diff' | 'test' | 'plan' | 'search' | 'monitor' | 'welcome'
   session: TabSessionInfo | null
 }
 
@@ -27,8 +27,15 @@ export const useConnectionStore = defineStore('connection', () => {
     sessionMode: 'multi',
     keepAliveSeconds: 60,
     tnsAdminPath: '',
-    theme: 'classic'
+    theme: 'classic',
+    editorFontFamily: 'Consolas, "Cascadia Mono", "Courier New", monospace',
+    editorFontSize: 12,
+    gridFontSize: 12,
+    dateFormat: 'YYYY-MM-DD HH24:MI:SS',
+    numberFormat: 'plain',
+    recentFiles: []
   })
+  const settingsOpen = ref(false)
 
   const folders = ref<Folder[]>([])
   const connections = ref<ConnectionProfile[]>([])
@@ -56,8 +63,16 @@ export const useConnectionStore = defineStore('connection', () => {
     document.documentElement.setAttribute('data-theme', theme)
   }
 
-  async function init() {
+  function applyAppearancePrefs() {
     applyTheme(settings.value.theme)
+    const root = document.documentElement.style
+    root.setProperty('--editor-font', settings.value.editorFontFamily || 'Consolas, "Cascadia Mono", "Courier New", monospace')
+    root.setProperty('--editor-font-size', `${settings.value.editorFontSize || 12}px`)
+    root.setProperty('--grid-font-size', `${settings.value.gridFontSize || 12}px`)
+  }
+
+  async function init() {
+    applyAppearancePrefs()
     if (!isWailsRuntime()) {
       return
     }
@@ -71,7 +86,7 @@ export const useConnectionStore = defineStore('connection', () => {
       ])
       appInfo.value = info
       settings.value = st
-      applyTheme(st.theme)
+      applyAppearancePrefs()
       folders.value = flds
       connections.value = conns
       tnsDiscovery.value = tns
@@ -143,6 +158,62 @@ export const useConnectionStore = defineStore('connection', () => {
       tabId: id,
       title: title || `Compare ${tabCounter}`,
       kind: 'diff',
+      session: null
+    }
+    tabs.value.push(tab)
+    activeTabId.value = id
+    return tab
+  }
+
+  function createTestTab(title = ''): WorkspaceTab {
+    tabCounter++
+    const id = `test-${tabCounter}`
+    const tab: WorkspaceTab = {
+      tabId: id,
+      title: title || `Test Window ${tabCounter}`,
+      kind: 'test',
+      session: null
+    }
+    tabs.value.push(tab)
+    activeTabId.value = id
+    return tab
+  }
+
+  function createPlanTab(title = ''): WorkspaceTab {
+    tabCounter++
+    const id = `plan-${tabCounter}`
+    const tab: WorkspaceTab = {
+      tabId: id,
+      title: title || `Explain Plan ${tabCounter}`,
+      kind: 'plan',
+      session: null
+    }
+    tabs.value.push(tab)
+    activeTabId.value = id
+    return tab
+  }
+
+  function createSearchTab(title = ''): WorkspaceTab {
+    tabCounter++
+    const id = `search-${tabCounter}`
+    const tab: WorkspaceTab = {
+      tabId: id,
+      title: title || `Quick Data Search`,
+      kind: 'search',
+      session: null
+    }
+    tabs.value.push(tab)
+    activeTabId.value = id
+    return tab
+  }
+
+  function createMonitorTab(title = ''): WorkspaceTab {
+    tabCounter++
+    const id = `mon-${tabCounter}`
+    const tab: WorkspaceTab = {
+      tabId: id,
+      title: title || `Session Monitor`,
+      kind: 'monitor',
       session: null
     }
     tabs.value.push(tab)
@@ -236,15 +307,41 @@ export const useConnectionStore = defineStore('connection', () => {
 
   async function toggleTheme() {
     settings.value.theme = settings.value.theme === 'classic' ? 'night' : 'classic'
-    applyTheme(settings.value.theme)
+    applyAppearancePrefs()
     if (isWailsRuntime()) {
       settings.value = await azurApi.saveSettings(settings.value)
     }
   }
 
+  async function savePreferences(next: AppSettings) {
+    settings.value = next
+    applyAppearancePrefs()
+    if (isWailsRuntime()) {
+      settings.value = await azurApi.saveSettings(settings.value)
+    }
+  }
+
+  async function trackRecentFile(filePath: string) {
+    if (!filePath || !isWailsRuntime()) return
+    try {
+      settings.value.recentFiles = await azurApi.addRecentFile(filePath)
+    } catch {
+      // ignore
+    }
+  }
+
+  async function clearRecentFiles() {
+    if (!isWailsRuntime()) {
+      settings.value.recentFiles = []
+      return
+    }
+    settings.value.recentFiles = await azurApi.clearRecentFiles()
+  }
+
   return {
     appInfo,
     settings,
+    settingsOpen,
     folders,
     connections,
     tnsDiscovery,
@@ -260,6 +357,10 @@ export const useConnectionStore = defineStore('connection', () => {
     createSqlTab,
     createProgramTab,
     createDiffTab,
+    createTestTab,
+    createPlanTab,
+    createSearchTab,
+    createMonitorTab,
     closeTab,
     openLogonModal,
     refreshCatalog,
@@ -270,6 +371,10 @@ export const useConnectionStore = defineStore('connection', () => {
     commitActiveTab,
     rollbackActiveTab,
     setSessionMode,
-    toggleTheme
+    toggleTheme,
+    savePreferences,
+    trackRecentFile,
+    clearRecentFiles,
+    updateTabSession
   }
 })

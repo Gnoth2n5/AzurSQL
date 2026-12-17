@@ -1,7 +1,8 @@
-.PHONY: test smoke smoke-win frontend-install frontend-build build-win clean
+.PHONY: test smoke smoke-win frontend-install frontend-build winres build-win package-win clean
 
 APP_NAME := AzurSQL.exe
 OUT_DIR  := build/bin
+PORTABLE_DIR := AzurSQL-win64-portable
 
 test:
 	go test -race -v ./internal/...
@@ -19,9 +20,39 @@ frontend-install:
 frontend-build:
 	cd frontend && pnpm typecheck && pnpm build
 
+winres:
+	go run ./cmd/gen-winres
+	go run github.com/tc-hib/go-winres@latest make --in build/windows/winres.json --out rsrc --arch amd64
+
 build-win: frontend-build
 	mkdir -p $(OUT_DIR)
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags desktop,production -ldflags="-H windowsgui -s -w" -o $(OUT_DIR)/$(APP_NAME) .
 
+package-win: winres build-win
+	rm -rf $(PORTABLE_DIR)
+	mkdir -p $(PORTABLE_DIR)
+	cp $(OUT_DIR)/$(APP_NAME) $(PORTABLE_DIR)/$(APP_NAME)
+	printf '%s\n' \
+		'AzurSQL Portable v1.0.0 (Windows x64)' \
+		'=====================================' \
+		'' \
+		'Portable Oracle Database IDE built with Pure Go (CGO_ENABLED=0), go-ora/v2, modernc.org/sqlite, and Wails v2 (WebView2).' \
+		'' \
+		'How to Run:' \
+		'1. Copy AzurSQL.exe into any writable folder (e.g. D:\App\AzurSQL\).' \
+		'2. Double-click AzurSQL.exe (Windows 10/11 includes WebView2; no Admin rights or Oracle Instant Client required).' \
+		'3. On first launch, AzurSQL automatically creates .\data\azursql.db beside AzurSQL.exe with Windows DPAPI encrypted credentials.' \
+		'' \
+		'Shortcuts:' \
+		'- F8         Execute SQL / Compile PL/SQL / Run Test' \
+		'- F5         Explain Plan' \
+		'- Shift+Esc  Break running execution' \
+		'- F10        Commit current tab transaction' \
+		'- Shift+F10  Rollback current tab transaction' \
+		'- Ctrl+E     Recall Query History (FTS5) & SQL Snippets' \
+		'- Ctrl+N     New SQL Window' \
+		'- Ctrl+Tab   Switch open tabs' \
+		> $(PORTABLE_DIR)/README.txt
+
 clean:
-	rm -rf $(OUT_DIR) frontend/dist
+	rm -rf $(OUT_DIR) $(PORTABLE_DIR) frontend/dist rsrc_windows_*.syso

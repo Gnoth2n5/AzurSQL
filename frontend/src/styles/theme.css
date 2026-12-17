@@ -17,6 +17,10 @@
   --env-qas-bg: #fff4e0;
   --env-prd-fg: #c62828;
   --env-prd-bg: #fdecea;
+
+  --editor-font: Consolas, "Cascadia Mono", "Courier New", monospace;
+  --editor-font-size: 12px;
+  --grid-font-size: 12px;
 }
 
 [data-theme='night'] {
@@ -37,6 +41,21 @@
   --env-qas-bg: #312615;
   --env-prd-fg: #f06c6c;
   --env-prd-bg: #341a1a;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-chrome);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-color);
+  border-radius: 2px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--text-muted);
 }
 
 * {

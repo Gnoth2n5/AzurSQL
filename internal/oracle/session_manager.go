@@ -494,6 +494,32 @@ func (m *SessionManager) ListTabSessions() []TabSessionInfo {
 	return out
 }
 
+// GetTabConnConfig returns the active ConnConfig and TabSessionInfo for a connected tab.
+func (m *SessionManager) GetTabConnConfig(tabID string) (ConnConfig, TabSessionInfo, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	b, ok := m.tabs[tabID]
+	if !ok || b.sess == nil || b.sess.raw == nil {
+		return ConnConfig{}, TabSessionInfo{}, fmt.Errorf("no connected session for tab %q", tabID)
+	}
+	if b.info.Status == StatusDisconnected {
+		return ConnConfig{}, TabSessionInfo{}, fmt.Errorf("session for tab %q is disconnected", tabID)
+	}
+	return b.cfg, b.info, nil
+}
+
+// HasDirtyTransactions reports whether any open tab currently holds uncommitted DML/PLSQL changes.
+func (m *SessionManager) HasDirtyTransactions() bool {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	for _, b := range m.tabs {
+		if b.info.DirtyTx || (b.sess != nil && b.sess.raw != nil && b.sess.raw.InTx()) {
+			return true
+		}
+	}
+	return false
+}
+
 func (m *SessionManager) keepAliveLoop(stopCh <-chan struct{}) {
 	defer m.wg.Done()
 	ticker := time.NewTicker(2 * time.Second)

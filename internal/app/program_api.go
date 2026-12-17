@@ -22,6 +22,14 @@ type LocalTextFile struct {
 	Content  string `json:"content"`
 }
 
+type OpenedFileResult struct {
+	Kind     string                  `json:"kind"` // sql | program
+	FilePath string                  `json:"filePath"`
+	Name     string                  `json:"name"`
+	Text     string                  `json:"text"`
+	Program  *services.ProgramSource `json:"program,omitempty"`
+}
+
 // ProgramAPI exposes PL/SQL Program Editor, ALL_ERRORS compiler, Invalid Objects batch tool,
 // cross-environment Diff loading, local .pck/.prc/.fnc file I/O, and Code Assistant metadata.
 type ProgramAPI struct {
@@ -102,6 +110,43 @@ func (a *ProgramAPI) OpenProgramFile() (services.ProgramSource, error) {
 		return services.ProgramSource{}, err
 	}
 	return services.ParseProgramFile(path, string(raw)), nil
+}
+
+// OpenFileByPath loads a local .sql or PL/SQL program file by path (used by Recent Files & Drag-and-Drop).
+func (a *ProgramAPI) OpenFileByPath(filePath string) (OpenedFileResult, error) {
+	p := strings.TrimSpace(filePath)
+	if p == "" {
+		return OpenedFileResult{}, fmt.Errorf("filePath is required")
+	}
+	info, err := os.Stat(p)
+	if err != nil {
+		return OpenedFileResult{}, err
+	}
+	if info.Size() > 20*1024*1024 {
+		return OpenedFileResult{}, fmt.Errorf("file too large (%d MB > 20 MB limit)", info.Size()/(1024*1024))
+	}
+	raw, err := os.ReadFile(p)
+	if err != nil {
+		return OpenedFileResult{}, err
+	}
+	ext := strings.ToLower(filepath.Ext(p))
+	switch ext {
+	case ".pck", ".spc", ".bdy", ".prc", ".fnc", ".trg", ".vw":
+		ps := services.ParseProgramFile(p, string(raw))
+		return OpenedFileResult{
+			Kind:     "program",
+			FilePath: p,
+			Name:     filepath.Base(p),
+			Program:  &ps,
+		}, nil
+	default:
+		return OpenedFileResult{
+			Kind:     "sql",
+			FilePath: p,
+			Name:     filepath.Base(p),
+			Text:     string(raw),
+		}, nil
+	}
 }
 
 func (a *ProgramAPI) OpenTextFile() (LocalTextFile, error) {
