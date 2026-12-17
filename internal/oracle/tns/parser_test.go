@@ -1,0 +1,71 @@
+package tns
+
+import (
+	"os"
+	"path/filepath"
+	"testing"
+)
+
+func TestParseSingleAndMultiAliasAndAddressList(t *testing.T) {
+	input := `
+# Production comment = ignored
+WVN_LMS_QAS =
+        (DESCRIPTION =
+        (ADDRESS = (PROTOCOL = TCP)(HOST = 10.69.221.43)(PORT = 1532))
+         (CONNECT_DATA =
+          (SERVER = DEDICATED)
+          (SERVICE_NAME = VNP1Q02)
+    )
+)
+
+LEGACY_A, LEGACY_B = (DESCRIPTION=(ADDRESS_LIST=(ADDRESS=(PROTOCOL=TCP)(HOST=10.0.0.1)(PORT=1521))(ADDRESS=(PROTOCOL=TCP)(HOST=10.0.0.2)(PORT=1522)))(CONNECT_DATA=(SID=ORCL11))) # trailing comment
+`
+	entries, err := Parse(input)
+	if err != nil {
+		t.Fatalf("Parse failed: %v", err)
+	}
+	if len(entries) != 3 {
+		t.Fatalf("expected 3 entries, got %d: %+v", len(entries), entries)
+	}
+
+	e0 := entries[0]
+	if e0.Alias != "WVN_LMS_QAS" || e0.Host != "10.69.221.43" || e0.Port != "1532" || e0.ServiceName != "VNP1Q02" {
+		t.Fatalf("unexpected entry[0]: %+v", e0)
+	}
+
+	e1, e2 := entries[1], entries[2]
+	if e1.Alias != "LEGACY_A" || e2.Alias != "LEGACY_B" {
+		t.Fatalf("multi-alias mismatch: %q, %q", e1.Alias, e2.Alias)
+	}
+	if e1.SID != "ORCL11" || len(e1.Addresses) != 2 {
+		t.Fatalf("unexpected multi-address SID entry: %+v", e1)
+	}
+}
+
+func TestParseMalformedParens(t *testing.T) {
+	bad := "BAD_ALIAS = (DESCRIPTION=(ADDRESS=(PROTOCOL=TCP))"
+	if _, err := Parse(bad); err == nil {
+		t.Fatalf("expected error for unbalanced parentheses")
+	}
+}
+
+func TestDiscoverFiles(t *testing.T) {
+	dir1 := t.TempDir()
+	dir2 := t.TempDir()
+	p1 := filepath.Join(dir1, "tnsnames.ora")
+	p2 := filepath.Join(dir2, "tnsnames.ora")
+	if err := os.WriteFile(p1, []byte("A=(DESCRIPTION=(CONNECT_DATA=(SID=X)))"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(p2, []byte("B=(DESCRIPTION=(CONNECT_DATA=(SID=Y)))"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	found := DiscoverFiles(dir1, dir2, dir1)
+	if len(found) < 2 {
+		t.Fatalf("expected at least 2 deduplicated files, got %v", found)
+	}
+	if found[0] != p1 || found[1] != p2 {
+		t.Fatalf("unexpected discovery order/dedup: %v", found)
+	}
+}

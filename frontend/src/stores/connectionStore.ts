@@ -1,0 +1,245 @@
+import { defineStore } from 'pinia'
+import { ref, computed } from 'vue'
+import {
+  azurApi,
+  isWailsRuntime,
+  type AppInfo,
+  type AppSettings,
+  type ConnectionProfile,
+  type Folder,
+  type TabSessionInfo,
+  type TNSDiscovery,
+  type TNSEntry
+} from '../api/azursql'
+
+export interface WorkspaceTab {
+  tabId: string
+  title: string
+  kind: 'sql' | 'welcome'
+  session: TabSessionInfo | null
+}
+
+let tabCounter = 1
+
+export const useConnectionStore = defineStore('connection', () => {
+  const appInfo = ref<AppInfo | null>(null)
+  const settings = ref<AppSettings>({
+    sessionMode: 'multi',
+    keepAliveSeconds: 60,
+    tnsAdminPath: '',
+    theme: 'classic'
+  })
+
+  const folders = ref<Folder[]>([])
+  const connections = ref<ConnectionProfile[]>([])
+  const tnsDiscovery = ref<TNSDiscovery>({ files: [], entries: [], activeFile: '' })
+  const tnsEntries = ref<TNSEntry[]>([])
+
+  const tabs = ref<WorkspaceTab[]>([
+    {
+      tabId: 'sql-1',
+      title: 'SQL Window 1',
+      kind: 'sql',
+      session: null
+    }
+  ])
+  const activeTabId = ref<string>('sql-1')
+
+  const logonOpen = ref(false)
+  const editingProfile = ref<ConnectionProfile | null>(null)
+  const targetTabForConnect = ref<string>('sql-1')
+  const lastBannerError = ref<string>('')
+
+  const activeTab = computed(() => tabs.value.find((t) => t.tabId === activeTabId.value) ?? null)
+
+  function applyTheme(theme: 'classic' | 'night') {
+    document.documentElement.setAttribute('data-theme', theme)
+  }
+
+  async function init() {
+    applyTheme(settings.value.theme)
+    if (!isWailsRuntime()) {
+      return
+    }
+    try {
+      const [info, st, flds, conns, tns] = await Promise.all([
+        azurApi.getAppInfo(),
+        azurApi.getSettings(),
+        azurApi.listFolders(),
+        azurApi.listConnections(),
+        azurApi.discoverTNS('')
+      ])
+      appInfo.value = info
+      settings.value = st
+      applyTheme(st.theme)
+      folders.value = flds
+      connections.value = conns
+      tnsDiscovery.value = tns
+      tnsEntries.value = tns.entries
+
+      azurApi.onEvent('session:state', (payload) => {
+        const s = payload as TabSessionInfo
+        updateTabSession(s)
+      })
+      azurApi.onEvent('session:disconnected', (payload) => {
+        const p = payload as { tabId: string; reason: string }
+        const tab = tabs.value.find((t) => t.tabId === p.tabId)
+        if (tab?.session) {
+          tab.session.status = 'disconnected'
+          tab.session.lastError = p.reason
+        }
+      })
+      azurApi.onEvent('session:reconnected', (payload) => {
+        const s = payload as TabSessionInfo
+        updateTabSession(s)
+      })
+    } catch (e) {
+      lastBannerError.value = e instanceof Error ? e.message : String(e)
+    }
+  }
+
+  function updateTabSession(s: TabSessionInfo) {
+    const t = tabs.value.find((x) => x.tabId === s.tabId)
+    if (t) {
+      t.session = s
+    }
+  }
+
+  function createSqlTab(openLogonAfter = false): WorkspaceTab {
+    tabCounter++
+    const id = `sql-${tabCounter}`
+    const tab: WorkspaceTab = {
+      tabId: id,
+      title: `SQL Window ${tabCounter}`,
+      kind: 'sql',
+      session: null
+    }
+    tabs.value.push(tab)
+    activeTabId.value = id
+    if (openLogonAfter) {
+      openLogonModal(null, id)
+    }
+    return tab
+  }
+
+  async function closeTab(tabId: string) {
+    const idx = tabs.value.findIndex((t) => t.tabId === tabId)
+    if (idx === -1) return
+    if (isWailsRuntime()) {
+      await azurApi.disconnectTab(tabId).catch(() => {})
+    }
+    tabs.value.splice(idx, 1)
+    if (tabs.value.length === 0) {
+      createSqlTab(false)
+      return
+    }
+    if (activeTabId.value === tabId) {
+      const next = tabs.value[Math.max(0, idx - 1)]
+      activeTabId.value = next.tabId
+    }
+  }
+
+  function openLogonModal(profile: ConnectionProfile | null = null, forTabId = activeTabId.value) {
+    editingProfile.value = profile ? { ...profile } : null
+    targetTabForConnect.value = forTabId
+    logonOpen.value = true
+  }
+
+  async function refreshCatalog() {
+    if (!isWailsRuntime()) return
+    const [flds, conns] = await Promise.all([azurApi.listFolders(), azurApi.listConnections()])
+    folders.value = flds
+    connections.value = conns
+  }
+
+  async function reloadTNS(path: string) {
+    if (!isWailsRuntime()) return
+    const entries = await azurApi.listTNSEntries(path)
+    tnsDiscovery.value.activeFile = path
+    tnsEntries.value = entries
+    settings.value.tnsAdminPath = path
+    await azurApi.saveSettings(settings.value)
+  }
+
+  async function connectWithProfile(p: ConnectionProfile, passwordOverride = '', tabId = activeTabId.value) {
+    lastBannerError.value = ''
+    const info = await azurApi.connectTab(tabId, p, passwordOverride)
+    updateTabSession(info)
+    await refreshCatalog()
+    return info
+  }
+
+  async function switchActiveTabProfile(profileId: number) {
+    if (!activeTab.value) return
+    const prof = connections.value.find((c) => c.id === profileId)
+    if (!prof) return
+    if (!prof.hasPassword) {
+      openLogonModal(prof, activeTab.value.tabId)
+      return
+    }
+    const info = await azurApi.switchTabConnection(activeTab.value.tabId, profileId, '')
+    updateTabSession(info)
+  }
+
+  async function reconnectActiveTab() {
+    if (!activeTab.value) return
+    const info = await azurApi.reconnectTab(activeTab.value.tabId)
+    updateTabSession(info)
+  }
+
+  async function commitActiveTab() {
+    if (!activeTab.value) return
+    const info = await azurApi.commitTab(activeTab.value.tabId)
+    updateTabSession(info)
+  }
+
+  async function rollbackActiveTab() {
+    if (!activeTab.value) return
+    const info = await azurApi.rollbackTab(activeTab.value.tabId)
+    updateTabSession(info)
+  }
+
+  async function setSessionMode(mode: 'multi' | 'dual' | 'single') {
+    settings.value.sessionMode = mode
+    if (isWailsRuntime()) {
+      settings.value = await azurApi.saveSettings(settings.value)
+    }
+  }
+
+  async function toggleTheme() {
+    settings.value.theme = settings.value.theme === 'classic' ? 'night' : 'classic'
+    applyTheme(settings.value.theme)
+    if (isWailsRuntime()) {
+      settings.value = await azurApi.saveSettings(settings.value)
+    }
+  }
+
+  return {
+    appInfo,
+    settings,
+    folders,
+    connections,
+    tnsDiscovery,
+    tnsEntries,
+    tabs,
+    activeTabId,
+    activeTab,
+    logonOpen,
+    editingProfile,
+    targetTabForConnect,
+    lastBannerError,
+    init,
+    createSqlTab,
+    closeTab,
+    openLogonModal,
+    refreshCatalog,
+    reloadTNS,
+    connectWithProfile,
+    switchActiveTabProfile,
+    reconnectActiveTab,
+    commitActiveTab,
+    rollbackActiveTab,
+    setSessionMode,
+    toggleTheme
+  }
+})

@@ -1,0 +1,18 @@
+# Build outputs & portable runtime data
+data/
+build/bin/
+*.exe
+*.db
+*.db-wal
+*.db-shm
+*.log
+
+# Frontend dependencies & build
+frontend/node_modules/
+frontend/dist/
+
+# Local secrets & environment-specific TNS configs
+dbtest.txt
+tnsnames.ora
+.env
+*.local.key

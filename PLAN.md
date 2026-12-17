@@ -1,0 +1,281 @@
+# Implementation Plan: AzurSQL — Ứng Dụng Desktop Oracle IDE Độc Lập (Go + Wails v2)
+
+## 1. Tổng Quan Mục Tiêu & Quyết Định Kiến Trúc (ADR)
+
+Mục tiêu của kế hoạch này là xây dựng **AzurSQL** — một **ứng dụng Desktop Windows x64 độc lập, hoàn chỉnh** (không phải bản MVP tạm thời), tái tạo đầy đủ trải nghiệm làm việc, mật độ giao diện gọn gàng và cơ chế thực thi đặc trưng của **PL/SQL Developer**, đồng thời khắc phục triệt để các điểm yếu của phần mềm gốc:
+
+- **Triệt tiêu lỗi bộ nhớ & sập app khi rớt mạng (`ORA-03114` / Access Violation):** Tách biệt hoàn toàn goroutine kết nối Oracle DB khỏi luồng giao diện, kết hợp cơ chế Heartbeat Keep-Alive và Auto-Reconnect an toàn theo từng tab.
+- **Không bản quyền thương mại, không cần cài Oracle Instant Client (`oci.dll`) hay quyền Admin:** Dùng 100% thư viện **Pure-Go** (`go-ora/v2` + `modernc.org/sqlite` + `Wails v2` WebView2) để đóng gói thành bản **Windows x64 Portable** (`AzurSQL.exe` + thư mục `data/` nằm ngay cạnh file chạy), cross-build trực tiếp từ WSL2 với `CGO_ENABLED=0`.
+
+### Bảng Quyết Định Kiến Trúc & Đánh Giá `laravel/go` + `Wails`
+
+| Hạng mục | Quyết định đã chốt | Lý do kỹ thuật & Kết quả review |
+|---|---|---|
+| **Backend & IPC** | **Wails v2 (`v2.17.0`) + Pure Go Services** (tổ chức thư mục theo tầng kiểu Laravel: `internal/app`, `internal/services`, `internal/oracle`, `internal/storage`), dùng **Wails Bindings + Events** | Đã review trực tiếp **`laravel/go`** (`github.com/laravel/go-framework`, MIT): dự án mới ra bản beta sớm (`v0.1.0` ngày 02/12/2026, hiện ~`v0.3.0`), yêu cầu **Go 1.27+**, API còn thay đổi trước 1.0, và bản chất thiết kế cho HTTP stateless. Tuy gắn được `http.Handler` vào `AssetServer.Middleware` của Wails v2, nhưng Oracle IDE là **stateful desktop app** (session mở dài hạn từng tab, streaming cursor phân trang, transaction `F10`/`Shift+F10`, hủy query theo `context`, `DBMS_OUTPUT`). Chọn Pure Go Services + Wails Bindings chạy ngay trên **`go 1.23.12`** có sẵn, auto-sinh TypeScript types, độ trễ IPC thấp và 0 rủi ro beta. |
+| **Oracle Driver** | **`github.com/sijms/go-ora/v2`** + **Parser `tnsnames.ora` nội bộ** (`go_ora.BuildJDBC(...)`), bọc sau interface `OracleDriver` | 100% Pure-Go Oracle Thin (hỗ trợ Oracle 10.2+), khớp trực tiếp với hạ tầng đang dùng `ojdbc6.jar` + `tnsnames.ora`, không cần `oci.dll`/Instant Client, tránh rò rỉ bộ nhớ C-heap. Có **cổng kiểm định sớm tại Milestone 1.2** để test trực tiếp với DB thật. |
+| **Frontend Stack** | **Vue 3 + TypeScript + Pinia + Vite + Monaco Editor + Custom Virtual Data Grid** | Dễ kiểm soát từng pixel cho bố cục compact mật độ cao (font 11–12px chuẩn PL/SQL Developer 14), ảo hóa bảng dữ liệu 100k+ dòng mượt trên WebView2. |
+| **Lưu trữ & Bảo mật** | **Windows x64 Portable** (`AzurSQL.exe` + `data/azursql.db` bằng **`modernc.org/sqlite`** Pure-Go) + **Windows DPAPI** (`crypt32.dll` `CryptProtectData`/`CryptUnprotectData`, fallback AES-256-GCM trên Linux khi chạy test) | Toàn bộ stack **Zero-CGO (`CGO_ENABLED=0`)** → cross-build trực tiếp ra `.exe` Windows 64-bit từ WSL2 (`GOOS=windows GOARCH=amd64`). Mật khẩu DB mã hóa an toàn theo tài khoản Windows, toàn bộ cấu hình/lịch sử/recovery gói gọn trong `data/`. |
+| **Thư mục mã nguồn** | `/home/v25050017/project/other/PL_SQL_Developer/AzurSQL/` | Dự án độc lập, tách biệt hoàn toàn với các DLL plugin cũ. |
+
+> [!WARNING]
+> **Cổng kiểm định sớm bắt buộc (Early Risk Gate — Goal 1 / Milestone 1.2):**
+> Vì môi trường thực tế đang dùng `ojdbc6.jar` (thường gắn với Oracle 11g hoặc cấu hình `SQLNET.ALLOWED_LOGON_VERSION` đời cũ), **Milestone 1.2** bắt buộc chạy công cụ CLI `cmd/oracle-smoke` bằng `go-ora/v2` kết nối vào DB thật của bạn (kiểm tra đăng nhập, `SID`/`SERVICE_NAME` từ `tnsnames.ora`, tiếng Việt/UTF-8, `DBMS_OUTPUT`, `SYS_REFCURSOR`, `ROWID`, `CLOB`, hủy query) **trước khi bắt đầu xây Goal 2**.
+
+---
+
+## 2. Sơ Đồ Kiến Trúc & Cấu Trúc Thư Mục
+
+### Sơ đồ Kiến trúc Tổng Thể
+
+```mermaid
+flowchart TD
+    subgraph UI["Frontend (Wails WebView2 - Vue 3 + TS + Pinia)"]
+        Shell["IDE Shell (Tabs, Window List, Splitters, Shortcuts)"]
+        BrowserUI["Object Browser Tree"]
+        SQLUI["SQL Window (Monaco + Virtual Data Grid + LOB Viewer)"]
+        ProgUI["Program Window (Spec/Body + Error Gutter + Diff)"]
+        TestUI["Test Window (Binds + REFCURSOR Grid + DBMS_OUTPUT)"]
+        PlanUI["Explain Plan Tree (F5)"]
+        ToolsUI["Power Tools (Quick Data Search + Session Monitor)"]
+    end
+
+    subgraph IPC["Wails v2 IPC Layer (Zero-HTTP Overhead)"]
+        Bindings["Typed Go-to-TS Bindings"]
+        Events["Async Event Bus (Progress, Output, Reconnect)"]
+    end
+
+    subgraph Core["Go Backend Services (Pure Go, CGO_ENABLED=0)"]
+        ConnSvc["ConnectionService + TNS Parser"]
+        SessMgr["Stateful SessionManager (Single/Dual/Multi + KeepAlive)"]
+        QuerySvc["QueryExecutor (Streaming Cursor + Cancel + Inline DML)"]
+        SqlParse["SQL/PLSQL Lexer & F8 Splitter"]
+        ProgSvc["ProgramCompiler (ALL_SOURCE, ALL_ERRORS, Metadata Cache)"]
+        TestSvc["TestRunner (Binds, REFCURSOR, DBMS_OUTPUT, ExplainPlan)"]
+        SearchSvc["Parallel QuickSearch Worker Pool"]
+        MonitorSvc["SessionMonitor (V$SESSION / Locks)"]
+    end
+
+    subgraph Infra["Infrastructure & Portable Storage"]
+        GoOra["go-ora/v2 (Oracle Thin Protocol)"]
+        SQLite["modernc.org/sqlite (data/azursql.db)"]
+        DPAPI["Windows DPAPI (crypt32.dll)"]
+        Recovery["Auto-Recovery & Workspace Store"]
+    end
+
+    UI <--> IPC
+    IPC <--> Core
+    ConnSvc --> DPAPI
+    ConnSvc --> SQLite
+    SessMgr --> GoOra
+    QuerySvc --> SessMgr
+    QuerySvc --> SqlParse
+    ProgSvc --> SessMgr
+    TestSvc --> SessMgr
+    SearchSvc --> SessMgr
+    MonitorSvc --> SessMgr
+    Recovery --> SQLite
+```
+
+### Cấu Trúc Thư Mục Dự Án (`AzurSQL/`)
+
+```text
+/home/v25050017/project/other/PL_SQL_Developer/AzurSQL/
+├── PLAN.md                          # Bản kế hoạch chi tiết & theo dõi tiến độ
+├── main.go                          # Wails entry point, portable path resolver, service wiring
+├── wails.json                       # Cấu hình Wails v2
+├── go.mod / go.sum
+├── Makefile                         # Targets: dev, test, build-win, smoke-oracle
+├── build/
+│   ├── windows/                     # Icon (.ico), High-DPI manifest, version info
+│   └── bin/AzurSQL.exe              # Kết quả cross-build Windows x64 Portable
+├── cmd/
+│   └── oracle-smoke/main.go         # CLI kiểm định go-ora/v2 với DB thật (Goal 1 Gate)
+├── internal/
+│   ├── app/                         # Wails bound facade structs (App, ConnectionAPI, QueryAPI, ...)
+│   ├── config/                      # Phân giải thư mục data/ portable, app settings, keybindings
+│   ├── crypto/                      # Windows DPAPI (dpapi_windows.go) + AES-GCM fallback (dpapi_other.go)
+│   ├── storage/                     # modernc.org/sqlite, schema migrations, repositories
+│   │   ├── migrations/              # SQLite schema (connections, history_fts, workspaces, recovery)
+│   │   └── repos/                   # ConnectionRepo, HistoryRepo, RecoveryRepo, SnippetRepo
+│   ├── oracle/                      # Tầng kết nối & trừu tượng Oracle
+│   │   ├── driver.go                # OracleDriver & Session interfaces
+│   │   ├── goora_driver.go          # Adapter go-ora/v2
+│   │   ├── tns/parser.go            # Parser tnsnames.ora (SID/SERVICE_NAME/ADDRESS_LIST)
+│   │   └── session_manager.go       # Single/Dual/Multi Session, Pinning, KeepAlive, AutoReconnect
+│   ├── sqlparse/                    # Oracle Lexer, F8 Splitter, Bind Extractor
+│   └── services/                    # Nghiệp vụ độc lập theo từng Goal
+│       ├── browser_service.go       # Object Browser & DBMS_METADATA
+│       ├── query_service.go         # Cursor pagination, Cancel, Inline ROWID DML, Export XLSX/CSV/SQL
+│       ├── program_service.go       # Load/Compile ALL_SOURCE + ALL_ERRORS + Diff + Code Assistant
+│       ├── test_service.go          # Anonymous block binds, SYS_REFCURSOR, DBMS_OUTPUT
+│       ├── plan_service.go          # EXPLAIN PLAN + PLAN_TABLE / DBMS_XPLAN tree builder
+│       ├── search_service.go        # Quick Schema-wide Data Search (goroutine worker pool)
+│       └── monitor_service.go       # V$SESSION / Locks monitor
+└── frontend/                        # Vue 3 + TypeScript + Pinia + Vite + Monaco
+    └── src/
+        ├── stores/                  # connectionStore, workspaceStore, tabStore, settingsStore
+        ├── components/
+        │   ├── shell/               # TopRibbon, ObjectBrowser, WindowList, SplitPane, StatusBar
+        │   ├── editor/              # MonacoPlsqlEditor, DiffViewer, CodeAssistantProvider
+        │   ├── grid/                # VirtualDataGrid, LobModal, InlineEditToolbar, ExportModal
+        │   └── windows/             # SqlWindow, ProgramWindow, TestWindow, PlanWindow, QuickSearch, Monitor
+        └── styles/                  # Classic PL/SQL Dev 14 & Low-Profile Dark/Grayscale themes
+```
+
+---
+
+## 3. Lộ Trình 6 Goal Độc Lập (Chi Tiết Từng Milestone & Phase)
+
+Mỗi **Goal** có đầu ra chạy thật (`AzurSQL.exe`) và tiêu chí nghiệm thu độc lập.
+
+---
+
+### GOAL 1: Nền Tảng App Portable, Lớp Kết Nối Oracle (`go-ora/v2`) & Connection Manager
+**Đầu ra độc lập (Definition of Done):** Cross-build thành công `AzurSQL.exe` từ WSL2 (`CGO_ENABLED=0`), đọc được `tnsnames.ora`, lưu & mã hóa credential bằng DPAPI vào `data/azursql.db`, chứng minh kết nối ổn định với DB thật và quản lý Single/Dual/Multi Session không crash khi mất mạng.
+
+- [x] **Milestone 1.1: Khởi tạo Project, Cross-Build Pipeline & Portable Storage**
+  - [x] **Phase 1.1.1 — Wails v2 + Vue 3 Scaffold:** Khởi tạo dự án `AzurSQL` với Wails v2 (`v2.17.3`) + Vue 3 TypeScript + Pinia + Vite; thiết lập `Makefile` cho `CGO_ENABLED=0 GOOS=windows GOARCH=amd64` build ra `build/bin/AzurSQL.exe` trực tiếp trong WSL2.
+  - [x] **Phase 1.1.2 — Portable Path & SQLite (`modernc.org/sqlite`):** Tạo `internal/config/paths.go` phân giải thư mục `data/` cạnh file thực thi (`os.Executable()`), khởi tạo `data/azursql.db` với schema migration cho `connections`, `connection_folders`, `settings`.
+  - [x] **Phase 1.1.3 — Credential Encryption:** Triển khai `internal/crypto` dùng Windows DPAPI (`CryptProtectData` / `CryptUnprotectData` qua `syscall.NewLazyDLL("crypt32.dll")`) trên Windows và AES-256-GCM fallback trên Linux để chạy `go test` trong WSL2.
+- [x] **Milestone 1.2: Parser `tnsnames.ora` & Live Oracle Smoke-Test Gate *(Cổng kiểm định bắt buộc)***
+  - [x] **Phase 1.2.1 — TNS Parser (`internal/oracle/tns/parser.go`):** Đọc `tnsnames.ora` hỗ trợ nhiều dòng, lồng ngoặc `(...)`, comment `#`, multi-alias (`A, B = ...`), trích xuất `HOST`/`PORT`/`SID`/`SERVICE_NAME`/`ADDRESS_LIST` và giữ nguyên khối `(DESCRIPTION=...)`. Tự quét `%TNS_ADMIN%`, `%ORACLE_HOME%\network\admin`, hoặc file người dùng chọn.
+  - [x] **Phase 1.2.2 — `go-ora/v2` Driver Adapter (`internal/oracle/`):** Bọc `go-ora/v2` sau interface `OracleDriver`, dùng `go_ora.BuildJDBC(user, pass, tnsBlock, opts)` cho TNS alias và `go_ora.BuildUrl(...)` cho Direct EZConnect, hỗ trợ `NORMAL` / `SYSDBA` / `SYSOPER`, timeout, UTF-8/NLS.
+  - [x] **Phase 1.2.3 — Live Smoke-Test CLI (`cmd/oracle-smoke`):** Kiểm định thực tế với DB thật của bạn: login, `SELECT SYSDATE, USER FROM DUAL`, tiếng Việt/UTF-8, `DBMS_OUTPUT`, `SYS_REFCURSOR`, `ROWID`, `CLOB`, và hủy query bằng `context.WithCancel`. *(Đã PASS 6/6 checks trên DB `WVN_LMS_QAS`.)*
+- [x] **Milestone 1.3: Stateful Session Manager (Chống Crash & Rớt Mạng)**
+  - [x] **Phase 1.3.1 — Session Modes:** Hỗ trợ 3 chế độ chuẩn PL/SQL Dev: `Multi Session` (1 session riêng cho mỗi tab — mặc định), `Dual Session` (1 session cho Browser/Metadata + 1 session dùng chung cho SQL/Test), `Single Session`.
+  - [x] **Phase 1.3.2 — Transaction State Tracking:** Thiết lập `AutoCommit = false` mặc định, theo dõi trạng thái *Dirty Transaction* (có DML chưa commit) từng tab để điều khiển nút `Commit (F10)` / `Rollback (Shift+F10)` và cảnh báo trước khi đóng tab.
+  - [x] **Phase 1.3.3 — Keep-Alive & Safe Auto-Reconnect:** Background heartbeat nhẹ (tùy chỉnh chu kỳ, chỉ chạy khi session rảnh & không nằm trong transaction đang mở) + bắt lỗi mất kết nối (`ORA-03113`, `ORA-03114`, `ORA-03135`, EOF/broken pipe) phát sự kiện `session:disconnected` để Reconnect an toàn 1 click mà **không bao giờ sập app**.
+- [x] **Milestone 1.4: Connection Manager UI**
+  - [x] **Phase 1.4.1 — Logon & Saved Connections UI:** Hộp thoại Logon kiểu PL/SQL Dev (Username, Password, Database dropdown từ `tnsnames.ora` hoặc Direct, Connect As, Save Password, Test Connection) + Cây Connections theo folder + **gắn màu phân biệt môi trường** (`DEV` xanh lá, `QAS` vàng/cam, `PRD` đỏ cảnh báo).
+  - [x] **Phase 1.4.2 — Multi-Connection & Tab Pinning:** Cho phép mở nhiều kết nối đồng thời và đổi/ghim kết nối riêng cho từng cửa sổ con (*Window Connection Pinning*) giống PL/SQL Developer 14.
+
+---
+
+### GOAL 2: Khung IDE Compact, Object Browser & SQL Window Đầy Đủ
+**Đầu ra độc lập (Definition of Done):** Sử dụng **AzurSQL** thay thế trọn vẹn công việc truy vấn, xem/sửa dữ liệu, xuất file và duyệt đối tượng DB hàng ngày thay cho SQL Window & Object Browser của PL/SQL Developer.
+
+- [ ] **Milestone 2.1: Khung Giao Diện IDE Compact & Phím Tắt Chuẩn**
+  - [ ] **Phase 2.1.1 — Workspace Shell:** Xây dựng giao diện compact (font 11–12px): Top Ribbon/Toolbar gọn, Resizable Left Sidebar (`Object Browser` + `Window List`), khu vực MDI Tabs trung tâm, Bottom Status Bar (Connection, Session ID, Tx Status, Elapsed time, Row count, Cursor Ln/Col).
+  - [ ] **Phase 2.1.2 — Global Shortcut Engine:** Hệ thống phím tắt tương thích PL/SQL Dev: `F8` Execute, `Shift+Esc` Break, `F5` Explain Plan, `F10` Commit, `Shift+F10` Rollback, `Ctrl+Tab` chuyển tab, `Ctrl+N` mở SQL Window mới.
+- [ ] **Milestone 2.2: Oracle SQL/PLSQL Lexical Splitter (`internal/sqlparse`)**
+  - [ ] **Phase 2.2.1 — Oracle Lexer:** Tokenizer xử lý đầy đủ `'a''b'`, alternative quoting `q'[...]'` / `q'(...)'` / `q'{...}'`, line comment `--`, block comment `/* ... */`, double-quoted identifier `"COL"`.
+  - [ ] **Phase 2.2.2 — Statement & Block Splitter (`F8` Auto-Select):** Phân tách chính xác nhiều câu SQL + khối PL/SQL lồng nhau (`DECLARE`/`BEGIN ... END;`, `CREATE [OR REPLACE] ... END;`, dấu `/` độc lập dòng). Nhận `(line, col)` của con trỏ → cắt đúng 1 statement đang trỏ (hoặc chạy toàn bộ vùng bôi đen nếu đang chọn text).
+- [ ] **Milestone 2.3: Streaming Query Executor & Custom Virtual Data Grid**
+  - [ ] **Phase 2.3.1 — Lazy Streaming Cursor Engine:** Giữ `*sql.Rows` cursor gắn với `tabID` (bảo vệ bằng mutex + dọn sạch khi đóng tab/chạy câu mới), chỉ fetch trang đầu (mặc định 100 dòng) kèm metadata cột. Hỗ trợ `FetchNextPage(tabID, n)`, `FetchAll(tabID)` (có giới hạn bảo vệ RAM + progress event), `CancelQuery(tabID)` (`Break`).
+  - [ ] **Phase 2.3.2 — Multi-Result Support:** Khi chạy nhiều câu SQL cùng lúc, tự sinh các sub-tab `Result 1`, `Result 2`, ... kèm tab `Output / Statistics` hiển thị số dòng ảnh hưởng & thời gian chạy từng câu.
+  - [ ] **Phase 2.3.3 — Custom Virtual Data Grid & LOB Viewer:** Ảo hóa hàng + cột (mượt 100,000+ dòng trên WebView2): chọn cell/range/column/row, copy Tab-delimited dán thẳng Excel, copy kèm header, lọc nhanh trên lưới (client-side filter), hiển thị `{NULL}` nhạt, và **LOB Modal** xem/sửa `CLOB`/`NCLOB`/`XML`/`JSON` (có format JSON/XML) hoặc tải `BLOB`.
+- [ ] **Milestone 2.4: Inline Data Editing (`FOR UPDATE` / `ROWID`) & Data Export**
+  - [ ] **Phase 2.4.1 — ROWID-Backed Inline Editor:** Tự nhận diện truy vấn có `ROWID` hoặc `FOR UPDATE` (hoặc mở từ *Edit Data*), nút ổ khóa `Edit` bật chế độ sửa ô, thêm dòng (`+`), xóa dòng (`-`), đánh dấu ô thay đổi, bấm `Post (✓)` chạy DML parameterized (`UPDATE/INSERT/DELETE WHERE ROWID = :rid`) nằm trong transaction hiện tại để người dùng chủ động `F10` Commit / `Shift+F10` Rollback.
+  - [ ] **Phase 2.4.2 — Export Engine:** Xuất kết quả (trang hiện tại hoặc streaming toàn cursor trực tiếp từ Go) ra **Excel `.xlsx`** (`github.com/xuri/excelize/v2`), **CSV**, và **SQL `INSERT INTO ...`** (escape chuẩn chuỗi, `TO_DATE`, `NULL`).
+- [ ] **Milestone 2.5: Object Browser Hoàn Chỉnh**
+  - [ ] **Phase 2.5.1 — Schema Tree & Filters:** Cây đối tượng lazy-load (`Tables`, `Views`, `Packages`, `Package Bodies`, `Procedures`, `Functions`, `Triggers`, `Types`, `Sequences`, `Synonyms`, `Indexes`, `DB Links`, `Jobs`), chọn Owner (`My Objects` / `All Objects` / schema cụ thể), ô lọc nhanh + Custom Browser Filters & Favorites.
+  - [ ] **Phase 2.5.2 — Sub-nodes & Context Menu:** Mở rộng Table xem `Columns` (data type, PK/Nullable), `Indexes`, `Constraints`, `Triggers`, `Referenced by`; chuột phải hỗ trợ `Query Data`, `Edit Data`, `Describe`, `View DDL` (`DBMS_METADATA.GET_DDL`), `Recompile`, `Drop` (có xác nhận), và kéo-thả tên bảng/cột vào Editor.
+
+---
+
+### GOAL 3: Program Window, Compiler (`ALL_ERRORS`), Diff & Code Assistant
+**Đầu ra độc lập (Definition of Done):** Lập trình PL/SQL hoàn chỉnh (Package Spec/Body, Procedure, Function, Trigger, View) với biên dịch, nhảy dòng lỗi trực tiếp, so sánh Diff giữa 2 môi trường và gợi ý code theo ngữ cảnh.
+
+- [ ] **Milestone 3.1: Program Window & Outline Navigator**
+  - [ ] **Phase 3.1.1 — Multi-Section Program Editor:** Tự động tách **2 tab con `Spec` và `Body`** khi mở Package từ DB (`ALL_SOURCE`) hoặc file `.pck`, hỗ trợ mở/lưu `.spc`, `.bdy`, `.prc`, `.fnc`, `.trg`, `.vw` và quản lý dirty state độc lập.
+  - [ ] **Phase 3.1.2 — Code Outline Panel:** Quét danh sách `PROCEDURE`, `FUNCTION`, `TYPE`, `CURSOR` trong file hiện tại lên cây Outline bên trái để click nhảy nhanh tới định nghĩa.
+- [ ] **Milestone 3.2: Compiler Engine & `ALL_ERRORS` Integration**
+  - [ ] **Phase 3.2.1 — Compile & Error Mapping:** Thực thi `CREATE OR REPLACE ...` (`F8`), ngay sau đó đọc `ALL_ERRORS` theo `(owner, name, type)` lấy danh sách lỗi/cảnh báo `(line, position, text, attribute)`.
+  - [ ] **Phase 3.2.2 — Monaco Error Squiggles & Jump-to-Error:** Gắn marker đỏ/vàng lên đúng dòng/cột trong Monaco + danh sách lỗi ở đáy (click nhảy đúng dòng/cột và tự chuyển đúng tab Spec hoặc Body).
+  - [ ] **Phase 3.2.3 — Compile Invalid Objects Tool:** Quét `ALL_OBJECTS WHERE STATUS = 'INVALID'` theo schema và compile lại hàng loạt với tiến trình real-time.
+- [ ] **Milestone 3.3: Diff / Compare Viewer**
+  - [ ] **Phase 3.3.1 — Side-by-Side Diff (`Monaco DiffEditor`):** So sánh trực tiếp giữa: (a) 2 file local, (b) bản đang sửa vs bản hiện tại trên DB (`ALL_SOURCE`), (c) cùng 1 Package/Procedure giữa **2 kết nối khác nhau** (ví dụ `QAS` vs `PRD`).
+  - [ ] **Phase 3.3.2 — Diff Controls:** Tùy chọn Ignore Whitespace / Ignore Case và điều hướng nhanh đến khác biệt kế tiếp/trước đó.
+- [ ] **Milestone 3.4: Oracle Code Assistant (IntelliSense)**
+  - [ ] **Phase 3.4.1 — Async Schema Metadata Cache:** Nạp nền bảng, view, synonym, cột (theo bảng đang chạm tới) và thành viên package (`ALL_PROCEDURES`, `ALL_ARGUMENTS`) vào cache RAM/SQLite theo connection, có nút Refresh nhẹ không khóa UI.
+  - [ ] **Phase 3.4.2 — Context-Aware Monaco Completion Provider:** Gợi ý từ khóa SQL/PLSQL, tên bảng sau `FROM`/`JOIN`, cột theo alias (`FROM ppsfcdata t` → gõ `t.` gợi ý cột kèm data type), và danh sách thủ tục/hàm + signature tham số sau `pkg_name.`.
+
+---
+
+### GOAL 4: Test Window, Bind Variables, `DBMS_OUTPUT` & Explain Plan (`F5`)
+**Đầu ra độc lập (Definition of Done):** Chạy thử khối PL/SQL với đầy đủ tham số bind, mở trực tiếp `SYS_REFCURSOR` ra lưới dữ liệu, đọc `DBMS_OUTPUT` và phân tích tối ưu truy vấn qua Explain Plan dạng cây.
+
+- [ ] **Milestone 4.1: Test Window & Bind Variable Engine**
+  - [ ] **Phase 4.1.1 — Auto-Generate Test Script:** Chuột phải vào Procedure/Function trong Object Browser → `Test` tự sinh khối `BEGIN ... END;` kèm khai báo đủ biến bind `:p_xxx` từ `ALL_ARGUMENTS`.
+  - [ ] **Phase 4.1.2 — Bind Variable Grid & Persistence:** Quét `:name` trong editor (bỏ qua chuỗi/comment/`:NEW`/`:OLD`), hiển thị bảng nhập biến ở đáy (Name, Type: `String`/`Integer`/`Float`/`Date`/`CLOB`/`Cursor`, Direction: `IN`/`OUT`/`IN OUT`, Value) và lưu lại giá trị bind gần nhất để chạy lặp lại nhanh.
+- [ ] **Milestone 4.2: `SYS_REFCURSOR` Viewer & `DBMS_OUTPUT` Tab**
+  - [ ] **Phase 4.2.1 — `SYS_REFCURSOR` Output Handling:** Bind tham số `go_ora.RefCursor`, lấy dữ liệu kết quả và hiện nút `(...)` ngay trên dòng biến trong bảng Bind → click mở **Virtual Data Grid** để xem/copy/export.
+  - [ ] **Phase 4.2.2 — `DBMS_OUTPUT` Capture:** Hỗ trợ bật/tắt `DBMS_OUTPUT` trên cả SQL Window và Test Window (`DBMS_OUTPUT.ENABLE(NULL)` trước khi chạy, đọc vòng lặp `DBMS_OUTPUT.GET_LINES` sau khi chạy) với nút Copy/Clear/Search.
+- [ ] **Milestone 4.3: Explain Plan Window (`F5`)**
+  - [ ] **Phase 4.3.1 — Plan Collector (`internal/services/plan_service.go`):** Chạy `EXPLAIN PLAN SET STATEMENT_ID = :id FOR <sql>`, đọc từ `PLAN_TABLE` (fallback qua `DBMS_XPLAN.DISPLAY` nếu thiếu quyền đọc bảng) dựng cây theo `ID`/`PARENT_ID`.
+  - [ ] **Phase 4.3.2 — Interactive Plan Tree UI:** Tree Table (`Operation`, `Object Name`, `Options`, `Cost`, `Cardinality`, `Bytes`, `CPU Cost`, `Access/Filter Predicates`), highlight cảnh báo `TABLE ACCESS FULL` chi phí cao và cho phép lưu snapshot so sánh 2 Explain Plan.
+
+---
+
+### GOAL 5: Power Tools, Session Monitor & Độ Bền Sản Phẩm
+**Đầu ra độc lập (Definition of Done):** Đưa toàn bộ tiện ích thực chiến hiệu năng cao và lớp bảo vệ chống mất dữ liệu thành tính năng native tích hợp sâu trong AzurSQL.
+
+- [ ] **Milestone 5.1: Multi-Threaded Quick Data Search (Native Go Edition)**
+  - [ ] **Phase 5.1.1 — Parallel 1-Pass Search Engine (`internal/services/search_service.go`):** Thuật toán 2 bước tối ưu (`EXISTS` 1-pass + batch `COUNT` 15 cột) chạy song song trên **Go Worker Pool** (`1..8` worker sessions độc lập).
+  - [ ] **Phase 5.1.2 — Flexible Filter & Interactive UI:** Chọn Owner, Exact/Contains, cấu hình nhóm bảng bỏ qua lưu vĩnh viễn (`Skip *_LOG`, `Skip *TEMP*`, `Skip *_HIS`, danh sách custom patterns), giới hạn `max_rows`, cảnh báo `[SLOW]`, progress + nút `Stop` tức thì, và **double-click kết quả mở ngay SQL Window với câu `SELECT * FROM ... WHERE ...`**.
+- [ ] **Milestone 5.2: Session Monitor & Locks Tool**
+  - [ ] **Phase 5.2.1 — Active Sessions & Locks Inspector:** Đọc `V$SESSION`, `V$SQLAREA`, `V$LOCKED_OBJECT` (báo lịch sự khi tài khoản thiếu quyền `V$` mà không văng lỗi thô).
+  - [ ] **Phase 5.2.2 — Session Actions:** Lọc theo User/Machine/Status (`ACTIVE`/`INACTIVE`), xem full SQL text + Wait Event, tìm Blocking Session, và `Kill Session` (`ALTER SYSTEM KILL SESSION 'sid,serial#' IMMEDIATE`) có xác nhận 2 lớp.
+- [ ] **Milestone 5.3: Crash Auto-Recovery, Query History (FTS5) & Workspace**
+  - [ ] **Phase 5.3.1 — Crash Auto-Recovery:** Định kỳ mỗi 20 giây (và khi chuyển tab/chạy SQL) lưu snapshot tất cả tab chưa lưu file vào `recovery_tabs` trong SQLite → khôi phục nguyên trạng khi mở lại sau sự cố.
+  - [ ] **Phase 5.3.2 — Query History (SQLite FTS5) & Recall (`Ctrl+E`):** Tự lưu mọi SQL đã chạy (nội dung, connection, thời gian chạy, trạng thái), tìm kiếm toàn văn siêu nhanh (`Ctrl+E`) và quản lý **SQL Snippets / Templates**.
+  - [ ] **Phase 5.3.3 — Workspace & Desktop Save:** Lưu/tải lại toàn bộ tập tab đang mở, layout split và connection gắn với từng tab.
+
+---
+
+### GOAL 6: Hoàn Thiện UI/UX, Kiểm Thử Độ Bền Bộ Nhớ & Đóng Gói Phát Hành Portable
+**Đầu ra độc lập (Definition of Done):** Sản phẩm `AzurSQL.exe` Windows x64 Portable hoàn chỉnh, vượt qua kiểm thử chạy dài ngày không rò rỉ bộ nhớ và chạy độc lập trên Windows sạch.
+
+- [ ] **Milestone 6.1: UI/UX Polish & Personalization**
+  - [ ] **Phase 6.1.1 — Themes & Visual Density:** Hoàn thiện 2 theme (Classic Light chuẩn PL/SQL Developer 14 + Low-Profile Grayscale/Dark dịu mắt cho ca đêm), tùy chỉnh font Editor/Grid, cỡ chữ, định dạng Date/Number.
+  - [ ] **Phase 6.1.2 — Desktop Polish:** Recent Files, kéo-thả `.sql`/`.pck` từ Windows Explorer vào app, cảnh báo *Unsaved Changes* & *Uncommitted Transactions* khi thoát.
+- [ ] **Milestone 6.2: Performance, Memory & Resilience Hardening**
+  - [ ] **Phase 6.2.1 — Soak & Network-Drop Testing:** Kiểm thử chạy liên tục với các ca: rớt mạng đột ngột, DB restart giữa phiên, idle quá timeout, bấm `Break` liên tục trên query lớn → 0 panic, 0 goroutine leak.
+  - [ ] **Phase 6.2.2 — Memory Profiling (`pprof` & WebView2 Heap):** Đo lường bộ nhớ khi mở 20+ tab, fetch 100,000+ dòng, export XLSX lớn và đóng tab (xác nhận GC thu hồi đúng, cursor đóng sạch).
+- [ ] **Milestone 6.3: Standalone Portable Release Packaging**
+  - [ ] **Phase 6.3.1 — Windows Binary Metadata & Packaging:** Gắn Application Icon (`.ico`), Windows High-DPI manifest, version info, build release stripped (`-ldflags="-s -w"`), đóng gói thư mục `AzurSQL-win64-portable/` chứa `AzurSQL.exe` + tự tạo `data/` ở lần chạy đầu.
+  - [ ] **Phase 6.3.2 — Clean-Machine Acceptance Check:** Copy thư mục portable sang Windows chạy độc lập (không cần WSL chạy nền, không cần Go/Node/Oracle Client), nghiệm thu toàn bộ checklist 6 Goal và tạo `walkthrough.md`.
+
+---
+
+## 4. Kế Hoạch Kiểm Thử & Cổng Nghiệm Thu (Verification Plan)
+
+### Automated Tests (chạy ngay trong WSL2 sau mỗi Milestone)
+
+```bash
+# 1. Unit & Race tests cho Go core (TNS parser, SQL splitter, SessionManager, DPAPI/Crypto, SQLite)
+cd /home/v25050017/project/other/PL_SQL_Developer/AzurSQL
+go test -race -v ./internal/...
+
+# 2. Frontend typecheck, unit tests & production bundle
+cd /home/v25050017/project/other/PL_SQL_Developer/AzurSQL/frontend
+pnpm typecheck && pnpm test && pnpm build
+
+# 3. Cross-compile Windows x64 Portable binary (Zero-CGO check)
+cd /home/v25050017/project/other/PL_SQL_Developer/AzurSQL
+make build-win && file build/bin/AzurSQL.exe
+```
+
+### Live Oracle Integration & Manual Acceptance Gates
+1. **Goal 1 Gate (bắt buộc trước Goal 2):** Chạy `cmd/oracle-smoke` vào DB thật qua `tnsnames.ora` (xác nhận login, UTF-8, `DBMS_OUTPUT`, `SYS_REFCURSOR`, `ROWID`, và `Cancel`).
+2. **Goal 2–6 Acceptance trên `AzurSQL.exe` (Windows):**
+   - `F8` tự cắt đúng 1 câu trong file chứa nhiều SQL + block `BEGIN..END;`.
+   - Query bảng >10 triệu dòng chỉ fetch 100 dòng đầu trong <1s, bấm `Break` ngắt sạch.
+   - `Edit Data` qua `ROWID` → `Post` → `Rollback (Shift+F10)` / `Commit (F10)` đúng transaction riêng của tab.
+   - Compile Package có lỗi cú pháp → nhảy đúng dòng/cột từ `ALL_ERRORS`; Diff giữa 2 môi trường (`QAS` vs `PRD`).
+   - Test Procedure có `OUT SYS_REFCURSOR` + `DBMS_OUTPUT`; chạy Explain Plan `F5`.
+   - Chạy Quick Data Search đa luồng so sánh thời gian thực tế.
+   - Rút mạng / để idle quá timeout → app không crash và Reconnect mượt; tắt nóng app → mở lại khôi phục đủ tab từ Auto-Recovery.
+
+---
+
+## 5. Bảng Theo Dõi Tiến Độ Tổng Hợp (Goal Tracker)
+
+| Goal | Phạm vi chính | Trạng thái | Ghi chú / Cổng kiểm định |
+|---|---|---|---|
+| **Goal 1** | Portable Scaffold, `go-ora/v2`, TNS Parser, SessionManager, Connection UI | `Done` | Đã pass `go test -race`, `make build-win` (`AzurSQL.exe`) & 6/6 live smoke checks trên `WVN_LMS_QAS` |
+| **Goal 2** | IDE Shell Compact, `F8` Splitter, Streaming Grid, `ROWID` Edit, Export, Browser | `Pending` | Thay thế trọn vẹn SQL Window & Object Browser |
+| **Goal 3** | Program Window (Spec/Body), `ALL_ERRORS`, Diff QAS/PRD, Code Assistant | `Pending` | Compile Invalid Objects & Context IntelliSense |
+| **Goal 4** | Test Window, Bind Grid, `SYS_REFCURSOR`, `DBMS_OUTPUT`, Explain Plan `F5` | `Pending` | Tree Table + Cảnh báo Full Scan |
+| **Goal 5** | Parallel Quick Search, Session Monitor/Locks, Auto-Recovery, FTS5 History | `Pending` | Worker Pool + Recovery 20s |
+| **Goal 6** | Themes, Soak/Network-Drop Test, `pprof` Memory Check, Portable Release | `Pending` | `AzurSQL-win64-portable/` chạy độc lập trên Windows |

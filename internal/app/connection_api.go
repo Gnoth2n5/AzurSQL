@@ -1,0 +1,275 @@
+package app
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+
+	"azursql/internal/config"
+	"azursql/internal/oracle"
+	"azursql/internal/oracle/tns"
+	"azursql/internal/storage"
+)
+
+type AppInfo struct {
+	Name    string `json:"name"`
+	Version string `json:"version"`
+	DataDir string `json:"dataDir"`
+	DBPath  string `json:"dbPath"`
+	ExeDir  string `json:"exeDir"`
+}
+
+type TestResult struct {
+	OK        bool   `json:"ok"`
+	SID       string `json:"sid"`
+	LatencyMs int64  `json:"latencyMs"`
+	Message   string `json:"message"`
+}
+
+type TNSDiscovery struct {
+	Files   []string       `json:"files"`
+	Entries []tns.TNSEntry `json:"entries"`
+	Active  string         `json:"activeFile"`
+}
+
+// ConnectionAPI is the Wails-bound facade for connection profiles, TNS discovery,
+// settings, and stateful tab Oracle sessions.
+type ConnectionAPI struct {
+	ctx      context.Context
+	paths    config.Paths
+	repo     *storage.ConnectionRepo
+	driver   oracle.Driver
+	sessions *oracle.SessionManager
+}
+
+func NewConnectionAPI(
+	paths config.Paths,
+	repo *storage.ConnectionRepo,
+	driver oracle.Driver,
+	sessions *oracle.SessionManager,
+) *ConnectionAPI {
+	return &ConnectionAPI{
+		paths:    paths,
+		repo:     repo,
+		driver:   driver,
+		sessions: sessions,
+	}
+}
+
+func (a *ConnectionAPI) SetContext(ctx context.Context) {
+	a.ctx = ctx
+}
+
+func (a *ConnectionAPI) GetAppInfo() AppInfo {
+	return AppInfo{
+		Name:    "AzurSQL",
+		Version: "0.1.0-g01",
+		DataDir: a.paths.DataDir,
+		DBPath:  a.paths.DBPath,
+		ExeDir:  a.paths.ExeDir,
+	}
+}
+
+func (a *ConnectionAPI) GetSettings() (config.AppSettings, error) {
+	return a.repo.GetSettings()
+}
+
+func (a *ConnectionAPI) SaveSettings(s config.AppSettings) (config.AppSettings, error) {
+	saved, err := a.repo.SaveSettings(s)
+	if err != nil {
+		return saved, err
+	}
+	a.sessions.SetMode(oracle.SessionMode(saved.SessionMode))
+	a.sessions.SetKeepAlive(time.Duration(saved.KeepAliveSeconds) * time.Second)
+	return saved, nil
+}
+
+func (a *ConnectionAPI) DiscoverTNS(customPath string) (TNSDiscovery, error) {
+	if strings.TrimSpace(customPath) == "" {
+		if st, err := a.repo.GetSettings(); err == nil {
+			customPath = st.TNSAdminPath
+		}
+	}
+	files := tns.DiscoverFiles(customPath, a.paths.ExeDir, a.paths.DataDir)
+	out := TNSDiscovery{Files: files, Entries: make([]tns.TNSEntry, 0)}
+	if len(files) > 0 {
+		entries, err := tns.ParseFile(files[0])
+		if err != nil {
+			return out, err
+		}
+		out.Active = files[0]
+		out.Entries = entries
+	}
+	return out, nil
+}
+
+func (a *ConnectionAPI) ListTNSEntries(filePath string) ([]tns.TNSEntry, error) {
+	if strings.TrimSpace(filePath) == "" {
+		d, err := a.DiscoverTNS("")
+		return d.Entries, err
+	}
+	return tns.ParseFile(filePath)
+}
+
+func (a *ConnectionAPI) ListFolders() ([]storage.Folder, error) {
+	return a.repo.ListFolders()
+}
+
+func (a *ConnectionAPI) SaveFolder(f storage.Folder) (storage.Folder, error) {
+	return a.repo.SaveFolder(f)
+}
+
+func (a *ConnectionAPI) DeleteFolder(id int64) error {
+	return a.repo.DeleteFolder(id)
+}
+
+func (a *ConnectionAPI) ListConnections() ([]storage.ConnectionProfile, error) {
+	items, err := a.repo.ListConnections()
+	if err != nil {
+		return nil, err
+	}
+	// Redact plaintext password in list payloads; ConnectTab resolves decrypted password internally.
+	for i := range items {
+		items[i].Password = ""
+	}
+	return items, nil
+}
+
+func (a *ConnectionAPI) SaveConnection(p storage.ConnectionProfile) (storage.ConnectionProfile, error) {
+	saved, err := a.repo.SaveConnection(p)
+	if err != nil {
+		return saved, err
+	}
+	saved.Password = ""
+	return saved, nil
+}
+
+func (a *ConnectionAPI) DeleteConnection(id int64) error {
+	return a.repo.DeleteConnection(id)
+}
+
+func (a *ConnectionAPI) resolveConnConfig(p storage.ConnectionProfile, passwordOverride string) (oracle.ConnConfig, storage.ConnectionProfile, error) {
+	if p.ID > 0 && (passwordOverride == "" || p.Username == "") {
+		stored, err := a.repo.GetConnection(p.ID)
+		if err == nil {
+			if passwordOverride == "" {
+				passwordOverride = stored.Password
+			}
+			if p.Username == "" {
+				p = stored
+			}
+		}
+	}
+
+	pwd := passwordOverride
+	if pwd == "" {
+		pwd = p.Password
+	}
+
+	cfg := oracle.ConnConfig{
+		ConnType:       p.ConnType,
+		TNSDescriptor:  p.TNSDescriptor,
+		TNSAlias:       p.TNSAlias,
+		Host:           p.Host,
+		Port:           p.Port,
+		ServiceName:    p.ServiceName,
+		SID:            p.SID,
+		Username:       p.Username,
+		Password:       pwd,
+		ConnectAs:      p.ConnectAs,
+		TimeoutSeconds: 15,
+	}
+
+	// If profile references a TNS alias without an inline descriptor, look it up from discovered TNS files.
+	if strings.ToLower(cfg.ConnType) == "tns" && strings.TrimSpace(cfg.TNSDescriptor) == "" && strings.TrimSpace(cfg.TNSAlias) != "" {
+		disc, err := a.DiscoverTNS("")
+		if err == nil {
+			for _, e := range disc.Entries {
+				if strings.EqualFold(e.Alias, cfg.TNSAlias) {
+					cfg.TNSDescriptor = e.RawDescriptor
+					break
+				}
+			}
+		}
+		if strings.TrimSpace(cfg.TNSDescriptor) == "" {
+			return cfg, p, fmt.Errorf("TNS alias %q was not found in tnsnames.ora", cfg.TNSAlias)
+		}
+	}
+	return cfg, p, nil
+}
+
+func (a *ConnectionAPI) TestConnection(p storage.ConnectionProfile, passwordOverride string) TestResult {
+	cfg, _, err := a.resolveConnConfig(p, passwordOverride)
+	if err != nil {
+		return TestResult{OK: false, Message: err.Error()}
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	t0 := time.Now()
+	sess, err := a.driver.Open(ctx, cfg)
+	if err != nil {
+		return TestResult{OK: false, LatencyMs: time.Since(t0).Milliseconds(), Message: err.Error()}
+	}
+	defer sess.Close()
+	sid, _ := sess.SessionID(ctx)
+	return TestResult{
+		OK:        true,
+		SID:       sid,
+		LatencyMs: time.Since(t0).Milliseconds(),
+		Message:   fmt.Sprintf("Connected (SID=%s) in %d ms", sid, time.Since(t0).Milliseconds()),
+	}
+}
+
+func (a *ConnectionAPI) ConnectTab(tabID string, profile storage.ConnectionProfile, passwordOverride string) (oracle.TabSessionInfo, error) {
+	cfg, resolved, err := a.resolveConnConfig(profile, passwordOverride)
+	if err != nil {
+		return oracle.TabSessionInfo{}, err
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+
+	info, err := a.sessions.ConnectTab(ctx, tabID, resolved.ID, resolved.Name, resolved.EnvTag, cfg)
+	if err != nil {
+		return info, err
+	}
+	if resolved.ID > 0 {
+		_ = a.repo.TouchLastUsed(resolved.ID)
+	}
+	return info, nil
+}
+
+func (a *ConnectionAPI) SwitchTabConnection(tabID string, profileID int64, passwordOverride string) (oracle.TabSessionInfo, error) {
+	if profileID <= 0 {
+		return oracle.TabSessionInfo{}, errors.New("valid profileId is required")
+	}
+	p, err := a.repo.GetConnection(profileID)
+	if err != nil {
+		return oracle.TabSessionInfo{}, err
+	}
+	return a.ConnectTab(tabID, p, passwordOverride)
+}
+
+func (a *ConnectionAPI) DisconnectTab(tabID string) error {
+	return a.sessions.DisconnectTab(tabID)
+}
+
+func (a *ConnectionAPI) ReconnectTab(tabID string) (oracle.TabSessionInfo, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	return a.sessions.ReconnectTab(ctx, tabID)
+}
+
+func (a *ConnectionAPI) CommitTab(tabID string) (oracle.TabSessionInfo, error) {
+	return a.sessions.CommitTab(tabID)
+}
+
+func (a *ConnectionAPI) RollbackTab(tabID string) (oracle.TabSessionInfo, error) {
+	return a.sessions.RollbackTab(tabID)
+}
+
+func (a *ConnectionAPI) ListTabSessions() []oracle.TabSessionInfo {
+	return a.sessions.ListTabSessions()
+}

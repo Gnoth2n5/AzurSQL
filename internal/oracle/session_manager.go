@@ -1,0 +1,548 @@
+package oracle
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"sync"
+	"time"
+)
+
+type SessionMode string
+
+const (
+	ModeMulti  SessionMode = "multi"
+	ModeDual   SessionMode = "dual"
+	ModeSingle SessionMode = "single"
+)
+
+type SessionStatus string
+
+const (
+	StatusConnected    SessionStatus = "connected"
+	StatusDisconnected SessionStatus = "disconnected"
+	StatusReconnecting SessionStatus = "reconnecting"
+)
+
+type TabSessionInfo struct {
+	TabID       string        `json:"tabId"`
+	ProfileID   int64         `json:"profileId"`
+	ProfileName string        `json:"profileName"`
+	EnvTag      string        `json:"envTag"`
+	Username    string        `json:"username"`
+	Database    string        `json:"database"`
+	SID         string        `json:"sid"`
+	Status      SessionStatus `json:"status"`
+	DirtyTx     bool          `json:"dirtyTx"`
+	LastError   string        `json:"lastError"`
+	ConnectedAt string        `json:"connectedAt"`
+	SessionMode SessionMode   `json:"sessionMode"`
+}
+
+type managedSession struct {
+	key  string
+	raw  RawSession
+	sid  string
+	refs int
+}
+
+type tabBinding struct {
+	info TabSessionInfo
+	cfg  ConnConfig
+	sess *managedSession
+}
+
+// SessionManager manages Oracle sessions per tab or shared across tabs (Single/Dual/Multi),
+// tracks uncommitted transactions, runs idle keep-alive pings, and isolates disconnect errors
+// so dropped connections never crash the application.
+type SessionManager struct {
+	mu      sync.RWMutex
+	driver  Driver
+	emitter EventEmitter
+	mode    SessionMode
+
+	keepAliveInterval time.Duration
+	stopCh            chan struct{}
+	wg                sync.WaitGroup
+	running           bool
+
+	tabs     map[string]*tabBinding
+	sessions map[string]*managedSession // keyed by sharing key
+}
+
+func NewSessionManager(driver Driver, emitter EventEmitter) *SessionManager {
+	if emitter == nil {
+		emitter = NoopEmitter{}
+	}
+	return &SessionManager{
+		driver:            driver,
+		emitter:           emitter,
+		mode:              ModeMulti,
+		keepAliveInterval: 60 * time.Second,
+		tabs:              make(map[string]*tabBinding),
+		sessions:          make(map[string]*managedSession),
+	}
+}
+
+func (m *SessionManager) SetMode(mode SessionMode) {
+	switch mode {
+	case ModeMulti, ModeDual, ModeSingle:
+	default:
+		mode = ModeMulti
+	}
+	m.mu.Lock()
+	m.mode = mode
+	m.mu.Unlock()
+}
+
+func (m *SessionManager) Mode() SessionMode {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	return m.mode
+}
+
+func (m *SessionManager) SetKeepAlive(d time.Duration) {
+	m.mu.Lock()
+	m.keepAliveInterval = d
+	m.mu.Unlock()
+}
+
+// Start launches the background keep-alive worker. Calling Start multiple times is safe.
+func (m *SessionManager) Start() {
+	m.mu.Lock()
+	if m.running {
+		m.mu.Unlock()
+		return
+	}
+	m.stopCh = make(chan struct{})
+	m.running = true
+	m.wg.Add(1)
+	stopCh := m.stopCh
+	m.mu.Unlock()
+
+	go m.keepAliveLoop(stopCh)
+}
+
+// Stop stops the keep-alive worker and closes all open Oracle sessions cleanly.
+func (m *SessionManager) Stop() {
+	m.mu.Lock()
+	if m.running {
+		close(m.stopCh)
+		m.running = false
+	}
+	m.mu.Unlock()
+
+	m.wg.Wait()
+
+	m.mu.Lock()
+	for _, ms := range m.sessions {
+		if ms.raw != nil {
+			_ = ms.raw.Close()
+		}
+	}
+	m.sessions = make(map[string]*managedSession)
+	m.tabs = make(map[string]*tabBinding)
+	m.mu.Unlock()
+}
+
+func (m *SessionManager) sharingKey(tabID string, profileID int64, cfg ConnConfig) string {
+	switch m.mode {
+	case ModeSingle:
+		return fmt.Sprintf("single:%d:%s:%s:%s", profileID, cfg.Username, cfg.TNSAlias, cfg.Host)
+	case ModeDual:
+		// SQL/Test work shares one worker session per profile while browser keeps its own.
+		if tabID == "__browser__" {
+			return fmt.Sprintf("dual-browser:%d:%s:%s", profileID, cfg.Username, cfg.TNSAlias)
+		}
+		return fmt.Sprintf("dual-work:%d:%s:%s", profileID, cfg.Username, cfg.TNSAlias)
+	default:
+		return "multi:" + tabID
+	}
+}
+
+func dbDisplayName(cfg ConnConfig) string {
+	if cfg.ConnType == "tns" && cfg.TNSAlias != "" {
+		return cfg.TNSAlias
+	}
+	if cfg.ServiceName != "" {
+		return fmt.Sprintf("%s:%d/%s", cfg.Host, cfg.Port, cfg.ServiceName)
+	}
+	if cfg.SID != "" {
+		return fmt.Sprintf("%s:%d:%s", cfg.Host, cfg.Port, cfg.SID)
+	}
+	return cfg.Host
+}
+
+// ConnectTab opens or attaches an Oracle session for tabID according to the active SessionMode.
+func (m *SessionManager) ConnectTab(ctx context.Context, tabID string, profileID int64, profileName, envTag string, cfg ConnConfig) (TabSessionInfo, error) {
+	if tabID == "" {
+		return TabSessionInfo{}, errors.New("tabId is required")
+	}
+
+	// Disconnect existing binding first without holding lock across I/O.
+	_ = m.DisconnectTab(tabID)
+
+	m.mu.Lock()
+	key := m.sharingKey(tabID, profileID, cfg)
+	existing, reuse := m.sessions[key]
+	if reuse && existing.raw != nil {
+		existing.refs++
+		info := TabSessionInfo{
+			TabID:       tabID,
+			ProfileID:   profileID,
+			ProfileName: profileName,
+			EnvTag:      envTag,
+			Username:    cfg.Username,
+			Database:    dbDisplayName(cfg),
+			SID:         existing.sid,
+			Status:      StatusConnected,
+			DirtyTx:     existing.raw.InTx(),
+			ConnectedAt: time.Now().UTC().Format(time.RFC3339),
+			SessionMode: m.mode,
+		}
+		m.tabs[tabID] = &tabBinding{info: info, cfg: cfg, sess: existing}
+		m.mu.Unlock()
+		m.emitter.Emit("session:state", info)
+		return info, nil
+	}
+	m.mu.Unlock()
+
+	raw, err := m.driver.Open(ctx, cfg)
+	if err != nil {
+		return TabSessionInfo{}, err
+	}
+	sid, _ := raw.SessionID(ctx)
+
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	// Re-check if another goroutine created the shared key while Open() was running.
+	if existing, ok := m.sessions[key]; ok && existing.raw != nil {
+		_ = raw.Close()
+		existing.refs++
+		info := TabSessionInfo{
+			TabID:       tabID,
+			ProfileID:   profileID,
+			ProfileName: profileName,
+			EnvTag:      envTag,
+			Username:    cfg.Username,
+			Database:    dbDisplayName(cfg),
+			SID:         existing.sid,
+			Status:      StatusConnected,
+			DirtyTx:     existing.raw.InTx(),
+			ConnectedAt: time.Now().UTC().Format(time.RFC3339),
+			SessionMode: m.mode,
+		}
+		m.tabs[tabID] = &tabBinding{info: info, cfg: cfg, sess: existing}
+		m.emitter.Emit("session:state", info)
+		return info, nil
+	}
+
+	ms := &managedSession{key: key, raw: raw, sid: sid, refs: 1}
+	m.sessions[key] = ms
+	info := TabSessionInfo{
+		TabID:       tabID,
+		ProfileID:   profileID,
+		ProfileName: profileName,
+		EnvTag:      envTag,
+		Username:    cfg.Username,
+		Database:    dbDisplayName(cfg),
+		SID:         sid,
+		Status:      StatusConnected,
+		DirtyTx:     false,
+		ConnectedAt: time.Now().UTC().Format(time.RFC3339),
+		SessionMode: m.mode,
+	}
+	m.tabs[tabID] = &tabBinding{info: info, cfg: cfg, sess: ms}
+	m.emitter.Emit("session:state", info)
+	return info, nil
+}
+
+// SwitchTabConnection pins/switches an existing tab to another connection profile.
+func (m *SessionManager) SwitchTabConnection(ctx context.Context, tabID string, profileID int64, profileName, envTag string, cfg ConnConfig) (TabSessionInfo, error) {
+	return m.ConnectTab(ctx, tabID, profileID, profileName, envTag, cfg)
+}
+
+func (m *SessionManager) DisconnectTab(tabID string) error {
+	m.mu.Lock()
+	b, ok := m.tabs[tabID]
+	if !ok {
+		m.mu.Unlock()
+		return nil
+	}
+	delete(m.tabs, tabID)
+	var toClose RawSession
+	if b.sess != nil {
+		b.sess.refs--
+		if b.sess.refs <= 0 {
+			delete(m.sessions, b.sess.key)
+			toClose = b.sess.raw
+			b.sess.raw = nil
+		}
+	}
+	m.mu.Unlock()
+
+	if toClose != nil {
+		return toClose.Close()
+	}
+	return nil
+}
+
+// ReconnectTab cleanly replaces a dropped physical session for tabID and notifies the UI.
+func (m *SessionManager) ReconnectTab(ctx context.Context, tabID string) (TabSessionInfo, error) {
+	m.mu.Lock()
+	b, ok := m.tabs[tabID]
+	if !ok {
+		m.mu.Unlock()
+		return TabSessionInfo{}, fmt.Errorf("tab %q has no active binding", tabID)
+	}
+	cfg := b.cfg
+	b.info.Status = StatusReconnecting
+	b.info.LastError = ""
+	stateSnapshot := b.info
+	oldSess := b.sess
+	m.mu.Unlock()
+
+	m.emitter.Emit("session:state", stateSnapshot)
+
+	raw, err := m.driver.Open(ctx, cfg)
+	if err != nil {
+		m.mu.Lock()
+		if cur, exists := m.tabs[tabID]; exists {
+			cur.info.Status = StatusDisconnected
+			cur.info.LastError = err.Error()
+			stateSnapshot = cur.info
+		}
+		m.mu.Unlock()
+		m.emitter.Emit("session:state", stateSnapshot)
+		return TabSessionInfo{}, err
+	}
+	sid, _ := raw.SessionID(ctx)
+
+	m.mu.Lock()
+	b, ok = m.tabs[tabID]
+	if !ok {
+		m.mu.Unlock()
+		_ = raw.Close()
+		return TabSessionInfo{}, fmt.Errorf("tab %q closed during reconnect", tabID)
+	}
+	if oldSess != nil && oldSess.raw != nil {
+		_ = oldSess.raw.Close()
+	}
+	key := m.sharingKey(tabID, b.info.ProfileID, cfg)
+	ms := &managedSession{key: key, raw: raw, sid: sid, refs: 1}
+	// If multiple tabs pointed to oldSess, point all of them to the recovered physical session cleanly.
+	count := 0
+	for _, tb := range m.tabs {
+		if tb.sess == oldSess {
+			tb.sess = ms
+			tb.info.Status = StatusConnected
+			tb.info.SID = sid
+			tb.info.DirtyTx = false
+			tb.info.LastError = ""
+			tb.info.ConnectedAt = time.Now().UTC().Format(time.RFC3339)
+			count++
+		}
+	}
+	if count > 0 {
+		ms.refs = count
+	}
+	m.sessions[key] = ms
+	out := b.info
+	m.mu.Unlock()
+
+	m.emitter.Emit("session:reconnected", out)
+	m.emitter.Emit("session:state", out)
+	return out, nil
+}
+
+func (m *SessionManager) GetSession(tabID string) (RawSession, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	b, ok := m.tabs[tabID]
+	if !ok || b.sess == nil || b.sess.raw == nil {
+		return nil, fmt.Errorf("no connected session for tab %q", tabID)
+	}
+	if b.info.Status == StatusDisconnected {
+		return nil, fmt.Errorf("session for tab %q is disconnected", tabID)
+	}
+	return b.sess.raw, nil
+}
+
+func (m *SessionManager) MarkDirty(ctx context.Context, tabID string) error {
+	m.mu.Lock()
+	b, ok := m.tabs[tabID]
+	if !ok || b.sess == nil || b.sess.raw == nil {
+		m.mu.Unlock()
+		return fmt.Errorf("tab %q not connected", tabID)
+	}
+	raw := b.sess.raw
+	m.mu.Unlock()
+
+	if err := raw.BeginTx(ctx); err != nil {
+		m.HandleError(tabID, err)
+		return err
+	}
+
+	m.mu.Lock()
+	if cur, exists := m.tabs[tabID]; exists {
+		cur.info.DirtyTx = true
+		info := cur.info
+		m.mu.Unlock()
+		m.emitter.Emit("session:state", info)
+		return nil
+	}
+	m.mu.Unlock()
+	return nil
+}
+
+func (m *SessionManager) CommitTab(tabID string) (TabSessionInfo, error) {
+	m.mu.RLock()
+	b, ok := m.tabs[tabID]
+	if !ok || b.sess == nil || b.sess.raw == nil {
+		m.mu.RUnlock()
+		return TabSessionInfo{}, fmt.Errorf("tab %q not connected", tabID)
+	}
+	raw := b.sess.raw
+	m.mu.RUnlock()
+
+	if err := raw.Commit(); err != nil {
+		m.HandleError(tabID, err)
+		return TabSessionInfo{}, err
+	}
+	return m.setTxState(tabID, false), nil
+}
+
+func (m *SessionManager) RollbackTab(tabID string) (TabSessionInfo, error) {
+	m.mu.RLock()
+	b, ok := m.tabs[tabID]
+	if !ok || b.sess == nil || b.sess.raw == nil {
+		m.mu.RUnlock()
+		return TabSessionInfo{}, fmt.Errorf("tab %q not connected", tabID)
+	}
+	raw := b.sess.raw
+	m.mu.RUnlock()
+
+	if err := raw.Rollback(); err != nil {
+		m.HandleError(tabID, err)
+		return TabSessionInfo{}, err
+	}
+	return m.setTxState(tabID, false), nil
+}
+
+func (m *SessionManager) setTxState(tabID string, dirty bool) TabSessionInfo {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	b, ok := m.tabs[tabID]
+	if !ok {
+		return TabSessionInfo{}
+	}
+	sess := b.sess
+	var primary TabSessionInfo
+	for _, tb := range m.tabs {
+		if tb.sess == sess {
+			tb.info.DirtyTx = dirty
+			if tb.info.TabID == tabID {
+				primary = tb.info
+			}
+			m.emitter.Emit("session:state", tb.info)
+		}
+	}
+	return primary
+}
+
+// HandleError inspects an execution error and transitions affected tabs to StatusDisconnected
+// if the error indicates a network/session drop, returning true when disconnect was handled.
+func (m *SessionManager) HandleError(tabID string, err error) bool {
+	if !IsDisconnectError(err) {
+		return false
+	}
+
+	m.mu.Lock()
+	b, ok := m.tabs[tabID]
+	if !ok {
+		m.mu.Unlock()
+		return false
+	}
+	sess := b.sess
+	affected := make([]TabSessionInfo, 0, 1)
+	for _, tb := range m.tabs {
+		if tb.sess == sess {
+			tb.info.Status = StatusDisconnected
+			tb.info.LastError = err.Error()
+			affected = append(affected, tb.info)
+		}
+	}
+	m.mu.Unlock()
+
+	for _, info := range affected {
+		m.emitter.Emit("session:disconnected", map[string]any{
+			"tabId":  info.TabID,
+			"reason": err.Error(),
+		})
+		m.emitter.Emit("session:state", info)
+	}
+	return true
+}
+
+func (m *SessionManager) ListTabSessions() []TabSessionInfo {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]TabSessionInfo, 0, len(m.tabs))
+	for _, b := range m.tabs {
+		out = append(out, b.info)
+	}
+	return out
+}
+
+func (m *SessionManager) keepAliveLoop(stopCh <-chan struct{}) {
+	defer m.wg.Done()
+	ticker := time.NewTicker(2 * time.Second)
+	defer ticker.Stop()
+
+	lastPing := time.Now()
+	for {
+		select {
+		case <-stopCh:
+			return
+		case <-ticker.C:
+			m.mu.RLock()
+			interval := m.keepAliveInterval
+			m.mu.RUnlock()
+			if interval <= 0 || time.Since(lastPing) < interval {
+				continue
+			}
+			lastPing = time.Now()
+			m.pingIdleSessions()
+		}
+	}
+}
+
+func (m *SessionManager) pingIdleSessions() {
+	type target struct {
+		tabID string
+		raw   RawSession
+	}
+	m.mu.RLock()
+	seen := make(map[*managedSession]bool)
+	targets := make([]target, 0, len(m.tabs))
+	for _, b := range m.tabs {
+		if b.sess == nil || b.sess.raw == nil || seen[b.sess] {
+			continue
+		}
+		seen[b.sess] = true
+		if b.info.Status != StatusConnected || b.info.DirtyTx || b.sess.raw.InTx() {
+			continue
+		}
+		targets = append(targets, target{tabID: b.info.TabID, raw: b.sess.raw})
+	}
+	m.mu.RUnlock()
+
+	for _, t := range targets {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		err := t.raw.Ping(ctx)
+		cancel()
+		if err != nil {
+			m.HandleError(t.tabID, err)
+		}
+	}
+}
