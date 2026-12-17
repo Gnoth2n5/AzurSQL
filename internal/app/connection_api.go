@@ -70,7 +70,7 @@ func (a *ConnectionAPI) SetContext(ctx context.Context) {
 func (a *ConnectionAPI) GetAppInfo() AppInfo {
 	return AppInfo{
 		Name:    "AzurSQL",
-		Version: "1.3.1",
+		Version: "1.3.3",
 		DataDir: a.paths.DataDir,
 		DBPath:  a.paths.DBPath,
 		ExeDir:  a.paths.ExeDir,

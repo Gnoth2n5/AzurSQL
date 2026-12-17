@@ -1751,3 +1751,134 @@ func TestLiveOracle_G06_MultiTabAndLargeCursor(t *testing.T) {
 	}
 }
 
+func TestLiveOracle_G09_ForUpdateAutoRowIDAndInlineDML(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	drv := oracle.NewGoOraDriver()
+	sm := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	if _, err := sm.ConnectTab(ctx, "g09-forupd", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect failed: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+
+	// Setup clean test table
+	_, _ = qs.Execute(ctx, services.ExecuteRequest{TabID: "g09-forupd", SQL: "DROP TABLE AZUR_TEST_FORUPD PURGE"})
+	ddlRes, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "g09-forupd",
+		SQL:   "CREATE TABLE AZUR_TEST_FORUPD (ID NUMBER PRIMARY KEY, NAME VARCHAR2(50), CREATED_DT DATE)",
+	})
+	if err != nil || ddlRes.Results[0].Error != "" {
+		t.Fatalf("CREATE TABLE failed: err=%v res=%+v", err, ddlRes)
+	}
+	defer func() {
+		_, _ = qs.Execute(context.Background(), services.ExecuteRequest{
+			TabID: "g09-forupd",
+			SQL:   "DROP TABLE AZUR_TEST_FORUPD PURGE",
+		})
+	}()
+
+	insRes, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "g09-forupd",
+		SQL: "INSERT INTO AZUR_TEST_FORUPD VALUES (1, 'Alpha', DATE '2026-01-01');\n" +
+			"INSERT INTO AZUR_TEST_FORUPD VALUES (2, 'Beta', DATE '2026-01-02');\nCOMMIT;",
+	})
+	if err != nil || len(insRes.Results) < 3 {
+		t.Fatalf("seed inserts failed: err=%v res=%+v", err, insRes)
+	}
+
+	// 1. Query with alias + FOR UPDATE WITHOUT manual ROWID
+	q1, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "g09-forupd",
+		SQL:   "SELECT * FROM AZUR_TEST_FORUPD a WHERE a.id >= 1 ORDER BY a.id FOR UPDATE",
+	})
+	if err != nil || len(q1.Results) != 1 || q1.Results[0].Error != "" {
+		t.Fatalf("FOR UPDATE query failed: err=%v res=%+v", err, q1)
+	}
+	rs1 := q1.Results[0]
+	if rs1.Editable == nil || !rs1.Editable.IsForUpdate {
+		t.Fatalf("expected Editable.IsForUpdate=true, got %+v", rs1.Editable)
+	}
+	if rs1.RowIDColIndex < 0 || !rs1.Columns[rs1.RowIDColIndex].IsRowID || !rs1.Columns[rs1.RowIDColIndex].Hidden {
+		t.Fatalf("expected hidden synthetic ROWID column, got idx=%d cols=%+v", rs1.RowIDColIndex, rs1.Columns)
+	}
+	if len(rs1.Rows) != 2 {
+		t.Fatalf("expected 2 rows, got %d", len(rs1.Rows))
+	}
+
+	// 2. Query without alias + FOR UPDATE NOWAIT
+	q2, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "g09-forupd",
+		SQL:   "SELECT * FROM AZUR_TEST_FORUPD WHERE id = 1 FOR UPDATE NOWAIT",
+	})
+	if err != nil || q2.Results[0].Error != "" || q2.Results[0].Editable == nil || q2.Results[0].RowIDColIndex < 0 || len(q2.Results[0].Rows) != 1 {
+		t.Fatalf("FOR UPDATE NOWAIT failed: err=%v res=%+v", err, q2)
+	}
+
+	// 3. Inline UPDATE (text + DATE), INSERT, DELETE using hidden synthetic ROWID -> CommitTab
+	rid1 := rs1.Rows[0][rs1.RowIDColIndex].Text
+	rid2 := rs1.Rows[1][rs1.RowIDColIndex].Text
+	editRes, err := qs.ApplyInlineEdits(ctx, "g09-forupd", services.InlineEditRequest{
+		Owner:     rs1.Editable.Owner,
+		TableName: rs1.Editable.TableName,
+		ColumnTypes: map[string]string{
+			"NAME":       "VARCHAR2",
+			"CREATED_DT": "DATE",
+		},
+		Updates: []services.RowUpdate{
+			{
+				RowID:  rid1,
+				Values: map[string]string{"NAME": "AlphaUpdated", "CREATED_DT": "2026-05-20 15:40:56"},
+				Nulls:  map[string]bool{},
+			},
+		},
+		Inserts: []services.RowInsert{
+			{
+				Values: map[string]string{"ID": "3", "NAME": "Gamma", "CREATED_DT": "2026-06-01 08:30:00"},
+				Nulls:  map[string]bool{},
+			},
+		},
+		Deletes: []string{rid2},
+	})
+	if err != nil || editRes.Updated != 1 || editRes.Inserted != 1 || editRes.Deleted != 1 || !editRes.DirtyTx {
+		t.Fatalf("ApplyInlineEdits mismatch: err=%v res=%+v", err, editRes)
+	}
+	if _, err := sm.CommitTab("g09-forupd"); err != nil {
+		t.Fatalf("CommitTab failed: %v", err)
+	}
+
+	// 4. Verify committed DB state and CSV export hides __AZUR_ROWID__
+	q3, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "g09-forupd",
+		SQL:   "SELECT * FROM AZUR_TEST_FORUPD ORDER BY id FOR UPDATE",
+	})
+	if err != nil || len(q3.Results[0].Rows) != 2 {
+		t.Fatalf("verify query failed: err=%v res=%+v", err, q3)
+	}
+	csvPath := filepath.Join(t.TempDir(), "forupd.csv")
+	sum, err := qs.ExportResult(ctx, services.ExportRequest{
+		FilePath: csvPath,
+		Format:   "csv",
+		Columns:  q3.Results[0].Columns,
+		Rows:     q3.Results[0].Rows,
+	})
+	if err != nil || sum.RowCount != 2 {
+		t.Fatalf("export csv failed: err=%v sum=%+v", err, sum)
+	}
+	rawCSV, err := os.ReadFile(csvPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	csvStr := string(rawCSV)
+	if strings.Contains(csvStr, "__AZUR_ROWID__") {
+		t.Fatalf("hidden ROWID leaked into CSV export:\n%s", csvStr)
+	}
+	if !strings.Contains(csvStr, "AlphaUpdated") || !strings.Contains(csvStr, "2026-05-20 15:40:56") || !strings.Contains(csvStr, "Gamma") {
+		t.Fatalf("committed changes missing in CSV:\n%s", csvStr)
+	}
+}
+

@@ -6,12 +6,16 @@ import { OBJECT_GROUPS, useBrowserStore } from '../../stores/browserStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useProgramStore } from '../../stores/programStore'
 import { useTestStore } from '../../stores/testStore'
+import { useDialogStore } from '../../stores/dialogStore'
+import { useToastStore } from '../../stores/toastStore'
 
 const connStore = useConnectionStore()
 const browser = useBrowserStore()
 const workspace = useWorkspaceStore()
 const prog = useProgramStore()
 const testStore = useTestStore()
+const dialog = useDialogStore()
+const toast = useToastStore()
 
 const pkgMemberModal = ref<{ open: boolean; owner: string; pkgName: string; members: PackageMemberHint[] }>({
   open: false,
@@ -56,7 +60,12 @@ function applySavedFilter(ev: Event) {
 }
 
 async function saveCurrentFilter() {
-  const name = window.prompt('Save filter preset name:')
+  const name = await dialog.prompt({
+    title: 'Save Filter Preset',
+    message: 'Enter filter preset name:',
+    placeholder: 'e.g. LMS Tables',
+    confirmLabel: 'Save'
+  })
   if (!name?.trim()) return
   await azurApi.saveFilter({
     id: 0,
@@ -66,6 +75,7 @@ async function saveCurrentFilter() {
     whereClause: ''
   })
   browser.filters = await azurApi.listFilters()
+  toast.success(`Filter preset "${name.trim()}" saved.`)
 }
 
 function onDragStart(text: string, e: DragEvent) {
@@ -211,12 +221,20 @@ function ctxDiffProgram(item: ObjectItem) {
 }
 
 async function ctxDrop(item: ObjectItem) {
-  if (!window.confirm(`DROP ${item.objectType} ${qualified(item)}? This cannot be undone!`)) return
+  const ok = await dialog.confirm({
+    title: 'Drop Oracle Object',
+    message: `DROP ${item.objectType} ${qualified(item)}?\nThis action cannot be undone.`,
+    confirmLabel: 'Drop Object',
+    tone: 'danger'
+  })
+  if (!ok) return
   try {
     await azurApi.dropObject(tabId.value, item.owner, item.objectType, item.objectName)
     await browser.reloadExpandedGroups(tabId.value)
+    toast.success(`Dropped ${item.objectType} ${qualified(item)}.`)
   } catch (e) {
     browser.browserErr = e instanceof Error ? e.message : String(e)
+    toast.error(browser.browserErr)
   }
 }
 </script>

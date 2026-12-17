@@ -38,6 +38,13 @@ function runExplain() {
   testStore.openExplainPlan(sqlToExplain, props.tabId)
 }
 
+function onRefreshAfterPost(payload: { message: string; reload: boolean }) {
+  st.value.errorText = ''
+  if (payload.reload) {
+    workspace.executeTab(props.tabId)
+  }
+}
+
 onMounted(() => {
   workspace.registerSnapshotProvider(props.tabId, () => {
     return (
@@ -158,7 +165,7 @@ const activeResult = computed(() => {
               :running="st.running"
               @fetch-next="workspace.fetchNext(tabId, st.activeResultIdx, 100)"
               @fetch-all="workspace.fetchAll(tabId, st.activeResultIdx)"
-              @refresh-after-post="(msg) => { st.errorText = msg }"
+              @refresh-after-post="onRefreshAfterPost"
             />
           </template>
           <template v-else-if="activeResult && activeResult.error">

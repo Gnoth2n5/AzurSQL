@@ -1,6 +1,7 @@
 package sqlparse
 
 import (
+	"fmt"
 	"regexp"
 	"strings"
 	"unicode"
@@ -21,9 +22,13 @@ type EditableTarget struct {
 	Owner       string `json:"owner"`
 	TableName   string `json:"tableName"`
 	Alias       string `json:"alias"`
+	RawTableRef string `json:"rawTableRef,omitempty"`
+	RawAlias    string `json:"rawAlias,omitempty"`
 	HasRowID    bool   `json:"hasRowId"`
 	IsForUpdate bool   `json:"isForUpdate"`
 }
+
+const SyntheticRowIDAlias = "__AZUR_ROWID__"
 
 type Statement struct {
 	Text           string          `json:"text"`
@@ -512,50 +517,153 @@ func StatementAtCursor(src string, line, col int) (Statement, bool) {
 var (
 	reForUpdate = regexp.MustCompile(`(?is)\bFOR\s+UPDATE\b`)
 	reHasRowID  = regexp.MustCompile(`(?is)\bROWID\b`)
-	reSingleTbl = regexp.MustCompile(`(?is)\bFROM\s+((?:"[^"]+"|[A-Za-z0-9_$#]+)(?:\s*\.\s*(?:"[^"]+"|[A-Za-z0-9_$#]+))?)(?:\s+(?:AS\s+)?([A-Za-z0-9_$#]+))?(?:\s+(?:WHERE|ORDER|FOR)\b|\s*$)`)
+	reDistinct  = regexp.MustCompile(`(?is)^\s*SELECT\s+(?:ALL\s+)?(?:DISTINCT|UNIQUE)\b`)
+	reSingleTbl = regexp.MustCompile(`(?is)\bFROM\s+((?:"[^"]+"|[A-Za-z0-9_$#]+)(?:\s*\.\s*(?:"[^"]+"|[A-Za-z0-9_$#]+))?)(?:\s+(?:AS\s+)?([A-Za-z0-9_$#]+))?(?:\s+(?:WHERE|ORDER|FOR|START|CONNECT|FETCH)\b|\s*$)`)
 	reJoinOrSet = regexp.MustCompile(`(?is)\b(JOIN|UNION|INTERSECT|MINUS|GROUP\s+BY)\b`)
 )
 
+// maskCommentsAndStrings replaces SQL comments and string literals with spaces
+// of identical byte length (preserving '\n') so regex/offset checks match stmt 1:1.
+func maskCommentsAndStrings(src string) string {
+	b := []byte(src)
+	n := len(b)
+	i := 0
+	for i < n {
+		c := b[i]
+		if c == '-' && i+1 < n && b[i+1] == '-' {
+			b[i] = ' '
+			b[i+1] = ' '
+			i += 2
+			for i < n && b[i] != '\n' {
+				b[i] = ' '
+				i++
+			}
+			continue
+		}
+		if c == '/' && i+1 < n && b[i+1] == '*' {
+			b[i] = ' '
+			b[i+1] = ' '
+			i += 2
+			for i+1 < n && !(b[i] == '*' && b[i+1] == '/') {
+				if b[i] != '\n' {
+					b[i] = ' '
+				}
+				i++
+			}
+			if i+1 < n {
+				b[i] = ' '
+				b[i+1] = ' '
+				i += 2
+			} else if i < n {
+				if b[i] != '\n' {
+					b[i] = ' '
+				}
+				i++
+			}
+			continue
+		}
+		if (c == 'q' || c == 'Q') && i+2 < n && b[i+1] == '\'' {
+			delim := b[i+2]
+			endDelim := matchingQuoteEnd(delim)
+			b[i] = ' '
+			b[i+1] = ' '
+			b[i+2] = ' '
+			i += 3
+			closed := false
+			for i+1 < n {
+				if b[i] == endDelim && b[i+1] == '\'' {
+					b[i] = ' '
+					b[i+1] = ' '
+					i += 2
+					closed = true
+					break
+				}
+				if b[i] != '\n' {
+					b[i] = ' '
+				}
+				i++
+			}
+			if !closed {
+				for i < n {
+					if b[i] != '\n' {
+						b[i] = ' '
+					}
+					i++
+				}
+			}
+			continue
+		}
+		if c == '\'' {
+			b[i] = ' '
+			i++
+			for i < n {
+				if b[i] == '\'' {
+					b[i] = ' '
+					i++
+					if i < n && b[i] == '\'' {
+						b[i] = ' '
+						i++
+						continue
+					}
+					break
+				}
+				if b[i] != '\n' {
+					b[i] = ' '
+				}
+				i++
+			}
+			continue
+		}
+		i++
+	}
+	return string(b)
+}
+
 // DetectEditableTable checks if a SELECT query selects from a single table and includes ROWID or FOR UPDATE.
 func DetectEditableTable(stmt string) (*EditableTarget, bool) {
-	up := strings.ToUpper(strings.TrimSpace(stmt))
+	masked := maskCommentsAndStrings(stmt)
+	up := strings.ToUpper(strings.TrimSpace(masked))
 	if !strings.HasPrefix(up, "SELECT") && !strings.HasPrefix(up, "WITH") {
 		return nil, false
 	}
-	isForUpd := reForUpdate.MatchString(stmt)
-	hasRowID := reHasRowID.MatchString(stmt)
+	isForUpd := reForUpdate.MatchString(masked)
+	hasRowID := reHasRowID.MatchString(masked)
 	if !isForUpd && !hasRowID {
 		return nil, false
 	}
-	if reJoinOrSet.MatchString(stmt) {
+	if reJoinOrSet.MatchString(masked) {
 		return nil, false
 	}
-	// Strip comments/string literals before checking FROM clause
-	// Check simple FROM [owner.]table [alias] without comma-separated tables
-	m := reSingleTbl.FindStringSubmatch(stmt)
-	if len(m) < 2 {
+	if isForUpd && !hasRowID && reDistinct.MatchString(masked) {
 		return nil, false
 	}
-	full := strings.TrimSpace(m[1])
-	if strings.Contains(full, "(") {
+	idx := reSingleTbl.FindStringSubmatchIndex(masked)
+	if len(idx) < 4 {
+		return nil, false
+	}
+	rawTable := strings.TrimSpace(stmt[idx[2]:idx[3]])
+	if rawTable == "" || strings.Contains(rawTable, "(") {
 		return nil, false
 	}
 	var owner, tbl string
-	if dot := strings.IndexByte(full, '.'); dot >= 0 {
-		owner = trimIdent(full[:dot])
-		tbl = trimIdent(full[dot+1:])
+	if dot := strings.IndexByte(rawTable, '.'); dot >= 0 {
+		owner = trimIdent(rawTable[:dot])
+		tbl = trimIdent(rawTable[dot+1:])
 	} else {
-		tbl = trimIdent(full)
+		tbl = trimIdent(rawTable)
 	}
 	if tbl == "" {
 		return nil, false
 	}
+	rawAlias := ""
 	alias := ""
-	if len(m) > 2 {
-		a := strings.ToUpper(strings.TrimSpace(m[2]))
+	if len(idx) >= 6 && idx[4] >= 0 && idx[5] > idx[4] {
+		cand := strings.TrimSpace(stmt[idx[4]:idx[5]])
+		a := strings.ToUpper(cand)
 		switch a {
-		case "WHERE", "ORDER", "FOR", "GROUP", "HAVING", "START", "CONNECT", "":
+		case "WHERE", "ORDER", "FOR", "GROUP", "HAVING", "START", "CONNECT", "FETCH", "":
 		default:
+			rawAlias = cand
 			alias = a
 		}
 	}
@@ -563,9 +671,140 @@ func DetectEditableTable(stmt string) (*EditableTarget, bool) {
 		Owner:       owner,
 		TableName:   tbl,
 		Alias:       alias,
+		RawTableRef: rawTable,
+		RawAlias:    rawAlias,
 		HasRowID:    hasRowID,
 		IsForUpdate: isForUpd,
 	}, true
+}
+
+// RewriteForUpdate strips trailing FOR UPDATE [...] and, when needed, injects a hidden
+// ROWIDTOCHAR(<qual>.ROWID) AS "__AZUR_ROWID__" column plus table-qualifies bare '*'.
+func RewriteForUpdate(stmt string, target *EditableTarget) (string, bool) {
+	if target == nil || !target.IsForUpdate {
+		return stmt, false
+	}
+
+	tokens := lex(stmt)
+	depth := 0
+	forStart := -1
+	for i := 0; i < len(tokens); i++ {
+		if tokens[i].text == "(" {
+			depth++
+			continue
+		}
+		if tokens[i].text == ")" {
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth == 0 && tokens[i].kind == tokWord && tokens[i].upper == "FOR" {
+			if i+1 < len(tokens) && tokens[i+1].kind == tokWord && tokens[i+1].upper == "UPDATE" {
+				forStart = tokens[i].start
+			}
+		}
+	}
+
+	baseSQL := strings.TrimSpace(stmt)
+	if forStart >= 0 {
+		baseSQL = strings.TrimSpace(stmt[:forStart])
+	}
+	if target.HasRowID {
+		return baseSQL, false
+	}
+
+	baseTokens := lex(baseSQL)
+	if len(baseTokens) == 0 || baseTokens[0].kind != tokWord || baseTokens[0].upper != "SELECT" {
+		return baseSQL, false
+	}
+	if len(baseTokens) > 1 && (baseTokens[1].upper == "DISTINCT" || baseTokens[1].upper == "UNIQUE") {
+		return baseSQL, false
+	}
+
+	qual := strings.TrimSpace(target.RawAlias)
+	if qual == "" {
+		qual = strings.TrimSpace(target.RawTableRef)
+	}
+	if qual == "" {
+		qual = target.TableName
+	}
+	if qual == "" {
+		return baseSQL, false
+	}
+
+	insertPos := baseTokens[0].end
+	// Preserve immediate optimizer hint /*+ ... */ if present after SELECT
+	p := insertPos
+	for p < len(baseSQL) && (baseSQL[p] == ' ' || baseSQL[p] == '\t' || baseSQL[p] == '\r' || baseSQL[p] == '\n') {
+		p++
+	}
+	if strings.HasPrefix(baseSQL[p:], "/*+") {
+		if endHint := strings.Index(baseSQL[p+3:], "*/"); endHint >= 0 {
+			insertPos = p + 3 + endHint + 2
+		}
+	}
+	if len(baseTokens) > 1 && baseTokens[1].upper == "ALL" && baseTokens[1].end > insertPos {
+		insertPos = baseTokens[1].end
+	}
+
+	fromIdx := -1
+	depth = 0
+	for i := 1; i < len(baseTokens); i++ {
+		if baseTokens[i].text == "(" {
+			depth++
+			continue
+		}
+		if baseTokens[i].text == ")" {
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth == 0 && baseTokens[i].kind == tokWord && baseTokens[i].upper == "FROM" {
+			fromIdx = i
+			break
+		}
+	}
+	if fromIdx < 0 {
+		return baseSQL, false
+	}
+
+	type span struct {
+		start int
+		end   int
+	}
+	var starSpans []span
+	depth = 0
+	for k := 1; k < fromIdx; k++ {
+		if baseTokens[k].text == "(" {
+			depth++
+			continue
+		}
+		if baseTokens[k].text == ")" {
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth == 0 && baseTokens[k].text == "*" && baseTokens[k].start >= insertPos {
+			prevOK := baseTokens[k-1].text != "." && (k == 1 || baseTokens[k-1].upper == "ALL" || baseTokens[k-1].text == ",")
+			nextOK := k+1 == fromIdx || baseTokens[k+1].text == ","
+			if prevOK && nextOK {
+				starSpans = append(starSpans, span{start: baseTokens[k].start, end: baseTokens[k].end})
+			}
+		}
+	}
+
+	rewritten := baseSQL
+	for i := len(starSpans) - 1; i >= 0; i-- {
+		sp := starSpans[i]
+		rewritten = rewritten[:sp.start] + qual + ".*" + rewritten[sp.end:]
+	}
+
+	injectExpr := fmt.Sprintf(` ROWIDTOCHAR(%s.ROWID) AS "%s", `, qual, SyntheticRowIDAlias)
+	rewritten = rewritten[:insertPos] + injectExpr + strings.TrimLeft(rewritten[insertPos:], " \t")
+	return rewritten, true
 }
 
 func trimIdent(s string) string {

@@ -125,6 +125,7 @@ export interface ColumnMeta {
   isLob: boolean
   isBinary: boolean
   isRowId: boolean
+  hidden?: boolean
 }
 
 export interface CellValue {
@@ -200,6 +201,7 @@ export interface RowInsert {
 export interface InlineEditRequest {
   owner: string
   tableName: string
+  columnTypes?: Record<string, string>
   updates: RowUpdate[]
   inserts: RowInsert[]
   deletes: string[]

@@ -33,7 +33,7 @@ package-win: winres build-win
 	mkdir -p $(PORTABLE_DIR)
 	cp $(OUT_DIR)/$(APP_NAME) $(PORTABLE_DIR)/$(APP_NAME)
 	printf '%s\n' \
-		'AzurSQL Portable v1.3.1 (Windows x64)' \
+		'AzurSQL Portable v1.3.3 (Windows x64)' \
 		'=====================================' \
 		'' \
 		'Portable Oracle Database IDE built with Pure Go (CGO_ENABLED=0), go-ora/v2, modernc.org/sqlite, and Wails v2 (WebView2).' \

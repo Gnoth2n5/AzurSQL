@@ -114,9 +114,14 @@ func exportXLSX(path string, cols []ColumnMeta, iter func(func([]CellValue) erro
 		return 0, err
 	}
 
-	headers := make([]any, len(cols))
+	exportIdx := make([]int, 0, len(cols))
+	headers := make([]any, 0, len(cols))
 	for i, c := range cols {
-		headers[i] = c.Name
+		if c.Hidden {
+			continue
+		}
+		exportIdx = append(exportIdx, i)
+		headers = append(headers, c.Name)
 	}
 	if err := sw.SetRow("A1", headers); err != nil {
 		return 0, err
@@ -124,12 +129,12 @@ func exportXLSX(path string, cols []ColumnMeta, iter func(func([]CellValue) erro
 
 	rowIdx := 2
 	count, err := iter(func(row []CellValue) error {
-		vals := make([]any, len(cols))
-		for i := range cols {
-			if i >= len(row) || row[i].IsNull {
-				vals[i] = nil
+		vals := make([]any, len(exportIdx))
+		for outIdx, ci := range exportIdx {
+			if ci >= len(row) || row[ci].IsNull {
+				vals[outIdx] = nil
 			} else {
-				vals[i] = row[i].Text
+				vals[outIdx] = row[ci].Text
 			}
 		}
 		cell, _ := excelize.CoordinatesToCellName(1, rowIdx)
@@ -160,19 +165,24 @@ func exportCSV(path string, cols []ColumnMeta, iter func(func([]CellValue) error
 		return 0, err
 	}
 	w := csv.NewWriter(f)
-	headers := make([]string, len(cols))
+	exportIdx := make([]int, 0, len(cols))
+	headers := make([]string, 0, len(cols))
 	for i, c := range cols {
-		headers[i] = c.Name
+		if c.Hidden {
+			continue
+		}
+		exportIdx = append(exportIdx, i)
+		headers = append(headers, c.Name)
 	}
 	if err := w.Write(headers); err != nil {
 		return 0, err
 	}
 
 	count, err := iter(func(row []CellValue) error {
-		rec := make([]string, len(cols))
-		for i := range cols {
-			if i < len(row) && !row[i].IsNull {
-				rec[i] = row[i].Text
+		rec := make([]string, len(exportIdx))
+		for outIdx, ci := range exportIdx {
+			if ci < len(row) && !row[ci].IsNull {
+				rec[outIdx] = row[ci].Text
 			}
 		}
 		return w.Write(rec)
@@ -197,7 +207,7 @@ func exportSQLInserts(path string, tableName string, cols []ColumnMeta, iter fun
 	exportIdx := make([]int, 0, len(cols))
 	colNames := make([]string, 0, len(cols))
 	for i, c := range cols {
-		if c.IsRowID {
+		if c.IsRowID || c.Hidden {
 			continue
 		}
 		exportIdx = append(exportIdx, i)

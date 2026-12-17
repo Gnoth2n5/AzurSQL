@@ -10,10 +10,12 @@ import {
 } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useToastStore } from '../../stores/toastStore'
+import { useDialogStore } from '../../stores/dialogStore'
 import LobModal from './LobModal.vue'
 
 const connStore = useConnectionStore()
 const toast = useToastStore()
+const dialog = useDialogStore()
 
 const ROW_HEIGHT = 22
 const RN_COL_WIDTH = 44
@@ -27,7 +29,7 @@ const props = defineProps<{
 const emit = defineEmits<{
   (e: 'fetchNext'): void
   (e: 'fetchAll'): void
-  (e: 'refreshAfterPost', msg: string): void
+  (e: 'refreshAfterPost', payload: { message: string; reload: boolean }): void
 }>()
 
 const gridWrapRef = ref<HTMLElement | null>(null)
@@ -135,6 +137,9 @@ watch(
       colWidths[idx] = c.isRowId ? 140 : Math.min(240, Math.max(90, c.name.length * 9 + 24))
     })
     resetEditBuffers()
+    if (props.result.editable?.isForUpdate && props.result.rowIdColIndex >= 0) {
+      editMode.value = true
+    }
     resetSelection()
   },
   { immediate: true }
@@ -146,13 +151,15 @@ const matchedColOrigIndices = computed(() => {
   if (!q) return []
   const out: number[] = []
   props.result.columns.forEach((col, idx) => {
-    if (col.name.toLowerCase().includes(q)) out.push(idx)
+    if (!col.hidden && col.name.toLowerCase().includes(q)) out.push(idx)
   })
   return out
 })
 
 const visibleColumns = computed(() => {
-  const all = props.result.columns.map((col, origIdx) => ({ col, origIdx }))
+  const all = props.result.columns
+    .map((col, origIdx) => ({ col, origIdx }))
+    .filter((item) => !item.col.hidden)
   const q = colSearchQuery.value.trim().toLowerCase()
   if (!filterColsOnly.value || !q) return all
   return all.filter((item) => item.col.name.toLowerCase().includes(q))
@@ -525,7 +532,7 @@ function addNewRow() {
   const vals: Record<string, string> = {}
   const nulls: Record<string, boolean> = {}
   for (const col of props.result.columns) {
-    if (!col.isRowId) {
+    if (!col.isRowId && !col.hidden) {
       vals[col.name] = ''
       nulls[col.name] = true
     }
@@ -565,20 +572,26 @@ function openLobForCell(origRowIdx: number, origColIdx: number) {
   lobState.open = true
 }
 
+function openInlineEditor(origRowIdx: number, origColIdx: number) {
+  const col = props.result.columns[origColIdx]
+  if (!col || col.isRowId || col.isBinary) return
+  activeEditCell.value = { rowIdx: origRowIdx, colIdx: origColIdx }
+  const disp = getCellDisplay(origRowIdx, origColIdx)
+  activeEditInput.value = disp.isNull ? '' : disp.text
+}
+
 function handleCellDblClick(origRowIdx: number, origColIdx: number) {
   const col = props.result.columns[origColIdx]
   const cell = props.result.rows[origRowIdx]?.[origColIdx]
   if (!col || !cell) return
 
-  if (cell.isLob || cell.isBinary || cell.text.length > 100 || col.isRowId) {
+  if (cell.isLob || cell.isBinary || cell.text.includes('\n') || cell.text.length > 250 || col.isRowId) {
     openLobForCell(origRowIdx, origColIdx)
     return
   }
 
   if (editMode.value && !col.isRowId) {
-    activeEditCell.value = { rowIdx: origRowIdx, colIdx: origColIdx }
-    const disp = getCellDisplay(origRowIdx, origColIdx)
-    activeEditInput.value = disp.isNull ? '' : disp.text
+    openInlineEditor(origRowIdx, origColIdx)
   } else {
     openLobForCell(origRowIdx, origColIdx)
   }
@@ -592,6 +605,24 @@ function commitCellInput(setNull = false) {
     isNull: setNull
   }
   activeEditCell.value = null
+}
+
+function onCellEditorTab(prev: boolean) {
+  if (!activeEditCell.value) return
+  const { rowIdx, colIdx } = activeEditCell.value
+  commitCellInput(false)
+  const vr = filteredIndices.value.indexOf(rowIdx)
+  const vc = visibleColumns.value.findIndex((item) => item.origIdx === colIdx)
+  if (vr < 0 || vc < 0) return
+  const nextVc = vc + (prev ? -1 : 1)
+  if (nextVc < 0 || nextVc >= visibleColumns.value.length) return
+  const nextCol = visibleColumns.value[nextVc]
+  selectionMode.value = 'cells'
+  selAnchor.value = { vr, vc: nextVc }
+  selFocus.value = { vr, vc: nextVc }
+  if (!nextCol.col.isRowId && !nextCol.col.isBinary) {
+    openInlineEditor(rowIdx, nextCol.origIdx)
+  }
 }
 
 function onLobSave(newText: string, isNull: boolean) {
@@ -633,15 +664,61 @@ async function postInlineEdits() {
       nulls: { ...nr.nulls }
     }))
 
+    const columnTypes: Record<string, string> = {}
+    for (const col of props.result.columns) {
+      if (!col.isRowId && !col.hidden && col.databaseType) {
+        columnTypes[col.name] = col.databaseType
+      }
+    }
+
     const res = await azurApi.applyInlineEdits(props.tabId, {
       owner: props.result.editable.owner,
       tableName: props.result.editable.tableName,
+      columnTypes,
       updates: Object.values(updByRow),
       inserts,
       deletes
     })
-    resetEditBuffers()
-    emit('refreshAfterPost', res.message)
+
+    const tabObj = connStore.tabs.find((t) => t.tabId === props.tabId)
+    if (tabObj?.session) {
+      tabObj.session.dirtyTx = res.dirtyTx
+    }
+
+    // Patch committed updates directly onto displayed rows so edits don't visually revert
+    for (const [key, patch] of Object.entries(editedCells)) {
+      const [rStr, cStr] = key.split(':')
+      const rIdx = Number(rStr)
+      const cIdx = Number(cStr)
+      if (deletedRowIndices.has(rIdx)) continue
+      const row = props.result.rows[rIdx]
+      if (row && row[cIdx]) {
+        row[cIdx] = {
+          ...row[cIdx],
+          text: patch.isNull ? '' : patch.text,
+          isNull: patch.isNull
+        }
+      }
+    }
+
+    // Remove deleted rows descending so indices stay valid
+    if (deletedRowIndices.size > 0) {
+      const sortedDeletes = Array.from(deletedRowIndices).sort((a, b) => b - a)
+      for (const rIdx of sortedDeletes) {
+        if (rIdx >= 0 && rIdx < props.result.rows.length) {
+          props.result.rows.splice(rIdx, 1)
+        }
+      }
+      resetSelection()
+    }
+
+    const hadInserts = inserts.length > 0
+    deletedRowIndices.clear()
+    for (const k of Object.keys(editedCells)) delete editedCells[k]
+    newRows.value = []
+    activeEditCell.value = null
+
+    emit('refreshAfterPost', { message: res.message, reload: hadInserts })
     toast.success(res.message || 'Changes posted to Oracle (press F10 to Commit).')
   } catch (e) {
     toast.error('Post failed: ' + (e instanceof Error ? e.message : String(e)))
@@ -832,7 +909,13 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
     const filePath = await azurApi.chooseExportPath(tbl.toLowerCase(), format)
     if (!filePath) return
     const streamAll = props.result.hasMore
-      ? window.confirm('More rows exist in cursor. Export ALL rows from cursor? (Cancel = export only loaded rows)')
+      ? await dialog.confirm({
+          title: 'Export Results — AzurSQL',
+          message: 'More rows exist in the open cursor.\nExport ALL rows from cursor? (Choose Loaded Only to export current rows.)',
+          confirmLabel: 'Export All',
+          cancelLabel: 'Loaded Only',
+          tone: 'info'
+        })
       : false
     const sum = await azurApi.exportResult({
       filePath,
@@ -942,6 +1025,29 @@ function onGridKeyDown(e: KeyboardEvent) {
   } else if (e.key === 'Escape') {
     closeAllMenus()
     totalsInfo.value = null
+  } else if (editMode.value && (e.key === 'F2' || e.key === 'Enter')) {
+    if (selAnchor.value) {
+      const origRowIdx = filteredIndices.value[selAnchor.value.vr]
+      const colItem = visibleColumns.value[selAnchor.value.vc]
+      if (origRowIdx !== undefined && colItem && !colItem.col.isRowId && !colItem.col.isBinary) {
+        e.preventDefault()
+        openInlineEditor(origRowIdx, colItem.origIdx)
+      }
+    }
+  } else if (editMode.value && (e.key === 'Delete' || e.key === 'Backspace')) {
+    if (hasSelection.value) {
+      e.preventDefault()
+      const { vrs, vcs } = getSelectedMatrix()
+      for (const vr of vrs) {
+        const origRowIdx = filteredIndices.value[vr]
+        if (origRowIdx === undefined) continue
+        for (const vc of vcs) {
+          const colItem = visibleColumns.value[vc]
+          if (!colItem || colItem.col.isRowId || colItem.col.hidden) continue
+          editedCells[`${origRowIdx}:${colItem.origIdx}`] = { text: '', isNull: true }
+        }
+      }
+    }
   } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
     if (filteredIndices.value.length === 0 || visibleColumns.value.length === 0) return
     e.preventDefault()
@@ -992,6 +1098,8 @@ function onGridKeyDown(e: KeyboardEvent) {
           <circle cx="8" cy="10.5" r="1" fill="currentColor" />
         </svg>
       </button>
+
+      <span v-if="editMode" class="edit-mode-badge" title="Inline Edit Mode Active (Double-click / F2 to edit, then Post and F10 Commit)">EDIT</span>
 
       <template v-if="editMode">
         <button class="tb-icon-btn" title="Insert New Row" @click="addNewRow">
@@ -1181,7 +1289,7 @@ function onGridKeyDown(e: KeyboardEvent) {
       <div class="ins-hdr">Pending New Rows ({{ newRows.length }}):</div>
       <div v-for="(nr, idx) in newRows" :key="idx" class="ins-row">
         <span class="mono">#{{ idx + 1 }}</span>
-        <div v-for="col in result.columns.filter((c) => !c.isRowId)" :key="col.name" class="ins-cell">
+        <div v-for="col in result.columns.filter((c) => !c.isRowId && !c.hidden)" :key="col.name" class="ins-cell">
           <label>{{ col.name }}</label>
           <input
             v-model="nr.values[col.name]"
@@ -1271,6 +1379,7 @@ function onGridKeyDown(e: KeyboardEvent) {
                   autofocus
                   @mousedown.stop
                   @keydown.enter.prevent="commitCellInput(false)"
+                  @keydown.tab.prevent="onCellEditorTab($event.shiftKey)"
                   @keydown.esc.prevent="activeEditCell = null"
                   @blur="commitCellInput(false)"
                 />
@@ -1456,6 +1565,16 @@ function onGridKeyDown(e: KeyboardEvent) {
 .post-badge {
   font-size: 10px;
   font-weight: 700;
+}
+.edit-mode-badge {
+  padding: 1px 5px;
+  font-size: 9.5px;
+  font-weight: 700;
+  border-radius: 2px;
+  background: var(--env-dev-bg);
+  color: var(--env-dev-fg);
+  border: 1px solid var(--env-dev-fg);
+  letter-spacing: 0.4px;
 }
 .tb-stat {
   font-size: 11px;

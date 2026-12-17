@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -28,6 +29,7 @@ type ColumnMeta struct {
 	IsLOB        bool   `json:"isLob"`
 	IsBinary     bool   `json:"isBinary"`
 	IsRowID      bool   `json:"isRowId"`
+	Hidden       bool   `json:"hidden,omitempty"`
 }
 
 type CellValue struct {
@@ -93,11 +95,12 @@ type RowInsert struct {
 }
 
 type InlineEditRequest struct {
-	Owner     string      `json:"owner"`
-	TableName string      `json:"tableName"`
-	Updates   []RowUpdate `json:"updates"`
-	Inserts   []RowInsert `json:"inserts"`
-	Deletes   []string    `json:"deletes"` // ROWIDs
+	Owner       string            `json:"owner"`
+	TableName   string            `json:"tableName"`
+	ColumnTypes map[string]string `json:"columnTypes,omitempty"`
+	Updates     []RowUpdate       `json:"updates"`
+	Inserts     []RowInsert       `json:"inserts"`
+	Deletes     []string          `json:"deletes"` // ROWIDs
 }
 
 type InlineEditResult struct {
@@ -417,7 +420,18 @@ func (q *QueryService) execSingle(
 
 	switch st.Kind {
 	case sqlparse.KindQuery:
-		rows, err := sess.QueryContext(ctx, st.Trimmed)
+		execSQL := st.Trimmed
+		injectedRowID := false
+		if st.EditableTarget != nil && st.EditableTarget.IsForUpdate {
+			execSQL, injectedRowID = sqlparse.RewriteForUpdate(st.Trimmed, st.EditableTarget)
+		}
+
+		rows, err := sess.QueryContext(ctx, execSQL)
+		if err != nil && injectedRowID && isRowIDRewriteFallbackErr(err) {
+			rows, err = sess.QueryContext(ctx, st.Trimmed)
+			rs.Editable = nil
+			injectedRowID = false
+		}
 		if err != nil {
 			q.sessions.HandleError(tabID, err)
 			rs.Error = err.Error()
@@ -665,7 +679,7 @@ func (q *QueryService) ApplyInlineEdits(ctx context.Context, tabID string, req I
 			if !isNull {
 				continue
 			}
-			if !isSafeIdent(col) || strings.EqualFold(col, "ROWID") {
+			if !isSafeIdent(col) || strings.EqualFold(col, "ROWID") || strings.EqualFold(col, sqlparse.SyntheticRowIDAlias) {
 				continue
 			}
 			setClauses = append(setClauses, fmt.Sprintf(`"%s" = NULL`, col))
@@ -674,11 +688,12 @@ func (q *QueryService) ApplyInlineEdits(ctx context.Context, tabID string, req I
 			if upd.Nulls[col] {
 				continue
 			}
-			if !isSafeIdent(col) || strings.EqualFold(col, "ROWID") {
+			if !isSafeIdent(col) || strings.EqualFold(col, "ROWID") || strings.EqualFold(col, sqlparse.SyntheticRowIDAlias) {
 				continue
 			}
-			setClauses = append(setClauses, fmt.Sprintf(`"%s" = :%d`, col, idx))
-			args = append(args, val)
+			phExpr, phArg := formatEditPlaceholder(col, val, req.ColumnTypes, idx)
+			setClauses = append(setClauses, fmt.Sprintf(`"%s" = %s`, col, phExpr))
+			args = append(args, phArg)
 			idx++
 		}
 		if len(setClauses) == 0 {
@@ -702,19 +717,20 @@ func (q *QueryService) ApplyInlineEdits(ctx context.Context, tabID string, req I
 		idx := 1
 
 		for col, isNull := range ins.Nulls {
-			if !isNull || !isSafeIdent(col) || strings.EqualFold(col, "ROWID") {
+			if !isNull || !isSafeIdent(col) || strings.EqualFold(col, "ROWID") || strings.EqualFold(col, sqlparse.SyntheticRowIDAlias) {
 				continue
 			}
 			cols = append(cols, fmt.Sprintf(`"%s"`, col))
 			phs = append(phs, "NULL")
 		}
 		for col, val := range ins.Values {
-			if ins.Nulls[col] || !isSafeIdent(col) || strings.EqualFold(col, "ROWID") {
+			if ins.Nulls[col] || !isSafeIdent(col) || strings.EqualFold(col, "ROWID") || strings.EqualFold(col, sqlparse.SyntheticRowIDAlias) {
 				continue
 			}
+			phExpr, phArg := formatEditPlaceholder(col, val, req.ColumnTypes, idx)
 			cols = append(cols, fmt.Sprintf(`"%s"`, col))
-			phs = append(phs, fmt.Sprintf(":%d", idx))
-			args = append(args, val)
+			phs = append(phs, phExpr)
+			args = append(args, phArg)
 			idx++
 		}
 		if len(cols) == 0 {
@@ -768,8 +784,9 @@ func inspectColumns(rows *sql.Rows) ([]ColumnMeta, int, error) {
 			}
 		}
 		upperName := strings.ToUpper(name)
-		isRowID := upperName == "ROWID" || strings.Contains(dbType, "ROWID")
-		if isRowID && rowIDIdx < 0 {
+		isSyntheticRowID := upperName == sqlparse.SyntheticRowIDAlias
+		isRowID := isSyntheticRowID || upperName == "ROWID" || strings.Contains(dbType, "ROWID")
+		if isRowID && (isSyntheticRowID || rowIDIdx < 0) {
 			rowIDIdx = i
 		}
 		isBinary := strings.Contains(dbType, "BLOB") || strings.Contains(dbType, "RAW") || strings.Contains(dbType, "BYTE")
@@ -781,9 +798,50 @@ func inspectColumns(rows *sql.Rows) ([]ColumnMeta, int, error) {
 			IsLOB:        isLOB,
 			IsBinary:     isBinary,
 			IsRowID:      isRowID,
+			Hidden:       isSyntheticRowID,
 		}
 	}
 	return cols, rowIDIdx, nil
+}
+
+var (
+	reISOTimestampFrac = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+$`)
+	reISODateTime      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$`)
+	reISODateOnly      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	reDMYDateTime      = regexp.MustCompile(`^\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}:\d{2}$`)
+	reDMYDateOnly      = regexp.MustCompile(`^\d{2}/\d{2}/\d{4}$`)
+)
+
+func isRowIDRewriteFallbackErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToUpper(err.Error())
+	return strings.Contains(msg, "ORA-01445") ||
+		strings.Contains(msg, "ORA-00904") ||
+		strings.Contains(msg, "ORA-00923") ||
+		strings.Contains(msg, "ORA-01747") ||
+		strings.Contains(msg, "ORA-00936")
+}
+
+func formatEditPlaceholder(colName, val string, colTypes map[string]string, idx int) (string, any) {
+	dbType := strings.ToUpper(colTypes[colName])
+	if strings.Contains(dbType, "DATE") || strings.Contains(dbType, "TIME") {
+		trimmed := strings.TrimSpace(val)
+		switch {
+		case reISOTimestampFrac.MatchString(trimmed):
+			return fmt.Sprintf("TO_TIMESTAMP(:%d, 'YYYY-MM-DD HH24:MI:SS.FF')", idx), trimmed
+		case reISODateTime.MatchString(trimmed):
+			return fmt.Sprintf("TO_DATE(:%d, 'YYYY-MM-DD HH24:MI:SS')", idx), trimmed
+		case reISODateOnly.MatchString(trimmed):
+			return fmt.Sprintf("TO_DATE(:%d, 'YYYY-MM-DD')", idx), trimmed
+		case reDMYDateTime.MatchString(trimmed):
+			return fmt.Sprintf("TO_DATE(:%d, 'DD/MM/YYYY HH24:MI:SS')", idx), trimmed
+		case reDMYDateOnly.MatchString(trimmed):
+			return fmt.Sprintf("TO_DATE(:%d, 'DD/MM/YYYY')", idx), trimmed
+		}
+	}
+	return fmt.Sprintf(":%d", idx), val
 }
 
 func readCursorRows(ac *activeCursor, limit int) ([][]CellValue, bool, error) {

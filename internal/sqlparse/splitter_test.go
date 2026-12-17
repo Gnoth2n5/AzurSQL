@@ -92,4 +92,83 @@ func TestDetectEditableTable(t *testing.T) {
 	if _, ok := DetectEditableTable("SELECT * FROM emp"); ok {
 		t.Fatalf("query without ROWID or FOR UPDATE must not be editable")
 	}
+	if _, ok := DetectEditableTable("SELECT * FROM emp WHERE note = 'for update' -- for update"); ok {
+		t.Fatalf("comment or string literal mentioning FOR UPDATE must not mark editable")
+	}
+}
+
+func TestRewriteForUpdate(t *testing.T) {
+	cases := []struct {
+		name         string
+		sql          string
+		wantInjected bool
+		wantContain  []string
+		wantAbsent   []string
+	}{
+		{
+			name:         "alias_and_star",
+			sql:          "SELECT * FROM lmitemmaster a WHERE a.pn = '93%' FOR UPDATE",
+			wantInjected: true,
+			wantContain:  []string{`ROWIDTOCHAR(a.ROWID) AS "__AZUR_ROWID__"`, `a.*`, `WHERE a.pn = '93%'`},
+			wantAbsent:   []string{"FOR UPDATE"},
+		},
+		{
+			name:         "no_alias_nowait",
+			sql:          "SELECT * FROM lmitemmaster WHERE pn = '123' FOR UPDATE NOWAIT",
+			wantInjected: true,
+			wantContain:  []string{`ROWIDTOCHAR(lmitemmaster.ROWID) AS "__AZUR_ROWID__"`, `lmitemmaster.*`},
+			wantAbsent:   []string{"FOR UPDATE", "NOWAIT"},
+		},
+		{
+			name:         "schema_qualified_wait",
+			sql:          "SELECT * FROM lms.lmitemmaster WHERE pn = '123' FOR UPDATE WAIT 5",
+			wantInjected: true,
+			wantContain:  []string{`ROWIDTOCHAR(lms.lmitemmaster.ROWID) AS "__AZUR_ROWID__"`, `lms.lmitemmaster.*`},
+			wantAbsent:   []string{"FOR UPDATE", "WAIT 5"},
+		},
+		{
+			name:         "hint_and_already_qualified_star",
+			sql:          "SELECT /*+ INDEX(a idx) */ a.* FROM lmitemmaster a FOR UPDATE SKIP LOCKED",
+			wantInjected: true,
+			wantContain:  []string{`SELECT /*+ INDEX(a idx) */ ROWIDTOCHAR(a.ROWID) AS "__AZUR_ROWID__", a.* FROM lmitemmaster a`},
+			wantAbsent:   []string{"a.a.*", "SKIP LOCKED"},
+		},
+		{
+			name:         "arithmetic_star_untouched",
+			sql:          "SELECT a.pn, a.qty * 2 total FROM lmitemmaster a FOR UPDATE",
+			wantInjected: true,
+			wantContain:  []string{`ROWIDTOCHAR(a.ROWID) AS "__AZUR_ROWID__"`, `a.qty * 2 total`},
+			wantAbsent:   []string{"a.*", "FOR UPDATE"},
+		},
+		{
+			name:         "explicit_rowid_only_strips_for_update",
+			sql:          "SELECT a.rowid, a.* FROM lmitemmaster a FOR UPDATE",
+			wantInjected: false,
+			wantContain:  []string{"SELECT a.rowid, a.* FROM lmitemmaster a"},
+			wantAbsent:   []string{"__AZUR_ROWID__", "FOR UPDATE"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			et, ok := DetectEditableTable(tc.sql)
+			if !ok || !et.IsForUpdate {
+				t.Fatalf("expected FOR UPDATE editable target, got ok=%v et=%+v", ok, et)
+			}
+			got, injected := RewriteForUpdate(tc.sql, et)
+			if injected != tc.wantInjected {
+				t.Fatalf("injected mismatch: got %v want %v (sql=%s)", injected, tc.wantInjected, got)
+			}
+			for _, sub := range tc.wantContain {
+				if !strings.Contains(got, sub) {
+					t.Fatalf("expected %q in rewritten SQL: %s", sub, got)
+				}
+			}
+			for _, bad := range tc.wantAbsent {
+				if strings.Contains(strings.ToUpper(got), strings.ToUpper(bad)) {
+					t.Fatalf("did not expect %q in rewritten SQL: %s", bad, got)
+				}
+			}
+		})
+	}
 }

@@ -59,13 +59,13 @@ const toast = useToastStore()
   display: flex;
   align-items: center;
   gap: 7px;
-  padding: 6px 8px;
+  padding: 5px 8px;
   background: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-color);
   border-left-width: 3px;
-  border-radius: 3px;
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.2);
+  border-radius: 2px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
   font-size: 11px;
   line-height: 1.35;
 }

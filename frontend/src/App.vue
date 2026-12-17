@@ -6,12 +6,14 @@ import { useProgramStore } from './stores/programStore'
 import { useTestStore } from './stores/testStore'
 import { useToolsStore } from './stores/toolsStore'
 import { useToastStore } from './stores/toastStore'
+import { useDialogStore } from './stores/dialogStore'
 import { azurApi, isWailsRuntime } from './api/azursql'
 import ConnectionTree from './components/connection/ConnectionTree.vue'
 import LogonModal from './components/connection/LogonModal.vue'
 import SettingsModal from './components/shell/SettingsModal.vue'
 import TopNavigation from './components/shell/TopNavigation.vue'
 import ToastHost from './components/shell/ToastHost.vue'
+import AppDialogModal from './components/shell/AppDialogModal.vue'
 import ObjectBrowser from './components/shell/ObjectBrowser.vue'
 import SqlWindow from './components/windows/SqlWindow.vue'
 import ProgramWindow from './components/windows/ProgramWindow.vue'
@@ -30,6 +32,7 @@ const prog = useProgramStore()
 const testStore = useTestStore()
 const tools = useToolsStore()
 const toast = useToastStore()
+const dialog = useDialogStore()
 
 const leftPanel = ref<'connections' | 'objects'>('connections')
 const sidebarWidth = ref(240)
@@ -100,7 +103,7 @@ watch(
   { immediate: true }
 )
 
-function handleCloseTab(tabId: string) {
+async function handleCloseTab(tabId: string) {
   const tab = store.tabs.find((t) => t.tabId === tabId)
   const hasTx = Boolean(tab?.session?.dirtyTx)
   const hasEdits = isTabUnsaved(tabId)
@@ -108,9 +111,14 @@ function handleCloseTab(tabId: string) {
     const reasons: string[] = []
     if (hasEdits) reasons.push('unsaved changes')
     if (hasTx) reasons.push('an uncommitted Oracle transaction')
-    if (!window.confirm(`Close "${tab?.title || tabId}" with ${reasons.join(' and ')}?`)) {
-      return
-    }
+    const ok = await dialog.confirm({
+      title: 'Close Tab — AzurSQL',
+      message: `Close "${tab?.title || tabId}" with ${reasons.join(' and ')}?`,
+      confirmLabel: 'Close Tab',
+      cancelLabel: 'Keep Open',
+      tone: hasTx ? 'danger' : 'warn'
+    })
+    if (!ok) return
   }
   workspace.removeTabState(tabId)
   prog.removeTabState(tabId)
@@ -143,6 +151,13 @@ async function openFileByPath(filePath: string) {
     await store.trackRecentFile(res.filePath)
   } catch (e) {
     store.lastBannerError = e instanceof Error ? e.message : String(e)
+  }
+}
+
+function onShellDragOver(e: DragEvent) {
+  if (e.dataTransfer?.types?.includes('Files')) {
+    e.preventDefault()
+    dragOverActive.value = true
   }
 }
 
@@ -193,7 +208,8 @@ function handleExplainAction() {
 
 function isAnyModalOpen(): boolean {
   return Boolean(
-    store.logonOpen ||
+    dialog.open ||
+      store.logonOpen ||
       store.settingsOpen ||
       prog.invalidModalOpen ||
       tools.historyModalOpen ||
@@ -363,7 +379,7 @@ const activeGridRowCount = computed(() => {
   <div
     class="ide-shell"
     style="--wails-drop-target: drop"
-    @dragover.prevent="dragOverActive = true"
+    @dragover="onShellDragOver"
     @dragleave.self="dragOverActive = false"
     @drop.prevent="onHtmlFileDrop"
   >
@@ -593,7 +609,7 @@ const activeGridRowCount = computed(() => {
         <div class="spacer"></div>
       </template>
       <span class="sb-sep">|</span>
-      <span class="mono">{{ store.appInfo?.version || '1.3.1' }}</span>
+      <span class="mono">{{ store.appInfo?.version || '1.3.3' }}</span>
     </footer>
 
     <LogonModal />
@@ -602,6 +618,7 @@ const activeGridRowCount = computed(() => {
     <HistoryRecallModal />
     <WorkspaceModal />
     <ToastHost />
+    <AppDialogModal />
   </div>
 </template>
 

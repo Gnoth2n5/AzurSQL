@@ -396,6 +396,25 @@ export const useConnectionStore = defineStore('connection', () => {
     settings.value.recentFiles = await azurApi.clearRecentFiles()
   }
 
+  async function moveConnectionToFolder(conn: ConnectionProfile, targetFolderId: number | null) {
+    if ((conn.folderId ?? null) === (targetFolderId ?? null)) return
+    if (!isWailsRuntime()) {
+      const found = connections.value.find((c) => c.id === conn.id)
+      if (found) found.folderId = targetFolderId
+      return
+    }
+    try {
+      await azurApi.saveConnection({ ...conn, folderId: targetFolderId, password: '' })
+      await refreshCatalog()
+      const folderName = targetFolderId
+        ? folders.value.find((f) => f.id === targetFolderId)?.name ?? 'Folder'
+        : 'Root'
+      toast.success(`Moved "${conn.name}" to ${folderName}.`)
+    } catch (e) {
+      toast.error('Move failed: ' + (e instanceof Error ? e.message : String(e)))
+    }
+  }
+
   return {
     appInfo,
     settings,
@@ -435,6 +454,7 @@ export const useConnectionStore = defineStore('connection', () => {
     savePreferences,
     trackRecentFile,
     clearRecentFiles,
+    moveConnectionToFolder,
     updateTabSession
   }
 })

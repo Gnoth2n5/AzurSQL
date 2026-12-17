@@ -2,8 +2,12 @@
 import { ref } from 'vue'
 import { azurApi, type QueryHistoryEntry, type SqlSnippet } from '../../api/azursql'
 import { useToolsStore } from '../../stores/toolsStore'
+import { useDialogStore } from '../../stores/dialogStore'
+import { useToastStore } from '../../stores/toastStore'
 
 const tools = useToolsStore()
+const dialog = useDialogStore()
+const toast = useToastStore()
 const mode = ref<'history' | 'snippets'>('history')
 const selectedHistory = ref<QueryHistoryEntry | null>(null)
 const selectedSnippet = ref<SqlSnippet | null>(null)
@@ -32,10 +36,17 @@ async function deleteHist(id: number) {
 }
 
 async function clearAllHistory() {
-  if (!window.confirm('Clear all SQL Query History entries?')) return
+  const ok = await dialog.confirm({
+    title: 'Clear History — AzurSQL',
+    message: 'Clear all SQL Query History entries?',
+    confirmLabel: 'Clear All',
+    tone: 'danger'
+  })
+  if (!ok) return
   await azurApi.clearQueryHistory()
   selectedHistory.value = null
   await tools.refreshHistory()
+  toast.info('Query history cleared.')
 }
 
 function editSnippet(s: SqlSnippet) {
