@@ -55,14 +55,17 @@ Mỗi Saved Connection gắn `env_tag` (`DEV` / `QAS` / `PRD`) để hiển th�
 ---
 
 ## 4. Kích thước Khung Cửa Sổ (Layout Metrics — Cập nhật Goal 8 Streamlined PL/SQL Dev 14)
-- **Tier 1 — Menu Bar (`#1F3033`):** cao `26px`, menu `File | Session | Tools | Configure` + Theme toggle, Settings, Sidebar collapse (`Ctrl+B`).
+- **Tier 1 — Merged Frameless Title & Menu Bar (`#1F3033`):** cao `30px`, gộp trực tiếp với Title Bar (`Frameless: true`, viền tối Windows), menu `File | Session | Tools | Configure` + vùng kéo cửa sổ hiển thị ngữ cảnh `USER@DB — TabTitle` (`--wails-draggable: drag`, double-click phóng to/thu nhỏ) + Theme toggle, Settings, Action Bar collapse + 3 nút caption `—`, `❐/□`, `✕` (`--wails-draggable: no-drag`).
 - **Tier 2 — Action Toolbar (`#F0F2F5`):** cao `30px` (có nút `^`/`v` thu/mở nhanh), tối giản các nút thường dùng kèm icon SVG (`white-space: nowrap`, tự rút gọn nhãn phụ dưới `1120px`).
 - **Left Sidebar (`#1F3033`):** chỉ gồm **2 tab chuẩn `Connections | Objects`**, mặc định rộng `240px` (kéo chỉnh `180px`–`460px`, thu gọn bằng `Ctrl+B`), không có ô nhập tay TNS.
 - **Center MDI Tab Strip (`#F0F2F5` / tab active `#FFFFFF`):** cao `26px`, tab cuộn ngang tự động, bên phải tích hợp **Connection Pill (`[ENV] user@db ▾`)** và nút **Window List (`▾`)** — xóa bỏ thanh phụ `Tab Connection` và thanh toolbar dọc bên trái từng editor để trả 100% chiều rộng cho SQL/PLSQL Editor.
-- **Bottom Status Bar (`#1F3033`):** cao `22px`, hiển thị `Env Badge`, `USER@DATABASE`, `SID`, Transaction, Elapsed, Rows, Cursor Ln/Col, Version.
-- **Data Grid (`VirtualDataGrid.vue`, cập nhật Goal 9–10):** Toolbar dùng hoàn toàn icon SVG `24×22px` chuẩn PL/SQL Developer 14 (`Edit Lock`, `+ Row`, `- Row`, `Post`, `Next 100`, `Fetch All`, `Copy`, `Copy+Hdr`, `Export ▾`); tích hợp song song ô lọc dữ liệu (`Filter rows...`) và ô tìm/nhảy/lọc cột (`Find column...`); hỗ trợ chọn cả dòng (click `#`), chọn cả cột (click header), chọn vùng/tất cả (`Ctrl+A`), menu chuột phải đầy đủ, đếm thay đổi trực tiếp khi gõ (`Post` 1 chạm) và tùy chọn hiển thị `{NULL}` / Zebra / Commit on Post.
+- **Bottom Status Bar (`#1F3033`):** cao `22px`, hiển thị `Env Badge`, `USER@DATABASE`, `SID`, Transaction, Elapsed, Rows, Cursor Ln/Col, `RAM` (tổng Private Working Set của App + cây tiến trình WebView2, hover xem chi tiết & click làm mới), Version.
+- **Data Grid (`VirtualDataGrid.vue`, cập nhật Goal 9–11):** Toolbar dùng hoàn toàn icon SVG `24×22px` chuẩn PL/SQL Developer 14 (`Edit Lock`, `+ Row`, `- Row`, `Post`, `Next 100`, `Fetch All`, `Copy`, `Copy+Hdr`, `Export ▾`); tích hợp song song ô lọc dữ liệu (`Filter rows...`) và ô tìm/nhảy/lọc cột (`Find column...`); hỗ trợ chọn cả dòng (click `#`), chọn cả cột (click header), chọn vùng/tất cả (`Ctrl+A`), menu chuột phải đầy đủ, đếm thay đổi trực tiếp khi gõ (`Post` 1 chạm), tùy chọn hiển thị `{NULL}` / Zebra / Commit on Post, và thanh **Column Info Status Bar (`.grid-col-bar`)** ở đáy lưới hiển thị `row pos | col_name, data_type(len/prec), mandatory/nullable, [PK], default, comments` kèm nút `OWNER.TABLE ↗` cho truy vấn một bảng.
+- **Editor `Ctrl+Hover` / `Ctrl+Click` Navigation (`MonacoSqlEditor.vue`, cập nhật Goal 11):** Giữ `Ctrl` gạch chân token `[owner.]identifier` (bỏ qua comment, string literal và từ khóa PL/SQL); `Ctrl+Click` phân giải qua Oracle Data Dictionary (gỡ tối đa 2 tầng Synonym) để mở Package/Procedure/Function/Trigger/Type ở **Program Window** hoặc Table/View/Materialized View ở **Table / View Inspector**.
+- **Table / View Inspector (`TableInspectorWindow.vue`, cập nhật Goal 11):** Cửa sổ 5 tab (`Columns` với thêm/sửa/đổi tên/xóa cột + sửa Table/Column Comments kèm `View SQL` preview & xác nhận `Apply` DDL; `Indexes`; `Constraints`; `Triggers` có nút `Open Source`; `DDL` viewer).
 - **Preferences Dialog (`SettingsModal.vue`, cập nhật Goal 10):** Thiết kế **2 cột (`720×530px`)** chuẩn PL/SQL Developer: Sidebar trái nền `#172427` (`168px`, viền active `#8CC63E`) gồm 7 nhóm (`Oracle & Session`, `SQL Window & Grid`, `Editor & Formatter`, `AutoReplace`, `Code Assistant`, `Files & History`, `Key Configuration`), bên phải là bảng tùy chọn cuộn độc lập cùng nút `Reset All Defaults`.
 - **Global Toast Notifications (`ToastHost.vue`):** Góc dưới-phải (`right: 12px; bottom: 30px`, ngay trên Status Bar), tối đa 4 toast đồng thời, dải màu trái phân loại `success` / `info` / `warn` / `error`.
+- **Draggable Modals (`v-draggable-modal`):** Toàn bộ 9 hộp thoại modal (`LogonModal`, `SettingsModal`, `AppDialogModal`, `LobModal`, `HistoryRecallModal`, `WorkspaceModal`, `CompileInvalidModal`, `SessionMonitorWindow` Kill confirm, `ObjectBrowser` Package member picker) kéo tự do bằng thanh tiêu đề trong phạm vi viewport (`translate3d`, bỏ qua nút bấm), double-click tiêu đề để đưa về giữa.
 
 ---
 
@@ -75,6 +78,7 @@ Mỗi Saved Connection gắn `env_tag` (`DEV` / `QAS` / `PRD`) để hiển th�
 - `Ctrl+E`: Recall Statement từ History (Goal 5)
 - `Ctrl+N`: Mở tab mới
 - `Ctrl+Tab`: Chuyển nhanh giữa các tab
+- `Ctrl+Click` trên `[owner.]identifier`: Nhảy tới Program Window (PL/SQL unit) hoặc Table/View Inspector (Table/View/MView/Synonym) (Goal 11)
 
 ---
 

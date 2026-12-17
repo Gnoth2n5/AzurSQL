@@ -13,6 +13,7 @@ import (
 	"azursql/internal/oracle/tns"
 	"azursql/internal/services"
 	"azursql/internal/storage"
+	"azursql/internal/sysmem"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -79,11 +80,15 @@ func (a *ConnectionAPI) SetContext(ctx context.Context) {
 func (a *ConnectionAPI) GetAppInfo() AppInfo {
 	return AppInfo{
 		Name:    "AzurSQL",
-		Version: "1.4.0",
+		Version: "1.5.0",
 		DataDir: a.paths.DataDir,
 		DBPath:  a.paths.DBPath,
 		ExeDir:  a.paths.ExeDir,
 	}
+}
+
+func (a *ConnectionAPI) GetMemoryUsage() sysmem.MemoryUsage {
+	return sysmem.SampleProcessTreeMemory()
 }
 
 func (a *ConnectionAPI) SetDirtyEditorCount(n int) {

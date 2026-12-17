@@ -76,7 +76,7 @@ function downloadBlob() {
 
 <template>
   <div v-if="open" class="lob-backdrop" @mousedown.self="emit('close')">
-    <div class="lob-box">
+    <div v-draggable-modal class="lob-box">
       <div class="lob-hdr">
         <span>LOB Viewer — {{ columnName }} <span v-if="cell?.byteLen">({{ cell.byteLen }} bytes)</span></span>
         <button @click="emit('close')">×</button>

@@ -140,7 +140,7 @@ async function handleConnect() {
 
 <template>
   <div v-if="store.logonOpen" class="modal-backdrop" @mousedown.self="store.logonOpen = false">
-    <div class="modal-box">
+    <div v-draggable-modal class="modal-box">
       <div class="modal-hdr">
         <span class="hdr-title"><img :src="appIcon" alt="" class="hdr-icon" />{{ form.id ? 'Edit & Connect Oracle Session' : 'Oracle Logon (AzurSQL)' }}</span>
         <button @click="store.logonOpen = false">×</button>

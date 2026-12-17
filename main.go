@@ -21,6 +21,7 @@ import (
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
 	"github.com/wailsapp/wails/v2/pkg/options/assetserver"
+	"github.com/wailsapp/wails/v2/pkg/options/windows"
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
@@ -145,7 +146,19 @@ func main() {
 		Height:           700,
 		MinWidth:         900,
 		MinHeight:        600,
+		Frameless:        true,
 		WindowStartState: options.Maximised,
+		BackgroundColour: &options.RGBA{R: 0x1F, G: 0x30, B: 0x33, A: 255},
+		Windows: &windows.Options{
+			Theme:                           windows.Dark,
+			DisableFramelessWindowDecorations: false,
+			CustomTheme: &windows.ThemeSettings{
+				DarkModeBorder:          windows.RGB(0x17, 0x24, 0x27),
+				DarkModeBorderInactive:  windows.RGB(0x13, 0x1E, 0x20),
+				LightModeBorder:         windows.RGB(0x17, 0x24, 0x27),
+				LightModeBorderInactive: windows.RGB(0x13, 0x1E, 0x20),
+			},
+		},
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},

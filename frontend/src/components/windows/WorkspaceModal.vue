@@ -29,8 +29,8 @@ function tabCountOf(w: WorkspaceRecord): number {
 </script>
 
 <template>
-  <div v-if="tools.workspaceModalOpen" class="modal-bg" @click.self="tools.workspaceModalOpen = false">
-    <div class="ws-modal">
+  <div v-if="tools.workspaceModalOpen" class="modal-bg" @mousedown.self="tools.workspaceModalOpen = false">
+    <div v-draggable-modal class="ws-modal">
       <div class="modal-hdr">
         <span>Workspaces (Save / Load Desktop Tabs)</span>
         <button @click="tools.workspaceModalOpen = false">×</button>

@@ -4,6 +4,7 @@ import { useConnectionStore } from '../../stores/connectionStore'
 import { useProgramStore } from '../../stores/programStore'
 import { useTestStore } from '../../stores/testStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { useBrowserStore } from '../../stores/browserStore'
 import type { BindVariable } from '../../api/azursql'
 import MonacoSqlEditor from '../editor/MonacoSqlEditor.vue'
 import VirtualDataGrid from '../grid/VirtualDataGrid.vue'
@@ -17,6 +18,7 @@ const connStore = useConnectionStore()
 const prog = useProgramStore()
 const testStore = useTestStore()
 const workspace = useWorkspaceStore()
+const browser = useBrowserStore()
 const editorRef = ref<InstanceType<typeof MonacoSqlEditor> | null>(null)
 
 onMounted(() => {
@@ -98,6 +100,7 @@ const activeCursorResult = computed(() => {
           @cursor-change="(pos) => { st.cursorLine = pos.line; st.cursorCol = pos.col }"
           @execute="testStore.executeTestTab(tabId)"
           @break="testStore.cancelTestTab(tabId)"
+          @ctrl-click-identifier="(t) => browser.openObjectByIdentifier(tabId, t.owner, t.name)"
         />
       </div>
 

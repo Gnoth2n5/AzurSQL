@@ -2133,3 +2133,118 @@ func TestLiveOracle_G10_PreferencesFeatures(t *testing.T) {
 	}
 }
 
+func TestLiveOracle_G11_ColumnMetadataAndObjectResolve(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	sfx := uniqueSuffix()
+	tbl := "AZUR_TEST_G11_" + sfx
+	syn := "AZUR_TEST_SYN_" + sfx
+	cleanupOracleObjects(t, cfg,
+		"DROP SYNONYM "+syn,
+		"DROP TABLE "+tbl+" PURGE",
+	)
+
+	tmpDir := t.TempDir()
+	db, err := storage.Open(filepath.Join(tmpDir, "g11.db"))
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	defer db.Close()
+	mrepo := storage.NewMetadataRepo(db)
+
+	sm := oracle.NewSessionManager(oracle.NewGoOraDriver(), oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	if _, err := sm.ConnectTab(ctx, "tab-g11", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect tab-g11: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	bs := services.NewBrowserService(sm)
+	ms := services.NewMetadataService(sm, mrepo)
+	ownerUpper := strings.ToUpper(cfg.Username)
+
+	// 1. Create table with PK, NOT NULL, DEFAULT, table comment, column comments, and synonym
+	setupStmts := []string{
+		fmt.Sprintf(`CREATE TABLE %s (
+			ITEM_ID   NUMBER(10,0) PRIMARY KEY,
+			ITEM_CODE VARCHAR2(50) DEFAULT 'N' NOT NULL,
+			NOTE      VARCHAR2(200)
+		)`, tbl),
+		fmt.Sprintf(`COMMENT ON TABLE %s IS 'G11 Table Comment'`, tbl),
+		fmt.Sprintf(`COMMENT ON COLUMN %s.ITEM_CODE IS 'Item code comment'`, tbl),
+		fmt.Sprintf(`CREATE SYNONYM %s FOR %s`, syn, tbl),
+	}
+	if _, err := bs.ExecuteDDLStatements(ctx, "tab-g11", setupStmts); err != nil {
+		t.Fatalf("ExecuteDDLStatements setup failed: %v", err)
+	}
+
+	// 2. QueryService.Execute populates SourceOwner / SourceTable / ColumnMeta
+	res, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-g11",
+		SQL:   fmt.Sprintf("SELECT * FROM %s.%s", ownerUpper, tbl),
+	})
+	if err != nil || len(res.Results) != 1 || res.Results[0].Error != "" {
+		t.Fatalf("Execute failed: err=%v res=%+v", err, res)
+	}
+	rs := res.Results[0]
+	if rs.SourceOwner != ownerUpper || rs.SourceTable != tbl {
+		t.Fatalf("expected SourceOwner=%s SourceTable=%s, got %s.%s", ownerUpper, tbl, rs.SourceOwner, rs.SourceTable)
+	}
+	if len(rs.Columns) != 3 || !strings.Contains(strings.ToUpper(rs.Columns[1].DatabaseType), "CHAR") || !strings.Contains(rs.Columns[0].DatabaseType, "NUMBER") {
+		t.Fatalf("unexpected ColumnMeta: %+v", rs.Columns)
+	}
+
+	// 3. BrowserService.ListTableColumns, GetTableComment, and MetadataService.GetTableColumns
+	cols, err := bs.ListTableColumns(ctx, "tab-g11", ownerUpper, tbl)
+	if err != nil || len(cols) != 3 {
+		t.Fatalf("ListTableColumns failed: err=%v cols=%+v", err, cols)
+	}
+	if !cols[0].IsPK || cols[0].Nullable {
+		t.Fatalf("expected ITEM_ID PK not null, got %+v", cols[0])
+	}
+	if cols[1].ColumnName != "ITEM_CODE" || cols[1].Nullable || !strings.Contains(cols[1].DataDefault, "'N'") || cols[1].Comments != "Item code comment" {
+		t.Fatalf("unexpected ITEM_CODE detail: %+v", cols[1])
+	}
+	tCmt, err := bs.GetTableComment(ctx, "tab-g11", ownerUpper, tbl)
+	if err != nil || tCmt != "G11 Table Comment" {
+		t.Fatalf("GetTableComment mismatch: cmt=%q err=%v", tCmt, err)
+	}
+
+	hints, err := ms.GetTableColumns(ctx, "tab-g11", "prof_g11", ownerUpper, tbl)
+	if err != nil || len(hints) != 3 {
+		t.Fatalf("MetadataService.GetTableColumns failed: err=%v hints=%+v", err, hints)
+	}
+	if hints[1].Comments != "Item code comment" || !strings.Contains(hints[1].DataDefault, "'N'") {
+		t.Fatalf("unexpected MetadataService ColumnHint: %+v", hints[1])
+	}
+
+	// 4. ResolveObject resolves direct table AND unwraps synonym to underlying TABLE
+	directObj, err := bs.ResolveObject(ctx, "tab-g11", "", tbl)
+	if err != nil || directObj.ObjectType != "TABLE" || directObj.ObjectName != tbl {
+		t.Fatalf("ResolveObject direct failed: obj=%+v err=%v", directObj, err)
+	}
+	synTarget, err := bs.ResolveObject(ctx, "tab-g11", ownerUpper, syn)
+	if err != nil || synTarget.ObjectType != "TABLE" || synTarget.ObjectName != tbl || synTarget.Owner != ownerUpper {
+		t.Fatalf("ResolveObject synonym unwrap failed: obj=%+v err=%v", synTarget, err)
+	}
+
+	// 5. ExecuteDDLStatements ALTER TABLE ADD + COMMENT ON COLUMN updates dictionary metadata
+	alterStmts := []string{
+		fmt.Sprintf(`ALTER TABLE %s.%s ADD (STATUS VARCHAR2(20) DEFAULT 'NEW' NOT NULL)`, ownerUpper, tbl),
+		fmt.Sprintf(`COMMENT ON COLUMN %s.%s.STATUS IS 'Row status'`, ownerUpper, tbl),
+	}
+	execed, err := bs.ExecuteDDLStatements(ctx, "tab-g11", alterStmts)
+	if err != nil || len(execed) != 2 {
+		t.Fatalf("ExecuteDDLStatements alter failed: execed=%v err=%v", execed, err)
+	}
+	colsAfter, err := bs.ListTableColumns(ctx, "tab-g11", ownerUpper, tbl)
+	if err != nil || len(colsAfter) != 4 {
+		t.Fatalf("ListTableColumns after ALTER failed: err=%v cols=%+v", err, colsAfter)
+	}
+	if colsAfter[3].ColumnName != "STATUS" || colsAfter[3].Nullable || colsAfter[3].Comments != "Row status" {
+		t.Fatalf("unexpected STATUS column after ALTER: %+v", colsAfter[3])
+	}
+}
+

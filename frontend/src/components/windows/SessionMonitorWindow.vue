@@ -228,8 +228,8 @@ async function confirmKillSession() {
     </div>
 
     <!-- 2-Step Kill Confirmation Modal -->
-    <div v-if="killConfirmModal && st.selectedSession" class="modal-bg" @click.self="killConfirmModal = false">
-      <div class="modal-box">
+    <div v-if="killConfirmModal && st.selectedSession" class="modal-bg" @mousedown.self="killConfirmModal = false">
+      <div v-draggable-modal class="modal-box">
         <div class="modal-hdr">Confirm Oracle Session Termination</div>
         <div class="modal-body">
           <p class="warn-txt">

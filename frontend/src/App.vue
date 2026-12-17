@@ -5,9 +5,10 @@ import { useWorkspaceStore } from './stores/workspaceStore'
 import { useProgramStore } from './stores/programStore'
 import { useTestStore } from './stores/testStore'
 import { useToolsStore } from './stores/toolsStore'
+import { useBrowserStore } from './stores/browserStore'
 import { useToastStore } from './stores/toastStore'
 import { useDialogStore } from './stores/dialogStore'
-import { azurApi, isWailsRuntime } from './api/azursql'
+import { azurApi, isWailsRuntime, type MemoryUsage } from './api/azursql'
 import { DEFAULT_KEY_BINDINGS, matchesShortcut } from './utils/shortcuts'
 import ConnectionTree from './components/connection/ConnectionTree.vue'
 import LogonModal from './components/connection/LogonModal.vue'
@@ -18,6 +19,7 @@ import AppDialogModal from './components/shell/AppDialogModal.vue'
 import ObjectBrowser from './components/shell/ObjectBrowser.vue'
 import SqlWindow from './components/windows/SqlWindow.vue'
 import ProgramWindow from './components/windows/ProgramWindow.vue'
+import TableInspectorWindow from './components/windows/TableInspectorWindow.vue'
 import DiffWindow from './components/windows/DiffWindow.vue'
 import TestWindow from './components/windows/TestWindow.vue'
 import PlanWindow from './components/windows/PlanWindow.vue'
@@ -32,6 +34,7 @@ const workspace = useWorkspaceStore()
 const prog = useProgramStore()
 const testStore = useTestStore()
 const tools = useToolsStore()
+const browser = useBrowserStore()
 const toast = useToastStore()
 const dialog = useDialogStore()
 
@@ -123,6 +126,7 @@ async function handleCloseTab(tabId: string) {
   }
   workspace.removeTabState(tabId)
   prog.removeTabState(tabId)
+  browser.removeTableTab(tabId)
   testStore.removeTabState(tabId)
   tools.removeTabState(tabId)
   store.closeTab(tabId)
@@ -326,6 +330,12 @@ onMounted(async () => {
   window.addEventListener('keydown', onKeyDown, true)
   window.addEventListener('click', closeStripMenus)
   resetRecoveryTimer()
+  void refreshMemoryStats()
+  memTimer = window.setInterval(() => {
+    if (document.visibilityState !== 'hidden') {
+      void refreshMemoryStats()
+    }
+  }, 5000)
 })
 
 watch(
@@ -358,6 +368,47 @@ onUnmounted(() => {
     clearInterval(recoveryTimer)
     recoveryTimer = null
   }
+  if (memTimer) {
+    clearInterval(memTimer)
+    memTimer = null
+  }
+})
+
+const memUsage = ref<MemoryUsage | null>(null)
+let memTimer: number | null = null
+
+async function refreshMemoryStats() {
+  if (!isWailsRuntime()) return
+  try {
+    memUsage.value = await azurApi.getMemoryUsage()
+  } catch {
+    // Ignore transient sampling errors
+  }
+}
+
+function formatMemCompact(bytes: number): string {
+  const mb = bytes / (1024 * 1024)
+  if (mb >= 1024) {
+    return `${(mb / 1024).toFixed(2)} GB`
+  }
+  return `${Math.round(mb)} MB`
+}
+
+const memDisplay = computed(() => (memUsage.value ? formatMemCompact(memUsage.value.totalBytes) : ''))
+
+const memLevelClass = computed(() => {
+  if (!memUsage.value) return ''
+  const mb = memUsage.value.totalBytes / (1024 * 1024)
+  if (mb >= 1200) return 'mem-high'
+  if (mb >= 600) return 'mem-warn'
+  return ''
+})
+
+const memTooltip = computed(() => {
+  const u = memUsage.value
+  if (!u) return ''
+  const toMb = (b: number) => (b / (1024 * 1024)).toFixed(1)
+  return `Total RAM: ${toMb(u.totalBytes)} MB (App: ${toMb(u.appBytes)} MB + WebView2: ${toMb(u.webViewBytes)} MB, ${u.webViewProcesses} WebView proc) — Click to refresh`
 })
 
 function toggleSidebar() {
@@ -556,6 +607,11 @@ const activeGridRowCount = computed(() => {
               v-show="tab.tabId === store.activeTabId"
               :tab-id="tab.tabId"
             />
+            <TableInspectorWindow
+              v-else-if="tab.kind === 'table'"
+              v-show="tab.tabId === store.activeTabId"
+              :tab-id="tab.tabId"
+            />
             <DiffWindow
               v-else-if="tab.kind === 'diff'"
               v-show="tab.tabId === store.activeTabId"
@@ -637,8 +693,17 @@ const activeGridRowCount = computed(() => {
       <template v-else>
         <div class="spacer"></div>
       </template>
+      <template v-if="memUsage">
+        <span class="sb-sep">|</span>
+        <span
+          class="sb-mem mono"
+          :class="memLevelClass"
+          :title="memTooltip"
+          @click="refreshMemoryStats"
+        >RAM {{ memDisplay }}</span>
+      </template>
       <span class="sb-sep">|</span>
-      <span class="mono">{{ store.appInfo?.version || '1.4.0' }}</span>
+      <span class="mono">{{ store.appInfo?.version || '1.5.0' }}</span>
     </footer>
 
     <LogonModal />
@@ -942,6 +1007,22 @@ const activeGridRowCount = computed(() => {
 }
 .sb-sep {
   color: var(--sb-border);
+}
+.sb-mem {
+  cursor: pointer;
+  padding: 0 4px;
+  border-radius: 2px;
+  color: var(--sb-text);
+}
+.sb-mem:hover {
+  background: var(--sb-hover);
+  color: #FFFFFF;
+}
+.sb-mem.mem-warn {
+  color: #F0C674;
+}
+.sb-mem.mem-high {
+  color: #F28B82;
 }
 .drop-overlay {
   position: fixed;

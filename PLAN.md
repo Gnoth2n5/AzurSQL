@@ -297,6 +297,21 @@ Mỗi **Goal** có đầu ra chạy thật (`AzurSQL.exe`) và tiêu chí nghi�
 
 ---
 
+### Goal 11 (Option A): Grid Column Info Bar, Editor `Ctrl+Click` Object Navigation & Table/View Inspector (`v1.5.0`)
+- [x] **Milestone 11.1: Column Metadata Pipeline & Primary Table Detection**
+  - [x] Thêm `DetectPrimaryTable` trong `internal/sqlparse/splitter.go` (`SELECT` một bảng/owner không join) + unit test `TestDetectPrimaryTable`.
+  - [x] Populate `SourceOwner`, `SourceTable` và độ chính xác kiểu cột (`DecimalSize`/`Length`) trong `QueryService.execSingle` / `inspectColumns`.
+  - [x] Mở rộng `ColumnHint` & `ColumnDetail` (`DataDefault`, `Comments`, `CHAR_USED`, `all_col_comments`), thêm `ResolveObject` (gỡ tới 2 tầng Synonym), `GetTableComment`, `ExecuteDDLStatements` trong `BrowserService` / `BrowserAPI`.
+- [x] **Milestone 11.2: Grid Column Info Status Bar**
+  - [x] Nạp lười metadata bảng từ dictionary (`azurApi.getTableColumns`) và hiển thị `.grid-col-bar` ở đáy `VirtualDataGrid.vue` (`row pos | col_name, data_type, mandatory/nullable, [PK], default, comments`) + nút `OWNER.TABLE ↗`.
+- [x] **Milestone 11.3: Editor `Ctrl+Hover` / `Ctrl+Click` Navigation & Table Inspector**
+  - [x] Thêm `.ctrl-link-token` underline khi giữ `Ctrl` + emit `ctrlClickIdentifier` trong `MonacoSqlEditor.vue` (bỏ qua comment, chuỗi, `PLSQL_KEYWORDS`).
+  - [x] Mở Package/Proc/Func/Trigger/Type sang Program Window và Table/View/Materialized View sang `TableInspectorWindow.vue` (5 tab: `Columns` sửa cấu trúc + comment kèm `View SQL` preview & `Apply`, `Indexes`, `Constraints`, `Triggers`, `DDL`), kèm `View / Edit Table...` trong `ObjectBrowser.vue`.
+- [x] **Milestone 11.4: Live Oracle Test & Release `v1.5.0`**
+  - [x] Pass `TestLiveOracle_G11_ColumnMetadataAndObjectResolve` (và 19/19 live Oracle tests), nâng version `1.5.0`, pass `go test -race`, `vue-tsc`, `vite build`, `make package-win`.
+
+---
+
 ## 4. Kế Hoạch Kiểm Thử & Cổng Nghiệm Thu (Verification Plan)
 
 ### Automated Tests (chạy ngay trong WSL2 sau mỗi Milestone)
@@ -342,3 +357,4 @@ make build-win && file build/bin/AzurSQL.exe
 | **Goal 8** | Smart TNS Auto-Discovery (`PATH`/Native Browse) & PL/SQL Dev 14 Structural Streamlining | `Done` | Bỏ nhập tay path TNS, xóa các thanh dư thừa, nâng lên `v1.2.0` |
 | **Goal 9** | Fix `F8`, Data Grid Icons/Row-Select/Right-Click/Column-Search & Global Toast | `Done` | Bản phát hành `v1.3.0`–`v1.3.5` + hotfix `FOR UPDATE`, `go test -race` + live Oracle + `make package-win` PASS |
 | **Goal 10** | Full PL/SQL Developer Preferences Suite (6 nhóm: Oracle/SQL/Editor/AutoReplace/CodeAssist/Files/Keys) | `Done` | Giao diện Preferences 2 cột, `v1.4.0` pass `go test -race`, `TestLiveOracle_G10_PreferencesFeatures`, `vue-tsc`, `make package-win` |
+| **Goal 11** | Option A: Grid Column Info Bar, Editor `Ctrl+Click` Navigation (Synonym unwrap) & Table/View Inspector | `Done` | `v1.5.0` (`39,554,560` bytes), `go test -race`, 19/19 live Oracle tests (`TestLiveOracle_G11_*`), `vue-tsc`, `make package-win` PASS |

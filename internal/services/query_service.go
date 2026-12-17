@@ -69,6 +69,8 @@ type QueryResultSet struct {
 	Error         string                   `json:"error"`
 	Editable      *sqlparse.EditableTarget `json:"editable,omitempty"`
 	RowIDColIndex int                      `json:"rowIdColIndex"` // -1 if none
+	SourceOwner   string                   `json:"sourceOwner,omitempty"`
+	SourceTable   string                   `json:"sourceTable,omitempty"`
 }
 
 type ExecuteBatchResponse struct {
@@ -499,9 +501,18 @@ func (q *QueryService) execSingle(
 		}
 		rs.Columns = cols
 		rs.RowIDColIndex = rowIDIdx
-		if rs.Editable != nil && rowIDIdx < 0 {
-			// Require visible ROWID column to support safe ROWID-backed inline editing.
-			rs.Editable = nil
+		if rs.Editable != nil {
+			if rowIDIdx < 0 {
+				// Require visible ROWID column to support safe ROWID-backed inline editing.
+				rs.Editable = nil
+			}
+		}
+		if st.EditableTarget != nil {
+			rs.SourceOwner = st.EditableTarget.Owner
+			rs.SourceTable = st.EditableTarget.TableName
+		} else if so, stbl, ok := sqlparse.DetectPrimaryTable(st.Trimmed); ok {
+			rs.SourceOwner = so
+			rs.SourceTable = stbl
 		}
 
 		ac := &activeCursor{
@@ -834,6 +845,18 @@ func inspectColumns(rows *sql.Rows) ([]ColumnMeta, int, error) {
 		nullable := true
 		if i < len(types) && types[i] != nil {
 			dbType = strings.ToUpper(types[i].DatabaseTypeName())
+			if !strings.Contains(dbType, "(") {
+				if prec, scale, hasDec := types[i].DecimalSize(); hasDec && prec > 0 && (strings.Contains(dbType, "NUM") || strings.Contains(dbType, "DEC")) {
+					if scale > 0 {
+						dbType = fmt.Sprintf("%s(%d,%d)", dbType, prec, scale)
+					} else {
+						dbType = fmt.Sprintf("%s(%d)", dbType, prec)
+					}
+				} else if length, hasLen := types[i].Length(); hasLen && length > 0 && length < (1<<20) &&
+					(strings.Contains(dbType, "CHAR") || strings.Contains(dbType, "RAW")) {
+					dbType = fmt.Sprintf("%s(%d)", dbType, length)
+				}
+			}
 			if n, ok := types[i].Nullable(); ok {
 				nullable = n
 			}

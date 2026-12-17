@@ -3,6 +3,7 @@ import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useProgramStore } from '../../stores/programStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { useBrowserStore } from '../../stores/browserStore'
 import type { CompileError } from '../../api/azursql'
 import MonacoSqlEditor, { type EditorMarker } from '../editor/MonacoSqlEditor.vue'
 import { extractPlsqlOutline, type PlsqlOutlineNode } from '../editor/plsqlOutline'
@@ -14,6 +15,7 @@ const props = defineProps<{
 const connStore = useConnectionStore()
 const prog = useProgramStore()
 const workspace = useWorkspaceStore()
+const browser = useBrowserStore()
 
 onMounted(() => {
   workspace.registerEditorActions(props.tabId, {
@@ -251,6 +253,7 @@ function onBottomDragStart(e: MouseEvent) {
             @cursor-change="(pos) => { st.cursorLine = pos.line; st.cursorCol = pos.col }"
             @execute="prog.compileProgram(tabId)"
             @save="prog.saveProgramFile(tabId, false)"
+            @ctrl-click-identifier="(t) => browser.openObjectByIdentifier(tabId, t.owner, t.name)"
           />
         </div>
       </div>

@@ -69,6 +69,18 @@ func (a *BrowserAPI) DropObject(tabID, owner, objectType, objectName string) err
 	return a.browser.DropObject(a.bgCtx(), tabID, owner, objectType, objectName)
 }
 
+func (a *BrowserAPI) ResolveObject(tabID, owner, name string) (services.ObjectItem, error) {
+	return a.browser.ResolveObject(a.bgCtx(), tabID, owner, name)
+}
+
+func (a *BrowserAPI) GetTableComment(tabID, owner, tableName string) (string, error) {
+	return a.browser.GetTableComment(a.bgCtx(), tabID, owner, tableName)
+}
+
+func (a *BrowserAPI) ExecuteDDLStatements(tabID string, statements []string) ([]string, error) {
+	return a.browser.ExecuteDDLStatements(a.bgCtx(), tabID, statements)
+}
+
 func (a *BrowserAPI) ListFavorites(profileID int64) ([]storage.BrowserFavorite, error) {
 	return a.repo.ListFavorites(profileID)
 }

@@ -3,6 +3,7 @@ import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { initMonaco, type monaco as MonacoType } from './monacoSetup'
 import { setCodeAssistantContext } from './codeAssistant'
 import { formatOracleSql } from './sqlFormatter'
+import { PLSQL_KEYWORDS } from './plsqlLanguage'
 import { useConnectionStore } from '../../stores/connectionStore'
 
 export interface EditorMarker {
@@ -30,13 +31,18 @@ const emit = defineEmits<{
   (e: 'break'): void
   (e: 'save'): void
   (e: 'explain'): void
+  (e: 'ctrlClickIdentifier', target: { owner: string; name: string }): void
 }>()
+
+const KEYWORD_SET = new Set(PLSQL_KEYWORDS.map((k) => k.toUpperCase()))
 
 const connStore = useConnectionStore()
 const hostRef = ref<HTMLElement | null>(null)
 let monacoApi: typeof MonacoType | null = null
 let editor: MonacoType.editor.IStandaloneCodeEditor | null = null
 let syncingFromModel = false
+let linkDecorations: string[] = []
+let lastHoverPos: MonacoType.IPosition | null = null
 
 function syncAssistCtx() {
   if (props.tabId) {
@@ -228,6 +234,101 @@ onMounted(() => {
     emit('cursorChange', { line: ev.position.lineNumber, col: ev.position.column })
   })
 
+  function extractObjectAt(pos: MonacoType.IPosition): {
+    owner: string
+    name: string
+    startCol: number
+    endCol: number
+  } | null {
+    const model = editor?.getModel()
+    if (!model) return null
+    const line = model.getLineContent(pos.lineNumber)
+    const idx0 = pos.column - 1
+    if (idx0 < 0 || idx0 > line.length) return null
+    // Skip comments and single-quoted literals
+    const before = line.slice(0, idx0)
+    if (/--/.test(before) || (before.match(/'/g) || []).length % 2 === 1) return null
+
+    const isIdentCh = (ch: string) => /[a-zA-Z0-9_$#."]/.test(ch)
+    let start = idx0
+    while (start > 0 && isIdentCh(line[start - 1])) start--
+    let end = idx0
+    while (end < line.length && isIdentCh(line[end])) end++
+    const raw = line.slice(start, end).replace(/^\.+|\.+$/g, '')
+    if (!raw) return null
+    const parts = raw.split('.').filter(Boolean)
+    if (parts.length === 1) {
+      const nm = parts[0].replace(/"/g, '')
+      if (!nm || /^\d+$/.test(nm) || KEYWORD_SET.has(nm.toUpperCase())) return null
+      return { owner: '', name: nm, startCol: start + 1, endCol: end + 1 }
+    }
+    if (parts.length >= 2) {
+      const own = parts[parts.length - 2].replace(/"/g, '')
+      const nm = parts[parts.length - 1].replace(/"/g, '')
+      if (!nm || KEYWORD_SET.has(nm.toUpperCase())) return null
+      return { owner: own, name: nm, startCol: start + 1, endCol: end + 1 }
+    }
+    return null
+  }
+
+  function clearLinkDecoration() {
+    if (editor && linkDecorations.length > 0) {
+      linkDecorations = editor.deltaDecorations(linkDecorations, [])
+    }
+  }
+
+  function updateLinkDecoration(ctrlHeld: boolean, pos: MonacoType.IPosition | null) {
+    if (!editor || !monacoApi || !ctrlHeld || !pos) {
+      clearLinkDecoration()
+      return
+    }
+    const found = extractObjectAt(pos)
+    if (!found) {
+      clearLinkDecoration()
+      return
+    }
+    linkDecorations = editor.deltaDecorations(linkDecorations, [
+      {
+        range: new monacoApi.Range(pos.lineNumber, found.startCol, pos.lineNumber, found.endCol),
+        options: { inlineClassName: 'ctrl-link-token' }
+      }
+    ])
+  }
+
+  editor.onMouseMove((ev) => {
+    lastHoverPos = ev.target.position
+    const ctrlHeld = ev.event.ctrlKey || ev.event.metaKey
+    updateLinkDecoration(ctrlHeld, lastHoverPos)
+  })
+
+  editor.onMouseLeave(() => {
+    lastHoverPos = null
+    clearLinkDecoration()
+  })
+
+  editor.onMouseDown((ev) => {
+    if (!ev.event.leftButton || !(ev.event.ctrlKey || ev.event.metaKey)) return
+    const pos = ev.target.position
+    if (!pos) return
+    const found = extractObjectAt(pos)
+    if (!found) return
+    ev.event.preventDefault()
+    ev.event.stopPropagation()
+    clearLinkDecoration()
+    emit('ctrlClickIdentifier', { owner: found.owner, name: found.name })
+  })
+
+  editor.onKeyUp((ev) => {
+    if (!monacoApi) return
+    if (ev.keyCode === monacoApi.KeyCode.Ctrl || ev.keyCode === monacoApi.KeyCode.Meta) {
+      clearLinkDecoration()
+    }
+  })
+
+  editor.onDidBlurEditorWidget(() => {
+    clearLinkDecoration()
+  })
+
   applyMarkers()
 })
 
@@ -329,5 +430,10 @@ onUnmounted(() => {
   width: 100%;
   height: 100%;
   min-height: 80px;
+}
+.monaco-host :deep(.ctrl-link-token) {
+  color: var(--accent) !important;
+  text-decoration: underline;
+  cursor: pointer !important;
 }
 </style>

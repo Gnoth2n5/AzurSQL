@@ -26,7 +26,7 @@ async function editInvalid(owner: string, objType: string, objName: string) {
 
 <template>
   <div v-if="prog.invalidModalOpen" class="modal-backdrop">
-    <div class="inv-modal">
+    <div v-draggable-modal class="inv-modal">
       <header class="inv-hdr">
         <span>Compile Invalid Objects</span>
         <button @click="prog.invalidModalOpen = false">×</button>

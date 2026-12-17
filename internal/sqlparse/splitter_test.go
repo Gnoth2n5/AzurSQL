@@ -250,3 +250,15 @@ func TestRewriteForUpdateKeepClause(t *testing.T) {
 		})
 	}
 }
+
+func TestDetectPrimaryTable(t *testing.T) {
+	if o, tbl, ok := DetectPrimaryTable("SELECT * FROM emp WHERE sal > 100"); !ok || o != "" || tbl != "EMP" {
+		t.Fatalf("expected EMP without owner, got ok=%v owner=%q tbl=%q", ok, o, tbl)
+	}
+	if o, tbl, ok := DetectPrimaryTable("SELECT a.id FROM lms.lmlog a ORDER BY a.id DESC"); !ok || o != "LMS" || tbl != "LMLOG" {
+		t.Fatalf("expected LMS.LMLOG, got ok=%v owner=%q tbl=%q", ok, o, tbl)
+	}
+	if _, _, ok := DetectPrimaryTable("SELECT a.id FROM emp a JOIN dept d ON a.deptno = d.deptno"); ok {
+		t.Fatalf("expected JOIN query to return ok=false")
+	}
+}

@@ -165,8 +165,8 @@ function envColorReset() {
 </script>
 
 <template>
-  <div v-if="connStore.settingsOpen" class="modal-bg" @click.self="connStore.settingsOpen = false">
-    <div class="set-modal">
+  <div v-if="connStore.settingsOpen" class="modal-bg" @mousedown.self="connStore.settingsOpen = false">
+    <div v-draggable-modal class="set-modal">
       <div class="modal-hdr">
         <span class="hdr-title"><img :src="appIcon" alt="" class="hdr-icon" />Preferences — AzurSQL</span>
         <button @click="connStore.settingsOpen = false">×</button>

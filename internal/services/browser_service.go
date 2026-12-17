@@ -19,12 +19,13 @@ type ObjectItem struct {
 }
 
 type ColumnDetail struct {
-	ColumnID   int    `json:"columnId"`
-	ColumnName string `json:"columnName"`
-	DataType   string `json:"dataType"`
-	Nullable   bool   `json:"nullable"`
-	IsPK       bool   `json:"isPk"`
+	ColumnID    int    `json:"columnId"`
+	ColumnName  string `json:"columnName"`
+	DataType    string `json:"dataType"`
+	Nullable    bool   `json:"nullable"`
+	IsPK        bool   `json:"isPk"`
 	DataDefault string `json:"dataDefault"`
+	Comments    string `json:"comments,omitempty"`
 }
 
 type IndexDetail struct {
@@ -45,8 +46,9 @@ type ConstraintDetail struct {
 var allowedObjectTypes = map[string]string{
 	"TABLES":         "TABLE",
 	"TABLE":          "TABLE",
-	"VIEWS":          "VIEW",
-	"VIEW":           "VIEW",
+	"VIEWS":             "VIEW",
+	"VIEW":              "VIEW",
+	"MATERIALIZED VIEW": "MATERIALIZED VIEW",
 	"PACKAGES":       "PACKAGE",
 	"PACKAGE":        "PACKAGE",
 	"PACKAGE BODIES": "PACKAGE BODY",
@@ -320,7 +322,9 @@ func (b *BrowserService) ListTableColumns(ctx context.Context, tabID, owner, tab
 		       c.column_name,
 		       c.data_type ||
 		       CASE
-		         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR','RAW') THEN '(' || c.char_length || ')'
+		         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR') THEN
+		           CASE WHEN c.char_used = 'C' THEN '(' || c.char_length || ' CHAR)' ELSE '(' || c.char_length || ')' END
+		         WHEN c.data_type = 'RAW' THEN '(' || c.data_length || ')'
 		         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
 		         ELSE ''
 		       END AS formatted_type,
@@ -331,8 +335,10 @@ func (b *BrowserService) ListTableColumns(ctx context.Context, tabID, owner, tab
 		         WHERE ac.owner = c.owner AND ac.table_name = c.table_name
 		           AND ac.constraint_type = 'P' AND acc.column_name = c.column_name
 		       ) THEN 1 ELSE 0 END AS is_pk,
-		       c.data_default
+		       c.data_default,
+		       cm.comments
 		  FROM all_tab_columns c
+		  LEFT JOIN all_col_comments cm ON cm.owner = c.owner AND cm.table_name = c.table_name AND cm.column_name = c.column_name
 		 WHERE c.owner = :1 AND c.table_name = :2
 		 ORDER BY c.column_id ASC`
 	rows, err := sess.QueryContext(ctx, query, strings.ToUpper(strings.TrimSpace(owner)), strings.ToUpper(strings.TrimSpace(tableName)))
@@ -346,14 +352,17 @@ func (b *BrowserService) ListTableColumns(ctx context.Context, tabID, owner, tab
 	for rows.Next() {
 		var c ColumnDetail
 		var nulInt, pkInt int
-		var defNull sql.NullString
-		if err := rows.Scan(&c.ColumnID, &c.ColumnName, &c.DataType, &nulInt, &pkInt, &defNull); err != nil {
+		var defNull, cmtNull sql.NullString
+		if err := rows.Scan(&c.ColumnID, &c.ColumnName, &c.DataType, &nulInt, &pkInt, &defNull, &cmtNull); err != nil {
 			return nil, err
 		}
 		c.Nullable = nulInt != 0
 		c.IsPK = pkInt != 0
 		if defNull.Valid {
 			c.DataDefault = strings.TrimSpace(defNull.String)
+		}
+		if cmtNull.Valid {
+			c.Comments = strings.TrimSpace(cmtNull.String)
 		}
 		out = append(out, c)
 	}
@@ -595,6 +604,141 @@ func (b *BrowserService) DropObject(ctx context.Context, tabID, owner, objectTyp
 		return err
 	}
 	return nil
+}
+
+// ResolveObject looks up an Oracle object ([owner.]name) via USER_OBJECTS / ALL_OBJECTS / ALL_SYNONYMS
+// for editor Ctrl+Click navigation, returning the underlying target (unwrapping synonyms).
+func (b *BrowserService) ResolveObject(ctx context.Context, tabID, owner, name string) (ObjectItem, error) {
+	sess, err := b.getSession(tabID)
+	if err != nil {
+		return ObjectItem{}, err
+	}
+	own := strings.ToUpper(strings.Trim(strings.TrimSpace(owner), `"`))
+	obj := strings.ToUpper(strings.Trim(strings.TrimSpace(name), `"`))
+	if obj == "" {
+		return ObjectItem{}, errors.New("object name is required")
+	}
+
+	lookup := func(o, n string) (ObjectItem, bool) {
+		var q string
+		var args []any
+		if o == "" {
+			q = `SELECT owner, object_name, object_type, status
+			       FROM all_objects
+			      WHERE object_name = :1
+			        AND object_type IN ('TABLE','VIEW','MATERIALIZED VIEW','PACKAGE','PACKAGE BODY','PROCEDURE','FUNCTION','TRIGGER','TYPE','TYPE BODY','SEQUENCE','SYNONYM')
+			      ORDER BY
+			        CASE WHEN owner = USER THEN 0 WHEN owner NOT IN ('SYS','SYSTEM','PUBLIC') THEN 1 ELSE 2 END,
+			        CASE object_type
+			          WHEN 'TABLE' THEN 0 WHEN 'VIEW' THEN 1 WHEN 'PACKAGE' THEN 2
+			          WHEN 'PROCEDURE' THEN 3 WHEN 'FUNCTION' THEN 4 WHEN 'TRIGGER' THEN 5
+			          WHEN 'TYPE' THEN 6 WHEN 'SEQUENCE' THEN 7 WHEN 'SYNONYM' THEN 9 ELSE 8
+			        END,
+			        owner ASC`
+			args = []any{n}
+		} else {
+			q = `SELECT owner, object_name, object_type, status
+			       FROM all_objects
+			      WHERE owner = :1 AND object_name = :2
+			        AND object_type IN ('TABLE','VIEW','MATERIALIZED VIEW','PACKAGE','PACKAGE BODY','PROCEDURE','FUNCTION','TRIGGER','TYPE','TYPE BODY','SEQUENCE','SYNONYM')
+			      ORDER BY CASE object_type WHEN 'PACKAGE' THEN 0 WHEN 'TYPE' THEN 1 WHEN 'SYNONYM' THEN 9 ELSE 5 END`
+			args = []any{o, n}
+		}
+		rows, qErr := sess.QueryContext(ctx, q, args...)
+		if qErr != nil {
+			return ObjectItem{}, false
+		}
+		defer rows.Close()
+		if rows.Next() {
+			var it ObjectItem
+			if rows.Scan(&it.Owner, &it.ObjectName, &it.ObjectType, &it.Status) == nil {
+				return it, true
+			}
+		}
+		return ObjectItem{}, false
+	}
+
+	// Follow up to 2 synonym hops cleanly
+	curOwner, curName := own, obj
+	for hop := 0; hop < 3; hop++ {
+		if item, found := lookup(curOwner, curName); found {
+			if item.ObjectType != "SYNONYM" {
+				return item, nil
+			}
+		}
+		var synRows *sql.Rows
+		if curOwner == "" {
+			synRows, _ = sess.QueryContext(ctx, `
+				SELECT table_owner, table_name
+				  FROM all_synonyms
+				 WHERE synonym_name = :1 AND (owner = USER OR owner = 'PUBLIC')
+				 ORDER BY CASE WHEN owner = USER THEN 0 ELSE 1 END`, curName)
+		} else {
+			synRows, _ = sess.QueryContext(ctx, `
+				SELECT table_owner, table_name
+				  FROM all_synonyms
+				 WHERE owner = :1 AND synonym_name = :2`, curOwner, curName)
+		}
+		if synRows == nil {
+			break
+		}
+		var nextOwner, nextName sql.NullString
+		moved := synRows.Next() && synRows.Scan(&nextOwner, &nextName) == nil
+		_ = synRows.Close()
+		if !moved || strings.TrimSpace(nextName.String) == "" {
+			break
+		}
+		curOwner = strings.ToUpper(strings.TrimSpace(nextOwner.String))
+		curName = strings.ToUpper(strings.TrimSpace(nextName.String))
+	}
+
+	return ObjectItem{}, fmt.Errorf("object %s not found or inaccessible", strings.TrimPrefix(own+"."+obj, "."))
+}
+
+// GetTableComment fetches the table/view comment from ALL_TAB_COMMENTS.
+func (b *BrowserService) GetTableComment(ctx context.Context, tabID, owner, tableName string) (string, error) {
+	sess, err := b.getSession(tabID)
+	if err != nil {
+		return "", err
+	}
+	rows, err := sess.QueryContext(ctx,
+		`SELECT comments FROM all_tab_comments WHERE owner = :1 AND table_name = :2`,
+		strings.ToUpper(strings.TrimSpace(owner)),
+		strings.ToUpper(strings.TrimSpace(tableName)),
+	)
+	if err != nil {
+		b.sessions.HandleError(tabID, err)
+		return "", err
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var cmt sql.NullString
+		if err := rows.Scan(&cmt); err == nil && cmt.Valid {
+			return strings.TrimSpace(cmt.String), nil
+		}
+	}
+	return "", rows.Err()
+}
+
+// ExecuteDDLStatements executes generated table ALTER / COMMENT DDL statements sequentially.
+func (b *BrowserService) ExecuteDDLStatements(ctx context.Context, tabID string, statements []string) ([]string, error) {
+	sess, err := b.getSession(tabID)
+	if err != nil {
+		return nil, err
+	}
+	executed := make([]string, 0, len(statements))
+	for _, raw := range statements {
+		stmt := strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(raw), ";"))
+		if stmt == "" {
+			continue
+		}
+		if _, err := sess.ExecContext(ctx, stmt); err != nil {
+			b.sessions.HandleError(tabID, err)
+			return executed, fmt.Errorf("DDL failed on %q: %w", stmt, err)
+		}
+		executed = append(executed, stmt)
+	}
+	return executed, nil
 }
 
 func buildLikePattern(filter string) string {

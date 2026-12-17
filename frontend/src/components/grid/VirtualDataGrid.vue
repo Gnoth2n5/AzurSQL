@@ -2,18 +2,24 @@
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   azurApi,
+  isWailsRuntime,
   type CellValue,
+  type ColumnHint,
   type ColumnMeta,
   type QueryResultSet,
   type RowInsert,
   type RowUpdate
 } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
+import { useProgramStore } from '../../stores/programStore'
+import { useBrowserStore } from '../../stores/browserStore'
 import { useToastStore } from '../../stores/toastStore'
 import { useDialogStore } from '../../stores/dialogStore'
 import LobModal from './LobModal.vue'
 
 const connStore = useConnectionStore()
+const prog = useProgramStore()
+const browser = useBrowserStore()
 const toast = useToastStore()
 const dialog = useDialogStore()
 
@@ -227,6 +233,69 @@ watch(colSearchQuery, (val) => {
 watch(filterColsOnly, () => {
   resetSelection()
 })
+
+// Lazy Column Dictionary Enrichment (type precision, PK, default, comments)
+const colDictMeta = reactive<Record<string, ColumnHint>>({})
+
+watch(
+  () => [props.result.resultId, props.result.sourceOwner, props.result.sourceTable] as const,
+  async ([resId, srcOwner, srcTable]) => {
+    for (const k of Object.keys(colDictMeta)) delete colDictMeta[k]
+    if (!resId || !srcTable || !isWailsRuntime()) return
+    const owner = srcOwner || props.result.editable?.owner || ''
+    try {
+      const cols = await azurApi.getTableColumns(
+        props.tabId,
+        prog.profileKeyForTab(props.tabId),
+        owner,
+        srcTable
+      )
+      for (const c of cols) {
+        colDictMeta[c.name.toUpperCase()] = c
+      }
+    } catch {
+      // Dictionary lookup is best-effort
+    }
+  },
+  { immediate: true }
+)
+
+const activeRowDisplay = computed(() => {
+  const total = filteredIndices.value.length
+  if (total === 0) return '0 rows'
+  const vr = selFocus.value?.vr ?? selAnchor.value?.vr
+  const cur = vr !== undefined && vr >= 0 ? vr + 1 : 1
+  return `${cur} of ${total}${props.result.hasMore ? '+' : ''}`
+})
+
+const activeColumnInfo = computed(() => {
+  if (visibleColumns.value.length === 0) return null
+  const vc = selFocus.value?.vc ?? selAnchor.value?.vc ?? 0
+  const item = visibleColumns.value[Math.min(Math.max(0, vc), visibleColumns.value.length - 1)]
+  if (!item) return null
+  const col = item.col
+  const dict = colDictMeta[col.name.toUpperCase()]
+  const parts: string[] = [col.name.toLowerCase()]
+  const dt = (dict?.dataType || col.databaseType || '').toLowerCase()
+  if (dt) parts.push(dt)
+  const nullable = dict !== undefined ? dict.nullable : col.nullable
+  parts.push(nullable ? 'nullable' : 'mandatory')
+  if (dict?.isPk) parts.push('[PK]')
+  if (dict?.dataDefault) parts.push(`default: ${dict.dataDefault}`)
+  if (dict?.comments) parts.push(dict.comments)
+  return parts.join(', ')
+})
+
+function openSourceTableInspector() {
+  const tbl = props.result.sourceTable || props.result.editable?.tableName
+  if (!tbl) return
+  let owner = props.result.sourceOwner || props.result.editable?.owner || ''
+  if (!owner) {
+    const tabObj = connStore.tabs.find((t) => t.tabId === props.tabId)
+    owner = tabObj?.session?.username || ''
+  }
+  browser.openTableInspector(owner, 'TABLE', tbl, props.tabId)
+}
 
 function onResizeStart(origColIdx: number, e: MouseEvent) {
   e.preventDefault()
@@ -1445,6 +1514,23 @@ function onGridKeyDown(e: KeyboardEvent) {
       </table>
     </div>
 
+    <!-- PL/SQL Developer Style Column Info Status Bar -->
+    <div class="grid-col-bar mono">
+      <span class="gcb-pos">{{ activeRowDisplay }}</span>
+      <span class="gcb-sep">|</span>
+      <span class="gcb-info" :title="activeColumnInfo || ''">
+        {{ activeColumnInfo || 'Select a cell or column to inspect metadata' }}
+      </span>
+      <button
+        v-if="result.sourceTable"
+        class="gcb-tbl-link"
+        title="Open Table Inspector (Columns / Indexes / DDL)"
+        @click="openSourceTableInspector"
+      >
+        {{ result.sourceOwner ? result.sourceOwner + '.' : '' }}{{ result.sourceTable }} ↗
+      </button>
+    </div>
+
     <!-- PL/SQL Developer 14 Right-Click Context Menu -->
     <div
       v-if="ctxMenu.open"
@@ -1954,5 +2040,45 @@ function onGridKeyDown(e: KeyboardEvent) {
   height: 18px;
   border: 1px solid var(--accent);
   padding: 0 3px;
+}
+.grid-col-bar {
+  height: 21px;
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px;
+  background: var(--bg-chrome);
+  border-top: 1px solid var(--border-color);
+  font-size: 11px;
+  color: var(--text-primary);
+}
+.gcb-pos {
+  flex-shrink: 0;
+  color: var(--text-muted);
+}
+.gcb-sep {
+  color: var(--border-color);
+}
+.gcb-info {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.gcb-tbl-link {
+  flex-shrink: 0;
+  height: 17px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  background: var(--bg-surface);
+  color: var(--accent);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+}
+.gcb-tbl-link:hover {
+  border-color: var(--accent);
+  background: var(--bg-selected);
 }
 </style>

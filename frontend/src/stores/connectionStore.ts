@@ -19,7 +19,7 @@ import { setCodeAssistantPrefs } from '../components/editor/codeAssistant'
 export interface WorkspaceTab {
   tabId: string
   title: string
-  kind: 'sql' | 'program' | 'diff' | 'test' | 'plan' | 'search' | 'monitor' | 'welcome'
+  kind: 'sql' | 'program' | 'table' | 'diff' | 'test' | 'plan' | 'search' | 'monitor' | 'welcome'
   session: TabSessionInfo | null
 }
 
@@ -227,6 +227,20 @@ export const useConnectionStore = defineStore('connection', () => {
       tabId: id,
       title: title || `Program ${tabCounter}`,
       kind: 'program',
+      session: null
+    }
+    tabs.value.push(tab)
+    activeTabId.value = id
+    return tab
+  }
+
+  function createTableTab(title = ''): WorkspaceTab {
+    tabCounter++
+    const id = `tbl-${tabCounter}`
+    const tab: WorkspaceTab = {
+      tabId: id,
+      title: title || `Table ${tabCounter}`,
+      kind: 'table',
       session: null
     }
     tabs.value.push(tab)
@@ -535,6 +549,7 @@ export const useConnectionStore = defineStore('connection', () => {
     init,
     createSqlTab,
     createProgramTab,
+    createTableTab,
     createDiffTab,
     createTestTab,
     createPlanTab,

@@ -4,6 +4,7 @@ import { useConnectionStore } from '../../stores/connectionStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useProgramStore } from '../../stores/programStore'
 import { useTestStore } from '../../stores/testStore'
+import { useBrowserStore } from '../../stores/browserStore'
 import MonacoSqlEditor from '../editor/MonacoSqlEditor.vue'
 import VirtualDataGrid from '../grid/VirtualDataGrid.vue'
 import DbmsOutputPanel from './DbmsOutputPanel.vue'
@@ -16,6 +17,7 @@ const workspace = useWorkspaceStore()
 const prog = useProgramStore()
 const testStore = useTestStore()
 const connStore = useConnectionStore()
+const browser = useBrowserStore()
 
 const editorRef = ref<InstanceType<typeof MonacoSqlEditor> | null>(null)
 const containerRef = ref<HTMLElement | null>(null)
@@ -107,6 +109,7 @@ const activeResult = computed(() => {
           @execute="runExecute"
           @break="runBreak"
           @explain="runExplain"
+          @ctrl-click-identifier="(t) => browser.openObjectByIdentifier(tabId, t.owner, t.name)"
         />
       </div>
 

@@ -619,44 +619,31 @@ func maskCommentsAndStrings(src string) string {
 	return string(b)
 }
 
-// DetectEditableTable checks if a SELECT query selects from a single table and includes ROWID or FOR UPDATE.
-func DetectEditableTable(stmt string) (*EditableTarget, bool) {
-	masked := maskCommentsAndStrings(stmt)
+func parseSingleTableTarget(stmt string, masked string) (owner, tableName, rawTable, rawAlias, alias string, ok bool) {
 	up := strings.ToUpper(strings.TrimSpace(masked))
 	if !strings.HasPrefix(up, "SELECT") && !strings.HasPrefix(up, "WITH") {
-		return nil, false
-	}
-	isForUpd := reForUpdate.MatchString(masked)
-	hasRowID := reHasRowID.MatchString(masked)
-	if !isForUpd && !hasRowID {
-		return nil, false
+		return "", "", "", "", "", false
 	}
 	if reJoinOrSet.MatchString(masked) {
-		return nil, false
-	}
-	if isForUpd && !hasRowID && reDistinct.MatchString(masked) {
-		return nil, false
+		return "", "", "", "", "", false
 	}
 	idx := reSingleTbl.FindStringSubmatchIndex(masked)
 	if len(idx) < 4 {
-		return nil, false
+		return "", "", "", "", "", false
 	}
-	rawTable := strings.TrimSpace(stmt[idx[2]:idx[3]])
+	rawTable = strings.TrimSpace(stmt[idx[2]:idx[3]])
 	if rawTable == "" || strings.Contains(rawTable, "(") {
-		return nil, false
+		return "", "", "", "", "", false
 	}
-	var owner, tbl string
 	if dot := strings.IndexByte(rawTable, '.'); dot >= 0 {
 		owner = trimIdent(rawTable[:dot])
-		tbl = trimIdent(rawTable[dot+1:])
+		tableName = trimIdent(rawTable[dot+1:])
 	} else {
-		tbl = trimIdent(rawTable)
+		tableName = trimIdent(rawTable)
 	}
-	if tbl == "" {
-		return nil, false
+	if tableName == "" {
+		return "", "", "", "", "", false
 	}
-	rawAlias := ""
-	alias := ""
 	if len(idx) >= 6 && idx[4] >= 0 && idx[5] > idx[4] {
 		cand := strings.TrimSpace(stmt[idx[4]:idx[5]])
 		a := strings.ToUpper(cand)
@@ -666,6 +653,32 @@ func DetectEditableTable(stmt string) (*EditableTarget, bool) {
 			rawAlias = cand
 			alias = a
 		}
+	}
+	return owner, tableName, rawTable, rawAlias, alias, true
+}
+
+// DetectPrimaryTable extracts the single-table owner and name from a SELECT query (even without ROWID/FOR UPDATE)
+// so UI grids can display dictionary column metadata, precision, and comments.
+func DetectPrimaryTable(stmt string) (owner, tableName string, ok bool) {
+	masked := maskCommentsAndStrings(stmt)
+	o, t, _, _, _, matched := parseSingleTableTarget(stmt, masked)
+	return o, t, matched
+}
+
+// DetectEditableTable checks if a SELECT query selects from a single table and includes ROWID or FOR UPDATE.
+func DetectEditableTable(stmt string) (*EditableTarget, bool) {
+	masked := maskCommentsAndStrings(stmt)
+	isForUpd := reForUpdate.MatchString(masked)
+	hasRowID := reHasRowID.MatchString(masked)
+	if !isForUpd && !hasRowID {
+		return nil, false
+	}
+	if isForUpd && !hasRowID && reDistinct.MatchString(masked) {
+		return nil, false
+	}
+	owner, tbl, rawTable, rawAlias, alias, ok := parseSingleTableTarget(stmt, masked)
+	if !ok {
+		return nil, false
 	}
 	return &EditableTarget{
 		Owner:       owner,

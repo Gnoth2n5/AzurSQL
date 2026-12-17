@@ -49,7 +49,7 @@ onUnmounted(() => {
 
 <template>
   <div v-if="dialog.open" class="dlg-backdrop" @mousedown.self="dialog.cancel()">
-    <div class="dlg-box" role="dialog" aria-modal="true" :aria-label="dialog.title">
+    <div v-draggable-modal class="dlg-box" role="dialog" aria-modal="true" :aria-label="dialog.title">
       <div class="dlg-hdr">
         <span class="dlg-title"><img :src="appIcon" alt="" class="dlg-hdr-icon" />{{ dialog.title }}</span>
         <button class="dlg-x" title="Close (Esc)" @click="dialog.cancel()">×</button>

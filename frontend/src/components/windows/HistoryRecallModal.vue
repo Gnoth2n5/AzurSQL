@@ -73,8 +73,8 @@ async function removeSnippet(id: number) {
 </script>
 
 <template>
-  <div v-if="tools.historyModalOpen" class="modal-bg" @click.self="tools.historyModalOpen = false">
-    <div class="hist-modal">
+  <div v-if="tools.historyModalOpen" class="modal-bg" @mousedown.self="tools.historyModalOpen = false">
+    <div v-draggable-modal class="hist-modal">
       <div class="modal-hdr">
         <span>Recall Statement (Ctrl+E) — FTS5 Query History & SQL Snippets</span>
         <div class="tab-btns">

@@ -417,6 +417,13 @@ async function ctxDrop(item: ObjectItem) {
       <div
         v-if="ctxMenu.item.objectType === 'TABLE' || ctxMenu.item.objectType === 'VIEW'"
         class="ctx-item"
+        @click="browser.openTableInspector(ctxMenu.item.owner, ctxMenu.item.objectType, ctxMenu.item.objectName, tabId)"
+      >
+        View / Edit Table...
+      </div>
+      <div
+        v-if="ctxMenu.item.objectType === 'TABLE' || ctxMenu.item.objectType === 'VIEW'"
+        class="ctx-item"
         @click="ctxDescribe(ctxMenu.item)"
       >
         Describe Columns
@@ -458,8 +465,8 @@ async function ctxDrop(item: ObjectItem) {
     </div>
 
     <!-- Package Member Picker Modal for Test Window -->
-    <div v-if="pkgMemberModal.open" class="pkg-modal-bg" @click.self="pkgMemberModal.open = false">
-      <div class="pkg-modal">
+    <div v-if="pkgMemberModal.open" class="pkg-modal-bg" @mousedown.self="pkgMemberModal.open = false">
+      <div v-draggable-modal class="pkg-modal">
         <div class="pkg-modal-hdr">
           <span>Select {{ pkgMemberModal.pkgName }} Member to Test</span>
           <button @click="pkgMemberModal.open = false">×</button>

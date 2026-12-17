@@ -141,8 +141,17 @@ export interface TabSessionInfo {
   sessionMode: 'multi' | 'dual' | 'single'
 }
 
+export interface MemoryUsage {
+  totalBytes: number
+  appBytes: number
+  webViewBytes: number
+  processCount: number
+  webViewProcesses: number
+}
+
 interface ConnectionAPIBindings {
   GetAppInfo(): Promise<AppInfo>
+  GetMemoryUsage(): Promise<MemoryUsage>
   GetSettings(): Promise<AppSettings>
   SaveSettings(s: AppSettings): Promise<AppSettings>
   ResetSettings(): Promise<AppSettings>
@@ -222,6 +231,8 @@ export interface QueryResultSet {
   error: string
   editable?: EditableTarget
   rowIdColIndex: number
+  sourceOwner?: string
+  sourceTable?: string
 }
 
 export interface ExecuteBatchResponse {
@@ -297,6 +308,7 @@ export interface ColumnDetail {
   nullable: boolean
   isPk: boolean
   dataDefault: string
+  comments?: string
 }
 
 export interface IndexDetail {
@@ -408,6 +420,8 @@ export interface ColumnHint {
   dataType: string
   nullable: boolean
   isPk: boolean
+  dataDefault?: string
+  comments?: string
 }
 
 export interface PackageMemberHint {
@@ -662,6 +676,9 @@ interface BrowserAPIBindings {
   GetObjectDDL(tabId: string, owner: string, objectType: string, objectName: string): Promise<string>
   RecompileObject(tabId: string, owner: string, objectType: string, objectName: string): Promise<string>
   DropObject(tabId: string, owner: string, objectType: string, objectName: string): Promise<void>
+  ResolveObject(tabId: string, owner: string, name: string): Promise<ObjectItem>
+  GetTableComment(tabId: string, owner: string, tableName: string): Promise<string>
+  ExecuteDDLStatements(tabId: string, statements: string[]): Promise<string[]>
   ListFavorites(profileId: number): Promise<BrowserFavorite[]>
   AddFavorite(fav: BrowserFavorite): Promise<BrowserFavorite>
   RemoveFavorite(profileId: number, owner: string, objectType: string, objectName: string): Promise<void>
@@ -743,6 +760,11 @@ declare global {
     }
     runtime?: {
       EventsOn(eventName: string, cb: (...args: unknown[]) => void): () => void
+      WindowMinimise?(): void
+      WindowToggleMaximise?(): void
+      WindowIsMaximised?(): Promise<boolean>
+      WindowSetTitle?(title: string): void
+      Quit?(): void
     }
   }
 }
@@ -799,6 +821,7 @@ export const isWailsRuntime = (): boolean => Boolean(window.go?.app?.ConnectionA
 
 export const azurApi = {
   getAppInfo: (): Promise<AppInfo> => getConnAPI().GetAppInfo(),
+  getMemoryUsage: (): Promise<MemoryUsage> => getConnAPI().GetMemoryUsage(),
   getSettings: (): Promise<AppSettings> => getConnAPI().GetSettings(),
   saveSettings: (s: AppSettings): Promise<AppSettings> => getConnAPI().SaveSettings(s),
   resetSettings: (): Promise<AppSettings> => getConnAPI().ResetSettings(),
@@ -862,6 +885,12 @@ export const azurApi = {
     getBrowserAPI().RecompileObject(tabId, owner, objectType, objectName),
   dropObject: (tabId: string, owner: string, objectType: string, objectName: string): Promise<void> =>
     getBrowserAPI().DropObject(tabId, owner, objectType, objectName),
+  resolveObject: (tabId: string, owner: string, name: string): Promise<ObjectItem> =>
+    getBrowserAPI().ResolveObject(tabId, owner, name),
+  getTableComment: (tabId: string, owner: string, tableName: string): Promise<string> =>
+    getBrowserAPI().GetTableComment(tabId, owner, tableName),
+  executeDDLStatements: (tabId: string, statements: string[]): Promise<string[]> =>
+    getBrowserAPI().ExecuteDDLStatements(tabId, statements),
   listFavorites: (profileId: number): Promise<BrowserFavorite[]> => getBrowserAPI().ListFavorites(profileId),
   addFavorite: (fav: BrowserFavorite): Promise<BrowserFavorite> => getBrowserAPI().AddFavorite(fav),
   removeFavorite: (profileId: number, owner: string, objectType: string, objectName: string): Promise<void> =>
@@ -945,6 +974,29 @@ export const azurApi = {
   listWorkspaces: (): Promise<WorkspaceRecord[]> => getToolsAPI().ListWorkspaces(),
   saveWorkspace: (w: WorkspaceRecord): Promise<WorkspaceRecord> => getToolsAPI().SaveWorkspace(w),
   deleteWorkspace: (id: number): Promise<void> => getToolsAPI().DeleteWorkspace(id),
+
+  windowMinimise: (): void => {
+    window.runtime?.WindowMinimise?.()
+  },
+
+  windowToggleMaximise: (): void => {
+    window.runtime?.WindowToggleMaximise?.()
+  },
+
+  windowIsMaximised: async (): Promise<boolean> => {
+    if (window.runtime?.WindowIsMaximised) {
+      return Boolean(await window.runtime.WindowIsMaximised())
+    }
+    return false
+  },
+
+  windowSetTitle: (title: string): void => {
+    window.runtime?.WindowSetTitle?.(title)
+  },
+
+  quitApp: (): void => {
+    window.runtime?.Quit?.()
+  },
 
   onEvent: (name: string, cb: (...args: unknown[]) => void): (() => void) => {
     if (window.runtime?.EventsOn) {

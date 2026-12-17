@@ -21,10 +21,12 @@ type SchemaObjectHint struct {
 }
 
 type ColumnHint struct {
-	Name     string `json:"name"`
-	DataType string `json:"dataType"`
-	Nullable bool   `json:"nullable"`
-	IsPK     bool   `json:"isPk"`
+	Name        string `json:"name"`
+	DataType    string `json:"dataType"`
+	Nullable    bool   `json:"nullable"`
+	IsPK        bool   `json:"isPk"`
+	DataDefault string `json:"dataDefault,omitempty"`
+	Comments    string `json:"comments,omitempty"`
 }
 
 type PackageMemberHint struct {
@@ -239,7 +241,7 @@ func (m *MetadataService) GetTableColumns(ctx context.Context, tabID, profileKey
 	m.mu.RUnlock()
 
 	if m.repo != nil {
-		if raw, _, found, err := m.repo.Get("cols:" + cacheKey); err == nil && found {
+		if raw, _, found, err := m.repo.Get("cols2:" + cacheKey); err == nil && found {
 			var cols []ColumnHint
 			if json.Unmarshal([]byte(raw), &cols) == nil {
 				m.mu.Lock()
@@ -277,7 +279,7 @@ func (m *MetadataService) GetTableColumns(ctx context.Context, tabID, profileKey
 
 	if len(cols) > 0 && m.repo != nil {
 		if raw, merr := json.Marshal(cols); merr == nil {
-			_ = m.repo.Put("cols:"+cacheKey, string(raw))
+			_ = m.repo.Put("cols2:"+cacheKey, string(raw))
 		}
 	}
 	return cols, nil
@@ -363,7 +365,9 @@ func queryTableColumnsForAssist(ctx context.Context, sess oracle.RawSession, own
 			SELECT c.column_name,
 			       c.data_type ||
 			       CASE
-			         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR','RAW') THEN '(' || c.char_length || ')'
+			         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR') THEN
+			           CASE WHEN c.char_used = 'C' THEN '(' || c.char_length || ' CHAR)' ELSE '(' || c.char_length || ')' END
+			         WHEN c.data_type = 'RAW' THEN '(' || c.data_length || ')'
 			         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
 			         ELSE ''
 			       END AS fmt_type,
@@ -372,8 +376,11 @@ func queryTableColumnsForAssist(ctx context.Context, sess oracle.RawSession, own
 			         SELECT 1 FROM user_constraints uc
 			         JOIN user_cons_columns ucc ON uc.constraint_name = ucc.constraint_name
 			         WHERE uc.table_name = c.table_name AND uc.constraint_type = 'P' AND ucc.column_name = c.column_name
-			       ) THEN 1 ELSE 0 END AS is_pk
+			       ) THEN 1 ELSE 0 END AS is_pk,
+			       c.data_default,
+			       cm.comments
 			  FROM user_tab_columns c
+			  LEFT JOIN user_col_comments cm ON cm.table_name = c.table_name AND cm.column_name = c.column_name
 			 WHERE c.table_name = :1
 			 ORDER BY c.column_id ASC`
 		args = []any{tableName}
@@ -382,7 +389,9 @@ func queryTableColumnsForAssist(ctx context.Context, sess oracle.RawSession, own
 			SELECT c.column_name,
 			       c.data_type ||
 			       CASE
-			         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR','RAW') THEN '(' || c.char_length || ')'
+			         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR') THEN
+			           CASE WHEN c.char_used = 'C' THEN '(' || c.char_length || ' CHAR)' ELSE '(' || c.char_length || ')' END
+			         WHEN c.data_type = 'RAW' THEN '(' || c.data_length || ')'
 			         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
 			         ELSE ''
 			       END AS fmt_type,
@@ -391,8 +400,11 @@ func queryTableColumnsForAssist(ctx context.Context, sess oracle.RawSession, own
 			         SELECT 1 FROM all_constraints ac
 			         JOIN all_cons_columns acc ON ac.owner = acc.owner AND ac.constraint_name = acc.constraint_name
 			         WHERE ac.owner = c.owner AND ac.table_name = c.table_name AND ac.constraint_type = 'P' AND acc.column_name = c.column_name
-			       ) THEN 1 ELSE 0 END AS is_pk
+			       ) THEN 1 ELSE 0 END AS is_pk,
+			       c.data_default,
+			       cm.comments
 			  FROM all_tab_columns c
+			  LEFT JOIN all_col_comments cm ON cm.owner = c.owner AND cm.table_name = c.table_name AND cm.column_name = c.column_name
 			 WHERE c.owner = :1 AND c.table_name = :2
 			 ORDER BY c.column_id ASC`
 		args = []any{owner, tableName}
@@ -408,11 +420,18 @@ func queryTableColumnsForAssist(ctx context.Context, sess oracle.RawSession, own
 	for rows.Next() {
 		var c ColumnHint
 		var nulInt, pkInt int
-		if err := rows.Scan(&c.Name, &c.DataType, &nulInt, &pkInt); err != nil {
+		var defNull, cmtNull sql.NullString
+		if err := rows.Scan(&c.Name, &c.DataType, &nulInt, &pkInt, &defNull, &cmtNull); err != nil {
 			return nil, err
 		}
 		c.Nullable = nulInt != 0
 		c.IsPK = pkInt != 0
+		if defNull.Valid {
+			c.DataDefault = strings.TrimSpace(defNull.String)
+		}
+		if cmtNull.Valid {
+			c.Comments = strings.TrimSpace(cmtNull.String)
+		}
 		cols = append(cols, c)
 	}
 	return cols, rows.Err()

@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useProgramStore } from '../../stores/programStore'
 import { useTestStore } from '../../stores/testStore'
 import { useToolsStore } from '../../stores/toolsStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { azurApi } from '../../api/azursql'
 import { formatShortcutBadge } from '../../utils/shortcuts'
 import appIcon from '../../assets/app-icon.png'
 
@@ -40,6 +41,68 @@ type MenuName = 'file' | 'session' | 'tools' | 'configure' | null
 const openMenu = ref<MenuName>(null)
 const navRoot = ref<HTMLElement | null>(null)
 const actionBarCollapsed = ref(false)
+const isMaximised = ref(true)
+let maxSyncTimer: number | null = null
+
+const activeContextLabel = computed(() => {
+  const tab = store.activeTab
+  if (!tab) return ''
+  if (tab.session?.status === 'connected' && tab.session.username && tab.session.database) {
+    return `${tab.session.username}@${tab.session.database} — ${tab.title}`
+  }
+  return ''
+})
+
+const windowTitle = computed(() => {
+  if (activeContextLabel.value) {
+    return `${activeContextLabel.value} - AzurSQL`
+  }
+  return 'AzurSQL'
+})
+
+watch(
+  windowTitle,
+  (val) => {
+    azurApi.windowSetTitle(val)
+  },
+  { immediate: true }
+)
+
+async function syncMaximised() {
+  try {
+    isMaximised.value = await azurApi.windowIsMaximised()
+  } catch {
+    // Non-Wails browser preview fallback
+  }
+}
+
+function onWindowResize() {
+  if (maxSyncTimer !== null) {
+    window.clearTimeout(maxSyncTimer)
+  }
+  maxSyncTimer = window.setTimeout(() => {
+    maxSyncTimer = null
+    void syncMaximised()
+  }, 80)
+}
+
+function handleMinimise() {
+  openMenu.value = null
+  azurApi.windowMinimise()
+}
+
+function handleToggleMaximise() {
+  openMenu.value = null
+  azurApi.windowToggleMaximise()
+  window.setTimeout(() => {
+    void syncMaximised()
+  }, 80)
+}
+
+function handleClose() {
+  openMenu.value = null
+  azurApi.quitApp()
+}
 
 function toggleMenu(m: Exclude<MenuName, null>) {
   openMenu.value = openMenu.value === m ? null : m
@@ -71,11 +134,17 @@ function onDocKey(ev: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener('mousedown', onDocClick)
   window.addEventListener('keydown', onDocKey)
+  window.addEventListener('resize', onWindowResize)
+  void syncMaximised()
 })
 
 onUnmounted(() => {
   window.removeEventListener('mousedown', onDocClick)
   window.removeEventListener('keydown', onDocKey)
+  window.removeEventListener('resize', onWindowResize)
+  if (maxSyncTimer !== null) {
+    window.clearTimeout(maxSyncTimer)
+  }
 })
 
 function setMode(m: 'multi' | 'dual' | 'single') {
@@ -86,9 +155,9 @@ function setMode(m: 'multi' | 'dual' | 'single') {
 
 <template>
   <div ref="navRoot" class="top-nav">
-    <!-- Tier 1: Dark Slate Teal Menu Bar (#1F3033) -->
+    <!-- Tier 1: Merged Frameless Title & Dark Slate Teal Menu Bar (#1F3033) -->
     <div class="menu-bar">
-      <div class="brand mono" title="AzurSQL Portable Oracle IDE">
+      <div class="brand mono" title="AzurSQL Portable Oracle IDE (Double-click to Maximize/Restore)" @dblclick="handleToggleMaximise">
         <img :src="appIcon" alt="AzurSQL" class="brand-icon" />
         <span>AzurSQL</span>
       </div>
@@ -289,7 +358,9 @@ function setMode(m: 'multi' | 'dual' | 'single') {
         </div>
       </div>
 
-      <div class="spacer"></div>
+      <div class="title-drag-area" @dblclick="handleToggleMaximise">
+        <span v-if="activeContextLabel" class="win-ctx-title mono">{{ activeContextLabel }}</span>
+      </div>
 
       <!-- Right Utility Controls in Dark Menu Bar -->
       <div class="menu-right">
@@ -325,6 +396,34 @@ function setMode(m: 'multi' | 'dual' | 'single') {
           @click="actionBarCollapsed = !actionBarCollapsed"
         >
           {{ actionBarCollapsed ? '▾' : '▴' }}
+        </button>
+      </div>
+
+      <!-- Native-style Frameless Window Caption Controls -->
+      <div class="win-controls">
+        <button class="win-btn" title="Minimize" aria-label="Minimize window" @click="handleMinimise">
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+            <path d="M1.5 5h7" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button
+          class="win-btn"
+          :title="isMaximised ? 'Restore Down' : 'Maximize'"
+          :aria-label="isMaximised ? 'Restore window' : 'Maximize window'"
+          @click="handleToggleMaximise"
+        >
+          <svg v-if="isMaximised" width="10" height="10" viewBox="0 0 10 10" fill="none">
+            <path d="M3 2.5h4.5V7" stroke="currentColor" stroke-width="1.1" />
+            <rect x="1.8" y="3.5" width="4.7" height="4.7" stroke="currentColor" stroke-width="1.1" />
+          </svg>
+          <svg v-else width="10" height="10" viewBox="0 0 10 10" fill="none">
+            <rect x="1.8" y="1.8" width="6.4" height="6.4" stroke="currentColor" stroke-width="1.1" />
+          </svg>
+        </button>
+        <button class="win-btn win-btn-close" title="Close" aria-label="Close application" @click="handleClose">
+          <svg width="10" height="10" viewBox="0 0 10 10" fill="none">
+            <path d="M2 2l6 6M8 2L2 8" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
         </button>
       </div>
     </div>
@@ -442,14 +541,15 @@ function setMode(m: 'multi' | 'dual' | 'single') {
   user-select: none;
 }
 .menu-bar {
-  height: 26px;
-  padding: 0 8px;
+  height: 30px;
+  padding: 0 0 0 8px;
   background: var(--sb-bg);
   color: var(--sb-text);
   border-bottom: 1px solid var(--sb-deep);
   display: flex;
   align-items: center;
   gap: 2px;
+  --wails-draggable: drag;
 }
 .brand {
   display: inline-flex;
@@ -460,6 +560,7 @@ function setMode(m: 'multi' | 'dual' | 'single') {
   color: #FFFFFF;
   margin-right: 10px;
   white-space: nowrap;
+  --wails-draggable: drag;
 }
 .brand-icon {
   width: 16px;
@@ -470,6 +571,7 @@ function setMode(m: 'multi' | 'dual' | 'single') {
 }
 .menu-wrap {
   position: relative;
+  --wails-draggable: no-drag;
 }
 .menu-btn {
   height: 22px;
@@ -479,6 +581,7 @@ function setMode(m: 'multi' | 'dual' | 'single') {
   color: var(--sb-text);
   font-size: 11px;
   border-radius: 2px;
+  --wails-draggable: no-drag;
 }
 .menu-btn:hover,
 .menu-btn.open {
@@ -488,11 +591,12 @@ function setMode(m: 'multi' | 'dual' | 'single') {
 }
 .menu-drop {
   position: absolute;
-  top: 24px;
+  top: 28px;
   left: 0;
   z-index: 120;
   min-width: 240px;
   max-width: 340px;
+  --wails-draggable: no-drag;
   background: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-color);
@@ -542,13 +646,59 @@ function setMode(m: 'multi' | 'dual' | 'single') {
   border-top: 1px solid var(--border-color);
   margin: 3px 0;
 }
-.spacer {
+.title-drag-area {
   flex: 1;
+  height: 100%;
+  min-width: 24px;
+  padding: 0 12px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: hidden;
+  --wails-draggable: drag;
+}
+.win-ctx-title {
+  font-size: 11px;
+  color: var(--sb-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
 }
 .menu-right {
   display: flex;
   align-items: center;
   gap: 5px;
+  --wails-draggable: no-drag;
+}
+.win-controls {
+  display: flex;
+  align-items: stretch;
+  height: 100%;
+  margin-left: 6px;
+  border-left: 1px solid var(--sb-deep);
+  --wails-draggable: no-drag;
+}
+.win-btn {
+  width: 40px;
+  height: 100%;
+  padding: 0;
+  border: none;
+  border-radius: 0;
+  background: transparent;
+  color: var(--sb-text);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  --wails-draggable: no-drag;
+}
+.win-btn:hover {
+  background: var(--sb-hover);
+  color: #FFFFFF;
+}
+.win-btn-close:hover {
+  background: #C42B1C;
+  color: #FFFFFF;
 }
 .dk-lbl {
   font-size: 11px;
@@ -570,6 +720,7 @@ function setMode(m: 'multi' | 'dual' | 'single') {
   background: transparent;
   color: var(--sb-text);
   border: 1px solid transparent;
+  --wails-draggable: no-drag;
 }
 .dk-btn:hover {
   background: var(--sb-hover);
@@ -603,6 +754,11 @@ function setMode(m: 'multi' | 'dual' | 'single') {
   .tb-txt-opt,
   .dk-txt,
   .dk-lbl {
+    display: none;
+  }
+}
+@media (max-width: 980px) {
+  .win-ctx-title {
     display: none;
   }
 }
