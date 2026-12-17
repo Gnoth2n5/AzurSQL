@@ -40,13 +40,16 @@ function close(tabId: string) {
   display: flex;
   flex-direction: column;
   height: 100%;
+  background: var(--sb-bg);
+  color: var(--sb-text);
 }
 .wl-hdr {
-  padding: 4px 6px;
-  background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border-color);
+  padding: 5px 8px;
+  background: var(--sb-deep);
+  border-bottom: 1px solid var(--sb-border);
   font-weight: 600;
   font-size: 11px;
+  color: var(--sb-muted);
 }
 .wl-list {
   flex: 1;
@@ -56,32 +59,34 @@ function close(tabId: string) {
   display: flex;
   align-items: center;
   gap: 6px;
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border-color);
+  padding: 5px 8px;
+  border-bottom: 1px solid var(--sb-border);
   cursor: pointer;
 }
 .wl-row:hover {
-  background: var(--bg-subtle);
+  background: var(--sb-hover);
 }
 .wl-row.active {
-  background: var(--bg-selected);
+  background: var(--sb-selected);
+  color: #FFFFFF;
 }
 .dot {
   width: 7px;
   height: 7px;
   border-radius: 50%;
+  flex-shrink: 0;
 }
 .st-connected {
-  background: #2e7d32;
+  background: var(--accent-lime);
 }
 .st-disconnected {
-  background: #c62828;
+  background: var(--danger);
 }
 .st-reconnecting {
-  background: #b26a00;
+  background: var(--env-qas-fg);
 }
 .st-none {
-  background: #9aa4b2;
+  background: #8CA3A8;
 }
 .wl-info {
   flex: 1;
@@ -96,18 +101,26 @@ function close(tabId: string) {
 }
 .wl-sub {
   font-size: 10px;
-  color: var(--text-muted);
+  color: var(--sb-muted);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.wl-row.active .wl-sub {
+  color: #DCE9EE;
+}
 .dirty {
-  color: var(--danger);
+  color: #FF8A8A;
 }
 .wl-close {
-  height: 16px;
-  padding: 0 4px;
+  height: 18px;
+  padding: 0 5px;
   border: none;
   background: transparent;
+  color: var(--sb-muted);
+}
+.wl-close:hover {
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.1);
 }
 </style>

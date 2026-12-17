@@ -10,6 +10,7 @@ import {
   type QueryResultSet
 } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
+import { useToastStore } from './toastStore'
 
 export interface TestTabRuntime {
   tabId: string
@@ -43,6 +44,7 @@ export interface PlanTabRuntime {
 
 export const useTestStore = defineStore('test', () => {
   const connStore = useConnectionStore()
+  const toast = useToastStore()
   const testMap = reactive<Record<string, TestTabRuntime>>({})
   const planMap = reactive<Record<string, PlanTabRuntime>>({})
 
@@ -192,8 +194,14 @@ export const useTestStore = defineStore('test', () => {
       if (tabObj?.session) {
         tabObj.session.dirtyTx = resp.dirtyTx
       }
+      if (resp.error) {
+        toast.error(resp.error.slice(0, 140))
+      } else {
+        toast.success(`Test completed (${resp.elapsedMs} ms)`)
+      }
     } catch (e) {
       st.errorText = e instanceof Error ? e.message : String(e)
+      toast.error(st.errorText)
     } finally {
       st.running = false
     }
@@ -249,6 +257,7 @@ export const useTestStore = defineStore('test', () => {
     if (!st.plan) return
     await azurApi.savePlanSnapshot(name, st.sqlText, st.plan)
     await loadSnapshots(tabId)
+    toast.success(`Explain Plan snapshot "${name}" saved.`)
   }
 
   async function deletePlanSnapshot(tabId: string, id: number) {

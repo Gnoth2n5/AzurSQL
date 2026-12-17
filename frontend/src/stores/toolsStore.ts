@@ -19,6 +19,7 @@ import { useConnectionStore } from './connectionStore'
 import { useWorkspaceStore } from './workspaceStore'
 import { useProgramStore } from './programStore'
 import { useTestStore } from './testStore'
+import { useToastStore } from './toastStore'
 
 export interface SearchTabRuntime {
   tabId: string
@@ -61,6 +62,7 @@ export interface MonitorTabRuntime {
 
 export const useToolsStore = defineStore('tools', () => {
   const connStore = useConnectionStore()
+  const toast = useToastStore()
 
   const searchMap = reactive<Record<string, SearchTabRuntime>>({})
   const monitorMap = reactive<Record<string, MonitorTabRuntime>>({})
@@ -269,6 +271,7 @@ export const useToolsStore = defineStore('tools', () => {
       updatedAt: ''
     })
     searchPresets.value = await azurApi.listSearchPresets()
+    toast.success(`Search preset "${name}" saved.`)
   }
 
   function applySearchPreset(tabId: string, p: SearchPreset) {
@@ -286,6 +289,7 @@ export const useToolsStore = defineStore('tools', () => {
   async function deleteSearchPreset(id: number) {
     await azurApi.deleteSearchPreset(id)
     searchPresets.value = await azurApi.listSearchPresets()
+    toast.success(`Search preset "${name}" saved.`)
   }
 
   async function refreshMonitor(tabId: string) {
@@ -310,6 +314,7 @@ export const useToolsStore = defineStore('tools', () => {
   async function killOracleSession(tabId: string, sid: number, serial: number, immediate: boolean) {
     await azurApi.killOracleSession(tabId, sid, serial, immediate)
     await refreshMonitor(tabId)
+    toast.success(`Session SID ${sid} killed.`)
   }
 
   // --- History (Ctrl+E) & Snippets ---
@@ -533,6 +538,7 @@ export const useToolsStore = defineStore('tools', () => {
       updatedAt: ''
     })
     workspaces.value = await azurApi.listWorkspaces()
+    toast.success(`Workspace "${name}" saved.`)
   }
 
   async function loadSavedWorkspace(w: WorkspaceRecord) {
@@ -542,8 +548,9 @@ export const useToolsStore = defineStore('tools', () => {
         await applyRecoveredTabs(parsed.tabs)
       }
       workspaceModalOpen.value = false
+      toast.success(`Loaded workspace "${w.name}".`)
     } catch {
-      // ignore
+      toast.error(`Failed to load workspace "${w.name}".`)
     }
   }
 

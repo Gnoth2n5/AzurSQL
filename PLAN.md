@@ -238,6 +238,50 @@ Mỗi **Goal** có đầu ra chạy thật (`AzurSQL.exe`) và tiêu chí nghi�
 
 ---
 
+### GOAL 7: Nâng Cấp UI/UX Chuẩn PL/SQL Dev 14, Bảng Màu Azur Teal & Responsive Polish (`v1.1.0`)
+**Đầu ra độc lập (Definition of Done):** Loại bỏ hoàn toàn tình trạng chói trắng-trên-trắng, gãy chữ/vỡ layout trên thanh navbar khi cửa sổ hẹp, và tái cấu trúc thanh điều hướng thành Menu Bar + Action Toolbar chuẩn PL/SQL Developer 14 với bảng màu `#11769C` (Primary), `#1F3033` (Sidebar/Chrome tối), `#8CC63E` (Accent), `#F0F2F5` (Background), `#FFFFFF` (Surface).
+
+- [x] **Milestone 7.1: Azur Teal Palette & Anti-Glare Theme System**
+  - [x] **Phase 7.1.1 — Color System & Global Controls:** Chuẩn hóa biến CSS trong `theme.css` theo bộ `#11769C` / `#1F3033` / `#8CC63E` / `#F0F2F5` / `#FFFFFF` + Dark-Teal Night mode; khắc phục lỗi wrap/cắt chữ trên `button`/`input`/`select` bằng `inline-flex` + `white-space: nowrap`.
+  - [x] **Phase 7.1.2 — Monaco Syntax & Surface Harmony:** Đồng bộ theme Monaco `azursql-classic` & `azursql-night` (màu từ khóa `#11769C`, chuỗi `#4D7C17`, highlight dòng dịu mắt).
+- [x] **Milestone 7.2: Two-Tier Top Shell & Dark Slate Teal Sidebar (`#1F3033`)**
+  - [x] **Phase 7.2.1 — Menu Bar + Compact Action Toolbar (`TopNavigation.vue`):** Tách thanh trên rối thành 2 tầng chuẩn PL/SQL Developer 14: Menu Bar (`File | Session | Tools | Configure`) trên nền `#1F3033` + Compact Action Toolbar (~10 nút chính kèm icon SVG, tự ẩn nhãn phụ ở `@media (max-width: 1120px)`).
+  - [x] **Phase 7.2.2 — Dark Slate Sidebar & Collapsible Toggle:** Phủ nền `#1F3033` cho `ObjectBrowser`, `ConnectionTree`, `WindowList` và Status Bar, gắn gạch chân/chấm `#8CC63E` và phím tắt `Ctrl+B` thu/mở sidebar.
+- [x] **Milestone 7.3: SVG Mini-Toolbars, Responsive Layout & Release `v1.1.0`**
+  - [x] **Phase 7.3.1 — Window Mini-Toolbar & Tab Strip Polish:** Thay ký tự đơn (`A/O/P/C/R`) trên `SqlWindow` & `TestWindow` bằng SVG icons sắc nét, cho phép cuộn ngang gọn gàng trên Tab Strip và Result Tabs, rà soát responsive mọi sub-window.
+  - [x] **Phase 7.3.2 — Build Portable `v1.1.0` & Verification:** Nâng version `1.1.0`, chạy `go test -race`, `pnpm typecheck && pnpm build`, đóng gói `AzurSQL-win64-portable/` và cập nhật `walkthrough.md`.
+
+---
+
+### GOAL 8: Tự Động Dò `tnsnames.ora` (Native File Picker) & Tối Giản Cấu Trúc Giao Diện Chuẩn PL/SQL Developer 14 (`v1.2.0`)
+**Đầu ra độc lập (Definition of Done):** Loại bỏ hoàn toàn việc phải gõ tay đường dẫn `tnsnames.ora` (tự động quét sâu `%TNS_ADMIN%`, `%ORACLE_HOME%`, `%PATH%`, thư mục Oracle/Instant Client trên Windows + nút Browse native), và tinh gọn triệt để cấu trúc giao diện theo đúng PL/SQL Developer 14 (loại bỏ các thanh thừa, trả lại 100% chiều rộng cho Editor).
+
+- [x] **Milestone 8.1: Smart TNS Auto-Discovery & Native File Dialog**
+  - [x] **Phase 8.1.1 — Deep TNS Discovery (`internal/oracle/tns/parser.go`):** Mở rộng quét qua `%PATH%` (`dir`, `dir/network/admin`, `../network/admin`) và các thư mục cài Oracle / Instant Client phổ biến trên Windows (`C:\oracle`, `D:\oracle`, `C:\app`, `C:\instantclient*`, `D:\App`).
+  - [x] **Phase 8.1.2 — Native `Browse tnsnames.ora...` (`ConnectionAPI` + UI):** Bổ sung `ChooseTNSFile()` (Wails `OpenFileDialog`) và `AutoDetectTNS()`, gắn nút Browse & Auto-Detect ngay trong `LogonModal` và `SettingsModal`, xóa bỏ hộp nhập tay path ở đáy `ConnectionTree`.
+- [x] **Milestone 8.2: Structural Streamlining (Loại Bỏ Khối Thừa Theo PL/SQL Dev 14)**
+  - [x] **Phase 8.2.1 — 2-Tab Sidebar & Clean Tab Strip (`App.vue`, `TopNavigation.vue`):** Sidebar trái chỉ giữ đúng 2 tab `Connections | Objects`; xóa bỏ hoàn toàn thanh phụ `Tab Connection:` phía trên Editor, thay bằng Connection Pill + nút danh sách cửa sổ `▾` nằm gọn ngay góc phải Tab Strip; đưa `Session Mode` vào menu `Session` + `SettingsModal` và thêm nút thu/mở Action Toolbar (`^`/`v`).
+  - [x] **Phase 8.2.2 — Full-Width Editors & Data Grid Polish:** Loại bỏ cột mini-toolbar dọc dư thừa ở `SqlWindow`, `TestWindow`, `ProgramWindow` để Editor rộng 100%; chuyển toggle `Auto-Select`/`DBMS_OUTPUT`/`Outline`/`Save` lên thanh header/tab sẵn có; thêm zebra striping, con trỏ dòng `▸` và menu `Export ▾` gọn trên `VirtualDataGrid`.
+- [x] **Milestone 8.3: Release `v1.2.0` & Verification**
+  - [x] **Phase 8.3.1 — Build & Test Gates:** Chạy `go test -race ./internal/...`, `pnpm typecheck && pnpm build`, đóng gói `AzurSQL-win64-portable/` bản `v1.2.0`, cập nhật `PLAN.md` và `walkthrough.md`.
+
+---
+
+### GOAL 9: Sửa Lỗi `F8`, Data Grid Chuẩn PL/SQL Developer 14 (Icons, Chọn Cả Dòng/Cột, Chuột Phải, Tìm Cột) & Toast Thông Báo (`v1.3.0`)
+**Đầu ra độc lập (Definition of Done):** Phím `F8` chạy ổn định trên mọi tab (không bị Monaco `gotoError` chiếm hoặc sai snapshot), Data Grid có toolbar icon gọn chuẩn PL/SQL Developer 14, hỗ trợ chọn cả dòng/cột/vùng/tất cả, menu chuột phải đầy đủ, thanh tìm kiếm cột (`Find column...` nhảy & lọc cột) bên cạnh lọc dữ liệu, và hệ thống Toast thông báo kết quả mọi thao tác.
+
+- [x] **Milestone 9.1: Fix `F8` Execution & Global Action Feedback (Toast)**
+  - [x] **Phase 9.1.1 — Fix `F8` Keybinding Hijack & Selection Sync (`MonacoSqlEditor.vue`, `App.vue`, `SqlWindow.vue`, `workspaceStore.ts`):** Gỡ bỏ `editor.addCommand(F8/F5/Shift+Esc/Ctrl+S)` khỏi Monaco; bắt phím nóng `F8`/`F5`/`Shift+Esc`/`F10`/`Shift+F10` ở capture phase của `window` (có guard modal); đăng ký snapshot provider theo `tabId` để cả `F8` lẫn nút Execute luôn lấy đúng `sqlText`, vùng chọn và vị trí con trỏ mới nhất.
+  - [x] **Phase 9.1.2 — Global Toast Notification System (`toastStore.ts`, `ToastHost.vue`):** Tạo hệ thống thông báo nổi góc dưới-phải (`success`/`info`/`warn`/`error`), gắn phản hồi rõ ràng cho Execute DML/DDL/PLSQL/Test, Commit/Rollback, Connect/Switch/Reconnect, TNS Browse/Auto-Detect, Copy/Export/Post/Paste, Preferences, Save File, Compile và Workspace.
+- [x] **Milestone 9.2: PL/SQL Developer 14 Data Grid Upgrade (`VirtualDataGrid.vue`)**
+  - [x] **Phase 9.2.1 — Icon-Only Grid Toolbar:** Chuyển `Next 100`, `Fetch All`, `Copy`, `Copy+Hdr`, `Edit Lock`, `+ Row`, `- Row`, `Post`, `Export ▾` sang nút icon SVG `24×22px` sắc nét có tooltip & phím tắt.
+  - [x] **Phase 9.2.2 — Full Row / Column / Range Selection & Right-Click Context Menu:** Click cột `#` chọn cả dòng (`Shift`/`Ctrl`/kéo), click header cột chọn cả cột, click `#` góc trên-trái hoặc `Ctrl+A` chọn toàn bộ, kéo chuột chọn vùng ô; thêm menu chuột phải chuẩn PL/SQL Dev 14 (`Copy`, `Copy with Header`, `Copy Header`, `Copy as Expression List`, `Copy as SQL INSERT`, `Paste`, `Select All`, `Select Row`, `Open Cell Viewer`, `Column Totals`, `Fetch Next Page`, `Fetch Last Page`, `Export Results`).
+  - [x] **Phase 9.2.3 — Column Search Bar (Jump + Filter Columns):** Bổ sung ô `Find column...` cạnh `Filter rows...` kèm dropdown cột khớp, `Enter`/`Shift+Enter` cuộn ngang nhảy thẳng tới cột và highlight header, cùng nút funnel lọc chỉ hiện các cột khớp.
+- [x] **Milestone 9.3: Release `v1.3.0` & Verification**
+  - [x] **Phase 9.3.1 — Build, Race Tests & Portable Packaging:** Chạy `go test -timeout 60s -race -count=1 ./internal/...`, `pnpm typecheck && pnpm build`, `make package-win` đóng gói `v1.3.0`, cập nhật `PLAN.md` và `walkthrough.md`.
+
+---
+
 ## 4. Kế Hoạch Kiểm Thử & Cổng Nghiệm Thu (Verification Plan)
 
 ### Automated Tests (chạy ngay trong WSL2 sau mỗi Milestone)
@@ -279,3 +323,6 @@ make build-win && file build/bin/AzurSQL.exe
 | **Goal 4** | Test Window, Bind Grid, `SYS_REFCURSOR`, `DBMS_OUTPUT`, Explain Plan `F5` | `Done` | Đã pass `go test -race`, `pnpm typecheck/build`, `make build-win` & live `TestLiveOracle_G04_*` trên `dev-oracle` |
 | **Goal 5** | Parallel Quick Search, Session Monitor/Locks, Auto-Recovery, FTS5 History | `Done` | Đã pass `go test -race`, `pnpm typecheck/build`, `make build-win` & live `TestLiveOracle_G05_*` trên `dev-oracle` |
 | **Goal 6** | Themes, Soak/Network-Drop Test, `pprof` Memory Check, Portable Release | `Done` | `AzurSQL-win64-portable/` (`39,091,200` bytes), 15/15 live tests & soak tests PASS; kèm `walkthrough.md` |
+| **Goal 7** | UI/UX Overhaul (PL/SQL Dev 14 Two-Tier Bar, Azur Teal Palette `#11769C`/`#1F3033`/`#8CC63E`, Responsive) | `Done` | Bản phát hành `v1.1.0` (`39,110,656` bytes), `go test -race` + `vue-tsc` + `vite build` PASS |
+| **Goal 8** | Smart TNS Auto-Discovery (`PATH`/Native Browse) & PL/SQL Dev 14 Structural Streamlining | `Done` | Bỏ nhập tay path TNS, xóa các thanh dư thừa, nâng lên `v1.2.0` |
+| **Goal 9** | Fix `F8`, Data Grid Icons/Row-Select/Right-Click/Column-Search & Global Toast | `Done` | Bản phát hành `v1.3.0` (`39,160,320` bytes), `go test -race` + `vue-tsc` + `vite build` PASS |

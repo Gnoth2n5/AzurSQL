@@ -2,6 +2,14 @@ import { defineStore } from 'pinia'
 import { reactive, computed } from 'vue'
 import { azurApi, isWailsRuntime, type QueryResultSet } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
+import { useToastStore } from './toastStore'
+
+export interface SqlEditorSnapshot {
+  text: string
+  selectedText: string
+  cursorLine: number
+  cursorCol: number
+}
 
 export interface SqlTabRuntime {
   tabId: string
@@ -21,8 +29,22 @@ export interface SqlTabRuntime {
 
 export const useWorkspaceStore = defineStore('workspace', () => {
   const connStore = useConnectionStore()
+  const toast = useToastStore()
   const stateMap = reactive<Record<string, SqlTabRuntime>>({})
+  const snapshotProviders = new Map<string, () => SqlEditorSnapshot>()
   let eventHooked = false
+
+  function registerSnapshotProvider(tabId: string, fn: () => SqlEditorSnapshot) {
+    snapshotProviders.set(tabId, fn)
+  }
+
+  function unregisterSnapshotProvider(tabId: string) {
+    snapshotProviders.delete(tabId)
+  }
+
+  function getTabSelectedText(tabId: string): string {
+    return snapshotProviders.get(tabId)?.().selectedText ?? ''
+  }
 
   function ensureTabState(tabId: string): SqlTabRuntime {
     if (!stateMap[tabId]) {
@@ -62,10 +84,28 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   const activeState = computed(() => ensureTabState(connStore.activeTabId))
 
-  async function executeTab(tabId: string, selectedText = '') {
+  async function executeTab(tabId: string, selectedTextOverride?: string) {
     hookProgressEvents()
     const st = ensureTabState(tabId)
     if (st.running) return
+
+    const tabObj = connStore.tabs.find((t) => t.tabId === tabId)
+    if (isWailsRuntime() && (!tabObj?.session || tabObj.session.status !== 'connected')) {
+      const msg = 'Tab is not connected — select a connection first.'
+      st.errorText = msg
+      st.activeResultIdx = -1
+      toast.warn(msg)
+      return
+    }
+
+    const snap = snapshotProviders.get(tabId)?.()
+    if (snap) {
+      st.sqlText = snap.text
+      st.cursorLine = snap.cursorLine
+      st.cursorCol = snap.cursorCol
+    }
+    const selectedText = selectedTextOverride !== undefined ? selectedTextOverride : (snap?.selectedText ?? '')
+
     st.running = true
     st.errorText = ''
     st.progressCount = 0
@@ -91,9 +131,31 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       if (activeTabObj?.session) {
         activeTabObj.session.dirtyTx = resp.dirtyTx
       }
+
+      const firstErr = resp.results.find((r) => Boolean(r.error))
+      if (firstErr?.error) {
+        toast.error(firstErr.error.slice(0, 140))
+      } else if (resp.results.length > 0) {
+        const nonQuery = resp.results.filter((r) => !r.columns || r.columns.length === 0)
+        if (nonQuery.length === resp.results.length) {
+          const msg = nonQuery.map((r) => r.message).filter(Boolean).join('; ') || 'Statement executed'
+          toast.success(`${msg} (${resp.totalElapsedMs} ms)`)
+        } else if (firstGrid >= 0) {
+          const rs = resp.results[firstGrid]
+          if ((rs?.rows?.length ?? 0) === 0) {
+            toast.info(`Query returned 0 rows (${resp.totalElapsedMs} ms)`)
+          } else {
+            toast.success(
+              `Returned ${rs.rows.length}${rs.hasMore ? '+' : ''} rows (${resp.totalElapsedMs} ms)`
+            )
+          }
+        }
+      }
     } catch (e) {
-      st.errorText = e instanceof Error ? e.message : String(e)
+      const msg = e instanceof Error ? e.message : String(e)
+      st.errorText = msg
       st.activeResultIdx = -1
+      toast.error(msg)
     } finally {
       st.running = false
     }
@@ -102,17 +164,23 @@ export const useWorkspaceStore = defineStore('workspace', () => {
   async function cancelTab(tabId: string) {
     if (!isWailsRuntime()) return
     await azurApi.cancelTab(tabId)
+    toast.info('Cancellation requested.')
   }
 
   async function fetchNext(tabId: string, resultIdx: number, pageSize = 100) {
     const st = ensureTabState(tabId)
     const rs = st.results[resultIdx]
     if (!rs || !rs.hasMore) return
-    const page = await azurApi.fetchNextPage(rs.resultId, pageSize)
-    rs.rows.push(...page.rows)
-    rs.hasMore = page.hasMore
-    rs.totalFetched = page.totalFetched
-    rs.elapsedMs += page.elapsedMs
+    try {
+      const page = await azurApi.fetchNextPage(rs.resultId, pageSize)
+      rs.rows.push(...page.rows)
+      rs.hasMore = page.hasMore
+      rs.totalFetched = page.totalFetched
+      rs.elapsedMs += page.elapsedMs
+      toast.info(`Fetched +${page.rows.length} row(s) (total ${rs.rows.length})`)
+    } catch (e) {
+      toast.error('Fetch failed: ' + (e instanceof Error ? e.message : String(e)))
+    }
   }
 
   async function fetchAll(tabId: string, resultIdx: number) {
@@ -127,6 +195,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       rs.hasMore = page.hasMore
       rs.totalFetched = page.totalFetched
       rs.elapsedMs += page.elapsedMs
+      toast.success(`Fetched all loaded rows (+${page.rows.length}, total ${rs.rows.length})`)
+    } catch (e) {
+      toast.error('Fetch All failed: ' + (e instanceof Error ? e.message : String(e)))
     } finally {
       st.running = false
     }
@@ -163,6 +234,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     activeState,
     ensureTabState,
     removeTabState,
+    registerSnapshotProvider,
+    unregisterSnapshotProvider,
+    getTabSelectedText,
     executeTab,
     cancelTab,
     fetchNext,

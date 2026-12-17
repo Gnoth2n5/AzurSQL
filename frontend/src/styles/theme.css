@@ -1,22 +1,35 @@
 :root,
 [data-theme='classic'] {
-  --bg-chrome: #f5f6f8;
-  --bg-surface: #ffffff;
-  --bg-subtle: #eceff4;
-  --bg-selected: #dce8f7;
-  --border-color: #c8cdd5;
-  --text-primary: #1e242b;
-  --text-muted: #5c6672;
-  --accent: #1f6feb;
-  --accent-text: #ffffff;
-  --danger: #c62828;
+  --bg-chrome: #F0F2F5;
+  --bg-surface: #FFFFFF;
+  --bg-subtle: #E4E8EE;
+  --bg-selected: #D9EDF4;
+  --bg-subbar: #F7F9FB;
+  --border-color: #D0D7DE;
+  --text-primary: #1F3033;
+  --text-muted: #5F7075;
+  --accent: #11769C;
+  --accent-hover: #0D5F7F;
+  --accent-text: #FFFFFF;
+  --accent-lime: #8CC63E;
+  --danger: #C93B3B;
 
-  --env-dev-fg: #2e7d32;
-  --env-dev-bg: #e8f5e9;
-  --env-qas-fg: #b26a00;
-  --env-qas-bg: #fff4e0;
-  --env-prd-fg: #c62828;
-  --env-prd-bg: #fdecea;
+  /* Dark Slate Teal Chrome (Menu Bar, Left Sidebar, Status Bar) */
+  --sb-bg: #1F3033;
+  --sb-deep: #172427;
+  --sb-hover: #2A4044;
+  --sb-selected: #11769C;
+  --sb-border: #2E4549;
+  --sb-text: #DAE5E8;
+  --sb-muted: #8CA3A8;
+
+  /* Environment Safety Stripes */
+  --env-dev-fg: #5E8F22;
+  --env-dev-bg: #EEF7E2;
+  --env-qas-fg: #B86B00;
+  --env-qas-bg: #FFF4E0;
+  --env-prd-fg: #C93B3B;
+  --env-prd-bg: #FDECEC;
 
   --editor-font: Consolas, "Cascadia Mono", "Courier New", monospace;
   --editor-font-size: 12px;
@@ -24,23 +37,34 @@
 }
 
 [data-theme='night'] {
-  --bg-chrome: #1c1f24;
-  --bg-surface: #14171a;
-  --bg-subtle: #252a31;
-  --bg-selected: #2a394a;
-  --border-color: #323842;
-  --text-primary: #d8dde6;
-  --text-muted: #8b949e;
-  --accent: #4c8bf5;
-  --accent-text: #ffffff;
-  --danger: #e05252;
+  --bg-chrome: #1B282B;
+  --bg-surface: #152023;
+  --bg-subtle: #233337;
+  --bg-selected: #1E4452;
+  --bg-subbar: #192528;
+  --border-color: #2E4247;
+  --text-primary: #DCE4E7;
+  --text-muted: #899EA4;
+  --accent: #2B9AC4;
+  --accent-hover: #1E7CA0;
+  --accent-text: #FFFFFF;
+  --accent-lime: #8CC63E;
+  --danger: #E05A5A;
 
-  --env-dev-fg: #6abf69;
-  --env-dev-bg: #1b2d1c;
-  --env-qas-fg: #e6a23c;
+  --sb-bg: #141F22;
+  --sb-deep: #0F1719;
+  --sb-hover: #213236;
+  --sb-selected: #1A5C75;
+  --sb-border: #26393E;
+  --sb-text: #D7E1E4;
+  --sb-muted: #7F969C;
+
+  --env-dev-fg: #8CC63E;
+  --env-dev-bg: #1D2E16;
+  --env-qas-fg: #E6A23C;
   --env-qas-bg: #312615;
-  --env-prd-fg: #f06c6c;
-  --env-prd-bg: #341a1a;
+  --env-prd-fg: #F06C6C;
+  --env-prd-bg: #341A1A;
 }
 
 ::-webkit-scrollbar {
@@ -52,7 +76,7 @@
 }
 ::-webkit-scrollbar-thumb {
   background: var(--border-color);
-  border-radius: 2px;
+  border-radius: 3px;
 }
 ::-webkit-scrollbar-thumb:hover {
   background: var(--text-muted);
@@ -85,20 +109,29 @@ input,
 select {
   font-family: "Segoe UI", Tahoma, Arial, sans-serif;
   font-size: 11px;
-  border-radius: 2px;
+  border-radius: 3px;
   border: 1px solid var(--border-color);
   background: var(--bg-surface);
   color: var(--text-primary);
 }
 
 button {
-  padding: 2px 7px;
-  height: 22px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  padding: 0 8px;
+  height: 24px;
+  line-height: 1;
+  white-space: nowrap;
+  flex-shrink: 0;
   cursor: pointer;
+  transition: background 0.12s ease, border-color 0.12s ease;
 }
 
 button:hover:not(:disabled) {
   background: var(--bg-subtle);
+  border-color: var(--accent);
 }
 
 button:disabled {
@@ -113,7 +146,8 @@ button.primary {
 }
 
 button.primary:hover:not(:disabled) {
-  filter: brightness(0.95);
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 
 button.danger {
@@ -122,8 +156,9 @@ button.danger {
 
 input,
 select {
-  height: 22px;
-  padding: 1px 5px;
+  height: 24px;
+  padding: 2px 6px;
+  line-height: 1.2;
 }
 
 input:focus,
@@ -133,13 +168,17 @@ select:focus {
 }
 
 .env-badge {
-  display: inline-block;
+  display: inline-flex;
+  align-items: center;
   font-size: 10px;
-  font-weight: 600;
-  padding: 0 4px;
-  line-height: 15px;
+  font-weight: 700;
+  padding: 0 5px;
+  height: 16px;
+  line-height: 1;
   border-radius: 2px;
   border: 1px solid currentColor;
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .env-DEV {

@@ -2,10 +2,16 @@
 import { ref, computed } from 'vue'
 import { azurApi, type ConnectionProfile } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
+import { useToastStore } from '../../stores/toastStore'
 
 const store = useConnectionStore()
+const toast = useToastStore()
 const filter = ref('')
-const tnsPathInput = ref('')
+const collapsedFolders = ref<Record<number, boolean>>({})
+
+function toggleFolder(id: number) {
+  collapsedFolders.value[id] = !collapsedFolders.value[id]
+}
 
 const filteredConnections = computed(() => {
   const q = filter.value.trim().toLowerCase()
@@ -28,11 +34,13 @@ async function handleNewFolder() {
   if (!name?.trim()) return
   await azurApi.saveFolder({ id: 0, name: name.trim(), sortOrder: store.folders.length })
   await store.refreshCatalog()
+  toast.success(`Folder "${name.trim()}" created.`)
 }
 
 async function handleDeleteFolder(id: number) {
   await azurApi.deleteFolder(id)
   await store.refreshCatalog()
+  toast.info('Folder deleted.')
 }
 
 async function handleConnectProfile(p: ConnectionProfile) {
@@ -50,16 +58,7 @@ async function handleConnectProfile(p: ConnectionProfile) {
 async function handleDeleteProfile(id: number) {
   await azurApi.deleteConnection(id)
   await store.refreshCatalog()
-}
-
-async function handleLoadTNS() {
-  const p = tnsPathInput.value.trim() || store.tnsDiscovery.activeFile
-  if (!p) return
-  try {
-    await store.reloadTNS(p)
-  } catch (e) {
-    store.lastBannerError = e instanceof Error ? e.message : String(e)
-  }
+  toast.info('Connection profile deleted.')
 }
 </script>
 
@@ -68,8 +67,17 @@ async function handleLoadTNS() {
     <div class="sb-hdr">
       <span>Connections</span>
       <div class="sb-actions">
-        <button title="New Connection" @click="store.openLogonModal(null)">+</button>
-        <button title="New Folder" @click="handleNewFolder">Fld</button>
+        <button class="sb-icon-btn" title="New Connection" @click="store.openLogonModal(null)">
+          <svg viewBox="0 0 16 16" width="13" height="13">
+            <path d="M8 2.5v11M2.5 8h11" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button class="sb-icon-btn" title="New Folder" @click="handleNewFolder">
+          <svg viewBox="0 0 16 16" width="14" height="14">
+            <path d="M1.8 4a1 1 0 0 1 1-1h3.4l1.2 1.5h5.8a1 1 0 0 1 1 1v7a1 1 0 0 1-1 1H2.8a1 1 0 0 1-1-1z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+            <path d="M8 7.3v3.8M6.1 9.2h3.8" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+          </svg>
+        </button>
       </div>
     </div>
 
@@ -79,52 +87,45 @@ async function handleLoadTNS() {
 
     <div class="sb-tree">
       <div v-for="fld in store.folders" :key="fld.id" class="fld-group">
-        <div class="fld-row">
-          <span class="fld-name">[{{ fld.name }}]</span>
-          <button class="mini-btn" title="Delete folder" @click="handleDeleteFolder(fld.id)">×</button>
+        <div class="fld-row" @click="toggleFolder(fld.id)">
+          <span class="fld-name">{{ collapsedFolders[fld.id] ? '▸' : '▾' }} {{ fld.name }}</span>
+          <button class="mini-btn" title="Delete folder" @click.stop="handleDeleteFolder(fld.id)">×</button>
         </div>
-        <div
-          v-for="c in connectionsInFolder(fld.id)"
-          :key="c.id"
-          class="conn-row nested"
-          @dblclick="handleConnectProfile(c)"
-        >
-          <span class="env-badge" :class="'env-' + c.envTag">{{ c.envTag }}</span>
-          <span class="conn-label" :title="c.username + '@' + (c.tnsAlias || c.host)">
-            {{ c.name }}
-          </span>
-          <button class="mini-btn" title="Edit" @click="store.openLogonModal(c)">E</button>
-          <button class="mini-btn danger" title="Delete" @click="handleDeleteProfile(c.id)">×</button>
-        </div>
+        <template v-if="!collapsedFolders[fld.id]">
+          <div
+            v-for="c in connectionsInFolder(fld.id)"
+            :key="c.id"
+            class="conn-row nested"
+            :class="{ connected: store.activeTab?.session?.profileId === c.id && store.activeTab?.session?.status === 'connected' }"
+            @dblclick="handleConnectProfile(c)"
+          >
+            <span class="env-badge" :class="'env-' + c.envTag">{{ c.envTag }}</span>
+            <span class="conn-label" :title="c.username + '@' + (c.tnsAlias || c.host)">
+              {{ c.name }}
+            </span>
+            <button class="mini-btn" title="Edit" @click.stop="store.openLogonModal(c)">E</button>
+            <button class="mini-btn danger" title="Delete" @click.stop="handleDeleteProfile(c.id)">×</button>
+          </div>
+        </template>
       </div>
 
       <div
         v-for="c in connectionsInFolder(null)"
         :key="c.id"
         class="conn-row"
+        :class="{ connected: store.activeTab?.session?.profileId === c.id && store.activeTab?.session?.status === 'connected' }"
         @dblclick="handleConnectProfile(c)"
       >
         <span class="env-badge" :class="'env-' + c.envTag">{{ c.envTag }}</span>
         <span class="conn-label" :title="c.username + '@' + (c.tnsAlias || c.host)">
           {{ c.name }}
         </span>
-        <button class="mini-btn" title="Edit" @click="store.openLogonModal(c)">E</button>
-        <button class="mini-btn danger" title="Delete" @click="handleDeleteProfile(c.id)">×</button>
+        <button class="mini-btn" title="Edit" @click.stop="store.openLogonModal(c)">E</button>
+        <button class="mini-btn danger" title="Delete" @click.stop="handleDeleteProfile(c.id)">×</button>
       </div>
 
       <div v-if="filteredConnections.length === 0" class="empty-note">
         No saved connections.<br />Click <b>+</b> or <b>Logon</b> to add one.
-      </div>
-    </div>
-
-    <div class="sb-tns">
-      <div class="tns-lbl">tnsnames.ora ({{ store.tnsEntries.length }} aliases)</div>
-      <div class="tns-file mono" :title="store.tnsDiscovery.activeFile">
-        {{ store.tnsDiscovery.activeFile || 'Not found automatically' }}
-      </div>
-      <div class="tns-override">
-        <input v-model="tnsPathInput" placeholder="Custom tnsnames.ora path..." />
-        <button @click="handleLoadTNS">Load</button>
       </div>
     </div>
   </aside>
@@ -134,15 +135,16 @@ async function handleLoadTNS() {
 .sidebar {
   width: 100%;
   height: 100%;
-  background: var(--bg-surface);
+  background: var(--sb-bg);
+  color: var(--sb-text);
   display: flex;
   flex-direction: column;
 }
 .sb-hdr {
-  height: 26px;
-  padding: 0 6px;
-  background: var(--bg-chrome);
-  border-bottom: 1px solid var(--border-color);
+  height: 28px;
+  padding: 0 8px;
+  background: var(--sb-deep);
+  border-bottom: 1px solid var(--sb-border);
   display: flex;
   align-items: center;
   justify-content: space-between;
@@ -150,19 +152,33 @@ async function handleLoadTNS() {
 }
 .sb-actions {
   display: flex;
+  align-items: center;
   gap: 3px;
 }
-.sb-actions button {
-  height: 18px;
-  padding: 0 5px;
-  font-size: 10px;
+.sb-icon-btn {
+  height: 20px;
+  width: 22px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--sb-bg);
+  color: var(--sb-text);
+  border-color: var(--sb-border);
+}
+.sb-icon-btn:hover {
+  background: var(--sb-hover);
+  border-color: var(--accent-lime);
 }
 .sb-filter {
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border-color);
+  padding: 5px 6px;
+  border-bottom: 1px solid var(--sb-border);
 }
 .sb-filter input {
   width: 100%;
+  background: var(--sb-deep);
+  color: var(--sb-text);
+  border-color: var(--sb-border);
 }
 .sb-tree {
   flex: 1;
@@ -173,23 +189,31 @@ async function handleLoadTNS() {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding: 2px 6px;
+  padding: 4px 8px;
   font-weight: 600;
-  color: var(--text-muted);
-  background: var(--bg-subtle);
+  color: var(--sb-muted);
+  background: var(--sb-deep);
+  cursor: pointer;
+}
+.fld-row:hover {
+  color: var(--sb-text);
 }
 .conn-row {
   display: flex;
   align-items: center;
-  gap: 5px;
-  padding: 3px 6px;
+  gap: 6px;
+  padding: 4px 8px;
   cursor: pointer;
 }
 .conn-row.nested {
-  padding-left: 14px;
+  padding-left: 16px;
 }
 .conn-row:hover {
-  background: var(--bg-selected);
+  background: var(--sb-hover);
+}
+.conn-row.connected {
+  background: var(--sb-selected);
+  color: #FFFFFF;
 }
 .conn-label {
   flex: 1;
@@ -198,40 +222,26 @@ async function handleLoadTNS() {
   white-space: nowrap;
 }
 .mini-btn {
-  height: 16px;
-  padding: 0 4px;
+  height: 18px;
+  padding: 0 5px;
   font-size: 10px;
-  opacity: 0.7;
+  background: transparent;
+  color: var(--sb-muted);
+  border-color: var(--sb-border);
+  opacity: 0.75;
+}
+.conn-row:hover .mini-btn,
+.fld-row:hover .mini-btn {
+  opacity: 1;
+}
+.mini-btn:hover {
+  background: var(--sb-hover);
+  color: #FFFFFF;
 }
 .empty-note {
-  padding: 12px 10px;
-  color: var(--text-muted);
+  padding: 14px 10px;
+  color: var(--sb-muted);
   text-align: center;
   line-height: 1.5;
-}
-.sb-tns {
-  border-top: 1px solid var(--border-color);
-  padding: 5px 6px;
-  background: var(--bg-chrome);
-}
-.tns-lbl {
-  font-size: 10px;
-  font-weight: 600;
-  color: var(--text-muted);
-}
-.tns-file {
-  font-size: 10px;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  margin: 2px 0 4px;
-}
-.tns-override {
-  display: flex;
-  gap: 3px;
-}
-.tns-override input {
-  flex: 1;
-  min-width: 0;
 }
 </style>

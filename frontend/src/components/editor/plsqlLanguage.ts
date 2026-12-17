@@ -91,17 +91,20 @@ export function ensurePlsqlLanguageAndThemes() {
     base: 'vs',
     inherit: true,
     rules: [
-      { token: 'keyword', foreground: '0000cc', fontStyle: 'bold' },
-      { token: 'predefined', foreground: '7928a1' },
-      { token: 'string', foreground: 'a31515' },
-      { token: 'comment', foreground: '008000', fontStyle: 'italic' },
-      { token: 'number', foreground: '098658' },
-      { token: 'variable', foreground: 'b26a00' }
+      { token: 'keyword', foreground: '11769C', fontStyle: 'bold' },
+      { token: 'predefined', foreground: '0D5F7F' },
+      { token: 'string', foreground: '4D7C17' },
+      { token: 'comment', foreground: '74898F', fontStyle: 'italic' },
+      { token: 'number', foreground: '0E7A6D' },
+      { token: 'variable', foreground: 'B86B00' }
     ],
     colors: {
-      'editor.background': '#ffffff',
-      'editorLineNumber.foreground': '#7b8491',
-      'editorGutter.background': '#f5f6f8'
+      'editor.background': '#FFFFFF',
+      'editorLineNumber.foreground': '#7C9096',
+      'editorLineNumber.activeForeground': '#11769C',
+      'editorGutter.background': '#F0F2F5',
+      'editor.lineHighlightBackground': '#EEF5F8',
+      'editor.selectionBackground': '#CBE4EE'
     }
   })
 
@@ -109,17 +112,20 @@ export function ensurePlsqlLanguageAndThemes() {
     base: 'vs-dark',
     inherit: true,
     rules: [
-      { token: 'keyword', foreground: '7aa6f8', fontStyle: 'bold' },
-      { token: 'predefined', foreground: 'c59cf8' },
-      { token: 'string', foreground: 'd99b7c' },
-      { token: 'comment', foreground: '759e78', fontStyle: 'italic' },
-      { token: 'number', foreground: '89c999' },
-      { token: 'variable', foreground: 'e6a23c' }
+      { token: 'keyword', foreground: '4FB3D9', fontStyle: 'bold' },
+      { token: 'predefined', foreground: '86C8DF' },
+      { token: 'string', foreground: '9ED359' },
+      { token: 'comment', foreground: '6D878E', fontStyle: 'italic' },
+      { token: 'number', foreground: '72CFC0' },
+      { token: 'variable', foreground: 'E6A23C' }
     ],
     colors: {
-      'editor.background': '#14171a',
-      'editorLineNumber.foreground': '#636d78',
-      'editorGutter.background': '#1c1f24'
+      'editor.background': '#152023',
+      'editorLineNumber.foreground': '#5F777E',
+      'editorLineNumber.activeForeground': '#8CC63E',
+      'editorGutter.background': '#1B282B',
+      'editor.lineHighlightBackground': '#1F3033',
+      'editor.selectionBackground': '#1E4452'
     }
   })
 }

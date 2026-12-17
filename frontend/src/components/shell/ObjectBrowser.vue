@@ -468,35 +468,49 @@ async function ctxDrop(item: ObjectItem) {
   flex-direction: column;
   height: 100%;
   min-height: 0;
+  background: var(--sb-bg);
+  color: var(--sb-text);
 }
 .ob-empty {
-  padding: 14px 10px;
-  color: var(--text-muted);
+  padding: 16px 12px;
+  color: var(--sb-muted);
   text-align: center;
 }
 .ob-controls {
-  padding: 4px 6px;
-  border-bottom: 1px solid var(--border-color);
-  background: var(--bg-chrome);
+  padding: 6px;
+  border-bottom: 1px solid var(--sb-border);
+  background: var(--sb-deep);
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 4px;
 }
 .ob-row {
   display: flex;
-  gap: 3px;
+  gap: 4px;
 }
 .ob-row select,
 .ob-row input {
   flex: 1;
   min-width: 0;
+  background: var(--sb-bg);
+  color: var(--sb-text);
+  border-color: var(--sb-border);
+}
+.ob-row button {
+  background: var(--sb-bg);
+  color: var(--sb-text);
+  border-color: var(--sb-border);
+}
+.ob-row button:hover:not(:disabled) {
+  background: var(--sb-hover);
+  border-color: var(--accent-lime);
 }
 .ob-msg {
-  padding: 3px 6px;
+  padding: 4px 8px;
   font-size: 10px;
-  background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border-color);
-  color: var(--accent);
+  background: var(--sb-deep);
+  border-bottom: 1px solid var(--sb-border);
+  color: var(--accent-lime);
 }
 .ob-tree {
   flex: 1;
@@ -504,31 +518,38 @@ async function ctxDrop(item: ObjectItem) {
   padding: 2px 0;
 }
 .grp-hdr {
-  padding: 3px 6px;
+  padding: 4px 8px;
   font-weight: 600;
+  font-size: 11px;
   cursor: pointer;
-  background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border-color);
+  background: var(--sb-deep);
+  color: var(--sb-text);
+  border-bottom: 1px solid var(--sb-border);
   display: flex;
   justify-content: space-between;
+}
+.grp-hdr:hover {
+  background: var(--sb-hover);
 }
 .obj-row {
   display: flex;
   align-items: center;
-  padding: 2px 6px;
+  padding: 3px 6px;
   cursor: pointer;
   font-size: 11px;
+  color: var(--sb-text);
 }
 .obj-row:hover {
-  background: var(--bg-selected);
+  background: var(--sb-hover);
 }
 .obj-row.invalid .obj-name {
-  color: var(--danger);
+  color: #F47A7A;
 }
 .exp-btn {
   width: 14px;
   display: inline-block;
   text-align: center;
+  color: var(--accent-lime);
 }
 .exp-spacer {
   width: 14px;
@@ -542,48 +563,53 @@ async function ctxDrop(item: ObjectItem) {
 }
 .sub-block {
   padding-left: 16px;
+  background: rgba(0, 0, 0, 0.14);
 }
 .sub-hdr {
   padding: 2px 4px;
   font-size: 11px;
-  color: var(--text-muted);
+  color: var(--sb-muted);
   cursor: pointer;
 }
 .sub-hdr:hover {
-  background: var(--bg-subtle);
+  background: var(--sb-hover);
+  color: var(--sb-text);
 }
 .leaf-row {
-  padding: 1px 6px 1px 14px;
+  padding: 2px 6px 2px 14px;
   font-size: 10px;
   display: flex;
   gap: 5px;
+  color: var(--sb-text);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .pk-mark {
-  color: var(--env-qas-fg);
+  color: var(--accent-lime);
   font-weight: 700;
 }
 .type-tag {
   font-size: 9px;
-  color: var(--text-muted);
+  color: var(--sb-muted);
   margin-right: 4px;
 }
 .muted {
-  color: var(--text-muted);
+  color: var(--sb-muted);
 }
 .ctx-menu {
   position: fixed;
   z-index: 80;
   background: var(--bg-surface);
+  color: var(--text-primary);
   border: 1px solid var(--border-color);
-  box-shadow: 0 3px 10px rgba(0, 0, 0, 0.2);
-  min-width: 165px;
-  padding: 2px 0;
+  border-radius: 3px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
+  min-width: 175px;
+  padding: 3px 0;
 }
 .ctx-item {
-  padding: 4px 10px;
+  padding: 5px 10px;
   font-size: 11px;
   cursor: pointer;
 }
@@ -601,7 +627,7 @@ async function ctxDrop(item: ObjectItem) {
   position: fixed;
   inset: 0;
   z-index: 95;
-  background: rgba(0, 0, 0, 0.35);
+  background: rgba(0, 0, 0, 0.42);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -610,7 +636,9 @@ async function ctxDrop(item: ObjectItem) {
   width: 440px;
   max-height: 60vh;
   background: var(--bg-surface);
+  color: var(--text-primary);
   border: 1px solid var(--border-color);
+  border-radius: 3px;
   display: flex;
   flex-direction: column;
 }

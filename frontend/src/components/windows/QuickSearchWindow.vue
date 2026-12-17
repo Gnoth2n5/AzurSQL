@@ -311,25 +311,29 @@ const pct = computed(() => {
   border-bottom: 1px solid var(--border-color);
 }
 .res-tabs {
-  height: 24px;
+  height: 26px;
   display: flex;
   align-items: flex-end;
   gap: 2px;
-  padding: 2px 6px 0;
+  padding: 3px 6px 0;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border-color);
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 .res-tab {
-  height: 21px;
-  padding: 0 8px;
+  height: 22px;
+  padding: 0 9px;
   background: var(--bg-subtle);
   border: 1px solid var(--border-color);
   border-bottom: none;
+  border-radius: 3px 3px 0 0;
   font-size: 11px;
 }
 .res-tab.active {
   background: var(--bg-surface);
   font-weight: 600;
+  border-top: 2px solid var(--accent);
 }
 .qs-body {
   flex: 1;

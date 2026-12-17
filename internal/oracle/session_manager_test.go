@@ -19,6 +19,7 @@ type fakeRawSession struct {
 	closed  bool
 	commits int
 	rollbks int
+	blockCh <-chan struct{}
 }
 
 func (f *fakeRawSession) Ping(context.Context) error {
@@ -65,6 +66,9 @@ func (f *fakeRawSession) SessionID(context.Context) (string, error) {
 	return f.sid, nil
 }
 func (f *fakeRawSession) Close() error {
+	if f.blockCh != nil {
+		<-f.blockCh
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.closed = true
@@ -199,4 +203,31 @@ func TestTransactionTrackingAndDisconnectRecovery(t *testing.T) {
 	mgr.Start()
 	time.Sleep(25 * time.Millisecond)
 	mgr.Stop()
+}
+
+func TestStopReturnsPromptlyWhenCloseBlocks(t *testing.T) {
+	unblock := make(chan struct{})
+	defer close(unblock)
+
+	drv := &fakeDriver{}
+	mgr := NewSessionManager(drv, nil)
+	cfg := ConnConfig{ConnType: "tns", TNSAlias: "WVN_QAS", Username: "LMS"}
+	if _, err := mgr.ConnectTab(context.Background(), "tab-hang", 1, "QAS", "QAS", cfg); err != nil {
+		t.Fatal(err)
+	}
+	raw, err := mgr.GetSession("tab-hang")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw.(*fakeRawSession).blockCh = unblock
+
+	start := time.Now()
+	mgr.Stop()
+	elapsed := time.Since(start)
+	if elapsed < 1800*time.Millisecond || elapsed > 3*time.Second {
+		t.Fatalf("expected bounded shutdown near 2s when Close blocks, took %v", elapsed)
+	}
+	if len(mgr.ListTabSessions()) != 0 {
+		t.Fatalf("expected all tab bindings cleared after Stop()")
+	}
 }

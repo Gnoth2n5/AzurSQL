@@ -97,6 +97,8 @@ interface ConnectionAPIBindings {
   SaveSettings(s: AppSettings): Promise<AppSettings>
   DiscoverTNS(customPath: string): Promise<TNSDiscovery>
   ListTNSEntries(filePath: string): Promise<TNSEntry[]>
+  ChooseTNSFile(): Promise<TNSDiscovery>
+  AutoDetectTNS(): Promise<TNSDiscovery>
   ListFolders(): Promise<Folder[]>
   SaveFolder(f: Folder): Promise<Folder>
   DeleteFolder(id: number): Promise<void>
@@ -747,6 +749,8 @@ export const azurApi = {
   saveSettings: (s: AppSettings): Promise<AppSettings> => getConnAPI().SaveSettings(s),
   discoverTNS: (customPath = ''): Promise<TNSDiscovery> => getConnAPI().DiscoverTNS(customPath),
   listTNSEntries: (filePath: string): Promise<TNSEntry[]> => getConnAPI().ListTNSEntries(filePath),
+  chooseTNSFile: (): Promise<TNSDiscovery> => getConnAPI().ChooseTNSFile(),
+  autoDetectTNS: (): Promise<TNSDiscovery> => getConnAPI().AutoDetectTNS(),
   listFolders: (): Promise<Folder[]> => getConnAPI().ListFolders(),
   saveFolder: (f: Folder): Promise<Folder> => getConnAPI().SaveFolder(f),
   deleteFolder: (id: number): Promise<void> => getConnAPI().DeleteFolder(id),

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   azurApi,
   type CellValue,
@@ -9,11 +9,14 @@ import {
   type RowUpdate
 } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
+import { useToastStore } from '../../stores/toastStore'
 import LobModal from './LobModal.vue'
 
 const connStore = useConnectionStore()
+const toast = useToastStore()
 
 const ROW_HEIGHT = 22
+const RN_COL_WIDTH = 44
 
 const props = defineProps<{
   tabId: string
@@ -27,51 +30,80 @@ const emit = defineEmits<{
   (e: 'refreshAfterPost', msg: string): void
 }>()
 
+const gridWrapRef = ref<HTMLElement | null>(null)
 const scrollRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewportH = ref(320)
+
+// Dual Filters: Row Data Filter & Column Search/Filter
 const quickFilter = ref('')
+const colSearchQuery = ref('')
+const filterColsOnly = ref(false)
+const colDropOpen = ref(false)
+const highlightedColOrigIdx = ref<number | null>(null)
+const colMatchCursor = ref(0)
 
-// Resizable column widths
+// Resizable column widths (keyed by original column index)
 const colWidths = reactive<Record<number, number>>({})
-watch(
-  () => props.result.resultId,
-  () => {
-    scrollTop.value = 0
-    if (scrollRef.value) scrollRef.value.scrollTop = 0
-    for (const k of Object.keys(colWidths)) delete colWidths[Number(k)]
-    props.result.columns.forEach((c, idx) => {
-      colWidths[idx] = c.isRowId ? 140 : Math.min(240, Math.max(90, c.name.length * 9 + 24))
-    })
-    resetEditBuffers()
-  },
-  { immediate: true }
-)
-
-function onResizeStart(colIdx: number, e: MouseEvent) {
-  e.preventDefault()
-  const startX = e.clientX
-  const startW = colWidths[colIdx] ?? 120
-  const onMove = (mv: MouseEvent) => {
-    colWidths[colIdx] = Math.max(50, startW + (mv.clientX - startX))
-  }
-  const onUp = () => {
-    window.removeEventListener('mousemove', onMove)
-    window.removeEventListener('mouseup', onUp)
-  }
-  window.addEventListener('mousemove', onMove)
-  window.addEventListener('mouseup', onUp)
-}
 
 // Inline Editing State (ROWID backed)
 const editMode = ref(false)
-const deletedRowIndices = reactive(new Set<number>())
-const editedCells = reactive<Record<string, { text: string; isNull: boolean }>>({}) // key: `${rowIdx}:${colIdx}`
+const deletedRowIndices = reactive(new Set<number>()) // original row indices
+const editedCells = reactive<Record<string, { text: string; isNull: boolean }>>({}) // `${origRowIdx}:${origColIdx}`
 const newRows = ref<{ values: Record<string, string>; nulls: Record<string, boolean> }[]>([])
 const activeEditCell = ref<{ rowIdx: number; colIdx: number } | null>(null)
 const activeEditInput = ref('')
 const editBusy = ref(false)
-const exportMsg = ref('')
+const exportMenuOpen = ref(false)
+
+// Selection State (operating in visible filteredIndices / visibleColumns coordinates)
+type SelectionMode = 'none' | 'cells' | 'rows' | 'cols' | 'all'
+const selectionMode = ref<SelectionMode>('none')
+const selAnchor = ref<{ vr: number; vc: number } | null>(null)
+const selFocus = ref<{ vr: number; vc: number } | null>(null)
+const selectedRowVrs = reactive(new Set<number>())
+const selectedColVcs = reactive(new Set<number>())
+const isDragging = ref<'none' | 'cells' | 'rows'>('none')
+
+// Column Totals banner
+const totalsInfo = ref<{
+  cells: number
+  nonNull: number
+  distinct: number
+  numericCount: number
+  sum: number
+  avg: number
+  min: number
+  max: number
+} | null>(null)
+
+// Right-Click Context Menu State
+const ctxMenu = reactive<{
+  open: boolean
+  x: number
+  y: number
+  exportSubOpen: boolean
+  flipSubLeft: boolean
+  targetVr: number
+  targetVc: number
+}>({
+  open: false,
+  x: 0,
+  y: 0,
+  exportSubOpen: false,
+  flipSubLeft: false,
+  targetVr: -1,
+  targetVc: -1
+})
+
+function resetSelection() {
+  selectionMode.value = 'none'
+  selAnchor.value = null
+  selFocus.value = null
+  selectedRowVrs.clear()
+  selectedColVcs.clear()
+  isDragging.value = 'none'
+}
 
 function resetEditBuffers() {
   editMode.value = false
@@ -81,53 +113,129 @@ function resetEditBuffers() {
   activeEditCell.value = null
 }
 
-const canEdit = computed(() => Boolean(props.result.editable) && props.result.rowIdColIndex >= 0)
-const pendingChangeCount = computed(
-  () => Object.keys(editedCells).length + deletedRowIndices.size + newRows.value.length
+watch(
+  () => props.result.resultId,
+  () => {
+    scrollTop.value = 0
+    if (scrollRef.value) {
+      scrollRef.value.scrollTop = 0
+      scrollRef.value.scrollLeft = 0
+    }
+    quickFilter.value = ''
+    colSearchQuery.value = ''
+    filterColsOnly.value = false
+    colDropOpen.value = false
+    highlightedColOrigIdx.value = null
+    colMatchCursor.value = 0
+    totalsInfo.value = null
+    ctxMenu.open = false
+    exportMenuOpen.value = false
+    for (const k of Object.keys(colWidths)) delete colWidths[Number(k)]
+    props.result.columns.forEach((c, idx) => {
+      colWidths[idx] = c.isRowId ? 140 : Math.min(240, Math.max(90, c.name.length * 9 + 24))
+    })
+    resetEditBuffers()
+    resetSelection()
+  },
+  { immediate: true }
 )
 
-function toggleEditLock() {
-  if (!canEdit.value) return
-  editMode.value = !editMode.value
-  activeEditCell.value = null
+// Visible columns & Column search matching
+const matchedColOrigIndices = computed(() => {
+  const q = colSearchQuery.value.trim().toLowerCase()
+  if (!q) return []
+  const out: number[] = []
+  props.result.columns.forEach((col, idx) => {
+    if (col.name.toLowerCase().includes(q)) out.push(idx)
+  })
+  return out
+})
+
+const visibleColumns = computed(() => {
+  const all = props.result.columns.map((col, origIdx) => ({ col, origIdx }))
+  const q = colSearchQuery.value.trim().toLowerCase()
+  if (!filterColsOnly.value || !q) return all
+  return all.filter((item) => item.col.name.toLowerCase().includes(q))
+})
+
+const activeColMatchPos = computed(() => {
+  if (matchedColOrigIndices.value.length === 0) return 0
+  if (highlightedColOrigIdx.value !== null) {
+    const idx = matchedColOrigIndices.value.indexOf(highlightedColOrigIdx.value)
+    if (idx >= 0) return idx + 1
+  }
+  return 1
+})
+
+function jumpToColumn(origIdx: number) {
+  const visIdx = visibleColumns.value.findIndex((v) => v.origIdx === origIdx)
+  if (visIdx < 0) return
+  let left = RN_COL_WIDTH
+  for (let i = 0; i < visIdx; i++) {
+    left += colWidths[visibleColumns.value[i].origIdx] ?? 120
+  }
+  if (scrollRef.value) {
+    scrollRef.value.scrollLeft = Math.max(0, left - 48)
+  }
+  highlightedColOrigIdx.value = origIdx
+  const matchPos = matchedColOrigIndices.value.indexOf(origIdx)
+  if (matchPos >= 0) colMatchCursor.value = matchPos
 }
 
-function addNewRow() {
-  if (!editMode.value) return
-  const vals: Record<string, string> = {}
-  const nulls: Record<string, boolean> = {}
-  for (const col of props.result.columns) {
-    if (!col.isRowId) {
-      vals[col.name] = ''
-      nulls[col.name] = true
+function jumpNextColumn(prev = false) {
+  const matches = matchedColOrigIndices.value
+  if (matches.length === 0) {
+    toast.info('No column name matches your search.')
+    return
+  }
+  if (highlightedColOrigIdx.value === null) {
+    colMatchCursor.value = prev ? matches.length - 1 : 0
+  } else {
+    const cur = matches.indexOf(highlightedColOrigIdx.value)
+    const base = cur >= 0 ? cur : colMatchCursor.value
+    colMatchCursor.value = (base + (prev ? matches.length - 1 : 1)) % matches.length
+  }
+  jumpToColumn(matches[colMatchCursor.value])
+  colDropOpen.value = false
+}
+
+watch(colSearchQuery, (val) => {
+  if (!val.trim()) {
+    highlightedColOrigIdx.value = null
+    colMatchCursor.value = 0
+    colDropOpen.value = false
+  } else {
+    const matches = matchedColOrigIndices.value
+    if (matches.length > 0 && (highlightedColOrigIdx.value === null || !matches.includes(highlightedColOrigIdx.value))) {
+      colMatchCursor.value = 0
+      highlightedColOrigIdx.value = matches[0]
     }
   }
-  newRows.value.push({ values: vals, nulls })
-}
-
-// Selection for Copy
-const selAnchor = ref<{ r: number; c: number } | null>(null)
-const selFocus = ref<{ r: number; c: number } | null>(null)
-
-function selectCell(r: number, c: number, shift: boolean) {
-  if (shift && selAnchor.value) {
-    selFocus.value = { r, c }
-  } else {
-    selAnchor.value = { r, c }
-    selFocus.value = { r, c }
+  if (filterColsOnly.value) {
+    resetSelection()
   }
+})
+
+watch(filterColsOnly, () => {
+  resetSelection()
+})
+
+function onResizeStart(origColIdx: number, e: MouseEvent) {
+  e.preventDefault()
+  const startX = e.clientX
+  const startW = colWidths[origColIdx] ?? 120
+  const onMove = (mv: MouseEvent) => {
+    colWidths[origColIdx] = Math.max(50, startW + (mv.clientX - startX))
+  }
+  const onUp = () => {
+    window.removeEventListener('mousemove', onMove)
+    window.removeEventListener('mouseup', onUp)
+  }
+  window.addEventListener('mousemove', onMove)
+  window.addEventListener('mouseup', onUp)
 }
 
-function isCellSelected(r: number, c: number): boolean {
-  if (!selAnchor.value || !selFocus.value) return false
-  const r1 = Math.min(selAnchor.value.r, selFocus.value.r)
-  const r2 = Math.max(selAnchor.value.r, selFocus.value.r)
-  const c1 = Math.min(selAnchor.value.c, selFocus.value.c)
-  const c2 = Math.max(selAnchor.value.c, selFocus.value.c)
-  return r >= r1 && r <= r2 && c >= c1 && c <= c2
-}
-
-// Filtered view mapping to original row indices
+// Filtered rows mapping to original row indices
 const filteredIndices = computed(() => {
   const q = quickFilter.value.trim().toLowerCase()
   const rows = props.result.rows
@@ -143,6 +251,10 @@ const filteredIndices = computed(() => {
     }
   }
   return indices
+})
+
+watch(quickFilter, () => {
+  resetSelection()
 })
 
 const totalVirtualHeight = computed(() => filteredIndices.value.length * ROW_HEIGHT)
@@ -167,14 +279,207 @@ function onScroll() {
   if (!scrollRef.value) return
   scrollTop.value = scrollRef.value.scrollTop
   viewportH.value = scrollRef.value.clientHeight || 320
+  if (ctxMenu.open) ctxMenu.open = false
 }
 
-function getCellDisplay(origRowIdx: number, colIdx: number): { text: string; isNull: boolean; modified: boolean } {
-  const key = `${origRowIdx}:${colIdx}`
+// Selection Helpers
+function focusGrid() {
+  gridWrapRef.value?.focus({ preventScroll: true })
+}
+
+function selectAll() {
+  if (filteredIndices.value.length === 0 || visibleColumns.value.length === 0) return
+  selectionMode.value = 'all'
+  selectedRowVrs.clear()
+  selectedColVcs.clear()
+  selAnchor.value = { vr: 0, vc: 0 }
+  selFocus.value = { vr: filteredIndices.value.length - 1, vc: visibleColumns.value.length - 1 }
+}
+
+function selectSingleRow(vr: number) {
+  selectionMode.value = 'rows'
+  selectedRowVrs.clear()
+  selectedRowVrs.add(vr)
+  selectedColVcs.clear()
+  selAnchor.value = { vr, vc: 0 }
+  selFocus.value = { vr, vc: Math.max(0, visibleColumns.value.length - 1) }
+}
+
+function onRowNumMouseDown(vr: number, e: MouseEvent) {
+  focusGrid()
+  ctxMenu.open = false
+  colDropOpen.value = false
+  if (e.shiftKey && selAnchor.value) {
+    selectionMode.value = 'rows'
+    selectedRowVrs.clear()
+    const lo = Math.min(selAnchor.value.vr, vr)
+    const hi = Math.max(selAnchor.value.vr, vr)
+    for (let r = lo; r <= hi; r++) selectedRowVrs.add(r)
+    selFocus.value = { vr, vc: Math.max(0, visibleColumns.value.length - 1) }
+  } else if (e.ctrlKey || e.metaKey) {
+    if (selectionMode.value !== 'rows') {
+      const prevVr = selAnchor.value?.vr
+      selectionMode.value = 'rows'
+      selectedRowVrs.clear()
+      if (prevVr !== undefined) selectedRowVrs.add(prevVr)
+    }
+    if (selectedRowVrs.has(vr)) {
+      selectedRowVrs.delete(vr)
+    } else {
+      selectedRowVrs.add(vr)
+    }
+    selAnchor.value = { vr, vc: 0 }
+    selFocus.value = { vr, vc: Math.max(0, visibleColumns.value.length - 1) }
+  } else {
+    selectSingleRow(vr)
+    isDragging.value = 'rows'
+  }
+}
+
+function onRowNumMouseEnter(vr: number) {
+  if (isDragging.value !== 'rows' || !selAnchor.value) return
+  selectionMode.value = 'rows'
+  selectedRowVrs.clear()
+  const lo = Math.min(selAnchor.value.vr, vr)
+  const hi = Math.max(selAnchor.value.vr, vr)
+  for (let r = lo; r <= hi; r++) selectedRowVrs.add(r)
+  selFocus.value = { vr, vc: Math.max(0, visibleColumns.value.length - 1) }
+}
+
+function onColHeaderMouseDown(vc: number, e: MouseEvent) {
+  focusGrid()
+  ctxMenu.open = false
+  colDropOpen.value = false
+  if (e.shiftKey && selAnchor.value) {
+    selectionMode.value = 'cols'
+    selectedColVcs.clear()
+    const lo = Math.min(selAnchor.value.vc, vc)
+    const hi = Math.max(selAnchor.value.vc, vc)
+    for (let c = lo; c <= hi; c++) selectedColVcs.add(c)
+    selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc }
+  } else if (e.ctrlKey || e.metaKey) {
+    if (selectionMode.value !== 'cols') {
+      const prevVc = selAnchor.value?.vc
+      selectionMode.value = 'cols'
+      selectedColVcs.clear()
+      if (prevVc !== undefined) selectedColVcs.add(prevVc)
+    }
+    if (selectedColVcs.has(vc)) selectedColVcs.delete(vc)
+    else selectedColVcs.add(vc)
+    selAnchor.value = { vr: 0, vc }
+    selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc }
+  } else {
+    selectionMode.value = 'cols'
+    selectedColVcs.clear()
+    selectedColVcs.add(vc)
+    selectedRowVrs.clear()
+    selAnchor.value = { vr: 0, vc }
+    selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc }
+  }
+}
+
+function onCellMouseDown(vr: number, vc: number, e: MouseEvent) {
+  focusGrid()
+  ctxMenu.open = false
+  colDropOpen.value = false
+  if (e.shiftKey && selAnchor.value) {
+    selectionMode.value = 'cells'
+    selectedRowVrs.clear()
+    selectedColVcs.clear()
+    selFocus.value = { vr, vc }
+  } else {
+    selectionMode.value = 'cells'
+    selectedRowVrs.clear()
+    selectedColVcs.clear()
+    selAnchor.value = { vr, vc }
+    selFocus.value = { vr, vc }
+    isDragging.value = 'cells'
+  }
+}
+
+function onCellMouseEnter(vr: number, vc: number) {
+  if (isDragging.value !== 'cells' || !selAnchor.value) return
+  selectionMode.value = 'cells'
+  selFocus.value = { vr, vc }
+}
+
+function isCellSelected(vr: number, vc: number): boolean {
+  if (selectionMode.value === 'none') return false
+  if (selectionMode.value === 'all') return true
+  if (selectionMode.value === 'rows') return selectedRowVrs.has(vr)
+  if (selectionMode.value === 'cols') return selectedColVcs.has(vc)
+  if (!selAnchor.value || !selFocus.value) return false
+  const r1 = Math.min(selAnchor.value.vr, selFocus.value.vr)
+  const r2 = Math.max(selAnchor.value.vr, selFocus.value.vr)
+  const c1 = Math.min(selAnchor.value.vc, selFocus.value.vc)
+  const c2 = Math.max(selAnchor.value.vc, selFocus.value.vc)
+  return vr >= r1 && vr <= r2 && vc >= c1 && vc <= c2
+}
+
+function isRowHighlighted(vr: number): boolean {
+  if (selectionMode.value === 'all') return true
+  if (selectionMode.value === 'rows') return selectedRowVrs.has(vr)
+  return selAnchor.value?.vr === vr
+}
+
+const hasSelection = computed(() => {
+  if (selectionMode.value === 'none') return false
+  if (selectionMode.value === 'rows') return selectedRowVrs.size > 0
+  if (selectionMode.value === 'cols') return selectedColVcs.size > 0
+  return Boolean(selAnchor.value)
+})
+
+function getSelectedMatrix(): { vrs: number[]; vcs: number[] } {
+  const maxR = filteredIndices.value.length
+  const maxC = visibleColumns.value.length
+  const allRows = Array.from({ length: maxR }, (_, i) => i)
+  const allCols = Array.from({ length: maxC }, (_, i) => i)
+
+  if (selectionMode.value === 'none' || selectionMode.value === 'all') {
+    return { vrs: allRows, vcs: allCols }
+  }
+  if (selectionMode.value === 'rows') {
+    const vrs = Array.from(selectedRowVrs).filter((r) => r >= 0 && r < maxR).sort((a, b) => a - b)
+    return { vrs: vrs.length ? vrs : allRows, vcs: allCols }
+  }
+  if (selectionMode.value === 'cols') {
+    const vcs = Array.from(selectedColVcs).filter((c) => c >= 0 && c < maxC).sort((a, b) => a - b)
+    return { vrs: allRows, vcs: vcs.length ? vcs : allCols }
+  }
+  if (!selAnchor.value || !selFocus.value) {
+    return { vrs: allRows, vcs: allCols }
+  }
+  const r1 = Math.max(0, Math.min(selAnchor.value.vr, selFocus.value.vr))
+  const r2 = Math.min(maxR - 1, Math.max(selAnchor.value.vr, selFocus.value.vr))
+  const c1 = Math.max(0, Math.min(selAnchor.value.vc, selFocus.value.vc))
+  const c2 = Math.min(maxC - 1, Math.max(selAnchor.value.vc, selFocus.value.vc))
+  const vrs: number[] = []
+  for (let r = r1; r <= r2; r++) vrs.push(r)
+  const vcs: number[] = []
+  for (let c = c1; c <= c2; c++) vcs.push(c)
+  return { vrs, vcs }
+}
+
+const selectionSummaryText = computed(() => {
+  if (selectionMode.value === 'none') return ''
+  if (selectionMode.value === 'all') return `All (${filteredIndices.value.length} rows)`
+  if (selectionMode.value === 'rows') return `${selectedRowVrs.size} row(s)`
+  if (selectionMode.value === 'cols') return `${selectedColVcs.size} col(s)`
+  if (selAnchor.value && selFocus.value) {
+    const rows = Math.abs(selFocus.value.vr - selAnchor.value.vr) + 1
+    const cols = Math.abs(selFocus.value.vc - selAnchor.value.vc) + 1
+    if (rows * cols > 1) return `${rows}×${cols} cells`
+  }
+  return ''
+})
+
+// Cell display & formatting
+function getCellDisplay(origRowIdx: number, origColIdx: number): { text: string; isNull: boolean; modified: boolean } {
+  const key = `${origRowIdx}:${origColIdx}`
   if (editedCells[key]) {
     return { text: editedCells[key].text, isNull: editedCells[key].isNull, modified: true }
   }
-  const c = props.result.rows[origRowIdx]?.[colIdx]
+  const c = props.result.rows[origRowIdx]?.[origColIdx]
   if (!c) return { text: '', isNull: true, modified: false }
   return { text: c.text, isNull: c.isNull, modified: false }
 }
@@ -199,7 +504,48 @@ function formatDisplayCell(rawText: string, col: ColumnMeta | undefined): string
   return rawText
 }
 
-// LOB Modal
+// Inline Editing (ROWID)
+const canEdit = computed(() => Boolean(props.result.editable) && props.result.rowIdColIndex >= 0)
+const pendingChangeCount = computed(
+  () => Object.keys(editedCells).length + deletedRowIndices.size + newRows.value.length
+)
+
+function toggleEditLock() {
+  if (!canEdit.value) {
+    toast.warn('Include ROWID or FOR UPDATE in SELECT to edit inline.')
+    return
+  }
+  editMode.value = !editMode.value
+  activeEditCell.value = null
+  toast.info(editMode.value ? 'Inline ROWID editing unlocked.' : 'Edit Lock enabled (read-only).')
+}
+
+function addNewRow() {
+  if (!editMode.value) return
+  const vals: Record<string, string> = {}
+  const nulls: Record<string, boolean> = {}
+  for (const col of props.result.columns) {
+    if (!col.isRowId) {
+      vals[col.name] = ''
+      nulls[col.name] = true
+    }
+  }
+  newRows.value.push({ values: vals, nulls })
+}
+
+function toggleDeleteSelectedRows() {
+  if (!editMode.value || !hasSelection.value) return
+  const { vrs } = getSelectedMatrix()
+  const origRows = vrs.map((vr) => filteredIndices.value[vr]).filter((x) => x !== undefined)
+  if (origRows.length === 0) return
+  const allDeleted = origRows.every((r) => deletedRowIndices.has(r))
+  for (const r of origRows) {
+    if (allDeleted) deletedRowIndices.delete(r)
+    else deletedRowIndices.add(r)
+  }
+}
+
+// LOB / Cell Viewer Modal
 const lobState = reactive<{ open: boolean; rowIdx: number; colIdx: number; colName: string; cell: CellValue | null }>({
   open: false,
   rowIdx: -1,
@@ -208,30 +554,33 @@ const lobState = reactive<{ open: boolean; rowIdx: number; colIdx: number; colNa
   cell: null
 })
 
-function handleCellDblClick(origRowIdx: number, colIdx: number) {
-  const col = props.result.columns[colIdx]
-  const cell = props.result.rows[origRowIdx]?.[colIdx]
+function openLobForCell(origRowIdx: number, origColIdx: number) {
+  const col = props.result.columns[origColIdx]
+  const cell = props.result.rows[origRowIdx]?.[origColIdx]
+  if (!col || !cell) return
+  lobState.rowIdx = origRowIdx
+  lobState.colIdx = origColIdx
+  lobState.colName = col.name
+  lobState.cell = cell
+  lobState.open = true
+}
+
+function handleCellDblClick(origRowIdx: number, origColIdx: number) {
+  const col = props.result.columns[origColIdx]
+  const cell = props.result.rows[origRowIdx]?.[origColIdx]
   if (!col || !cell) return
 
   if (cell.isLob || cell.isBinary || cell.text.length > 100 || col.isRowId) {
-    lobState.rowIdx = origRowIdx
-    lobState.colIdx = colIdx
-    lobState.colName = col.name
-    lobState.cell = cell
-    lobState.open = true
+    openLobForCell(origRowIdx, origColIdx)
     return
   }
 
   if (editMode.value && !col.isRowId) {
-    activeEditCell.value = { rowIdx: origRowIdx, colIdx }
-    const disp = getCellDisplay(origRowIdx, colIdx)
+    activeEditCell.value = { rowIdx: origRowIdx, colIdx: origColIdx }
+    const disp = getCellDisplay(origRowIdx, origColIdx)
     activeEditInput.value = disp.isNull ? '' : disp.text
   } else {
-    lobState.rowIdx = origRowIdx
-    lobState.colIdx = colIdx
-    lobState.colName = col.name
-    lobState.cell = cell
-    lobState.open = true
+    openLobForCell(origRowIdx, origColIdx)
   }
 }
 
@@ -252,17 +601,9 @@ function onLobSave(newText: string, isNull: boolean) {
   lobState.open = false
 }
 
-function toggleDeleteSelectedRow() {
-  if (!editMode.value || !selAnchor.value) return
-  const r = selAnchor.value.r
-  if (deletedRowIndices.has(r)) deletedRowIndices.delete(r)
-  else deletedRowIndices.add(r)
-}
-
 async function postInlineEdits() {
   if (!props.result.editable || pendingChangeCount.value === 0 || editBusy.value) return
   editBusy.value = true
-  exportMsg.value = ''
   try {
     const ridIdx = props.result.rowIdColIndex
     const deletes: string[] = []
@@ -301,60 +642,191 @@ async function postInlineEdits() {
     })
     resetEditBuffers()
     emit('refreshAfterPost', res.message)
+    toast.success(res.message || 'Changes posted to Oracle (press F10 to Commit).')
   } catch (e) {
-    exportMsg.value = 'Post failed: ' + (e instanceof Error ? e.message : String(e))
+    toast.error('Post failed: ' + (e instanceof Error ? e.message : String(e)))
   } finally {
     editBusy.value = false
   }
 }
 
-function copySelection(withHeaders: boolean) {
-  const cols = props.result.columns
-  if (cols.length === 0) return
-  let r1 = 0
-  let r2 = filteredIndices.value.length - 1
-  let c1 = 0
-  let c2 = cols.length - 1
-
-  if (selAnchor.value && selFocus.value) {
-    const ar = filteredIndices.value.indexOf(selAnchor.value.r)
-    const fr = filteredIndices.value.indexOf(selFocus.value.r)
-    if (ar >= 0 && fr >= 0) {
-      r1 = Math.min(ar, fr)
-      r2 = Math.max(ar, fr)
-    }
-    c1 = Math.min(selAnchor.value.c, selFocus.value.c)
-    c2 = Math.max(selAnchor.value.c, selFocus.value.c)
+// Clipboard & Export Actions
+async function copyText(txt: string, feedback: string) {
+  try {
+    await navigator.clipboard.writeText(txt)
+    toast.success(feedback)
+  } catch (e) {
+    toast.error('Clipboard copy failed: ' + (e instanceof Error ? e.message : String(e)))
   }
-
-  const lines: string[] = []
-  if (withHeaders) {
-    const hdrs: string[] = []
-    for (let c = c1; c <= c2; c++) hdrs.push(cols[c].name)
-    lines.push(hdrs.join('\t'))
-  }
-  for (let vi = r1; vi <= r2; vi++) {
-    const origIdx = filteredIndices.value[vi]
-    const rowVals: string[] = []
-    for (let c = c1; c <= c2; c++) {
-      const d = getCellDisplay(origIdx, c)
-      rowVals.push(d.isNull ? '' : d.text)
-    }
-    lines.push(rowVals.join('\t'))
-  }
-  navigator.clipboard?.writeText(lines.join('\n'))
-  exportMsg.value = `Copied ${r2 - r1 + 1} row(s) to clipboard.`
 }
 
-function onGridKeyDown(e: KeyboardEvent) {
-  if (e.ctrlKey && e.key.toLowerCase() === 'c' && !activeEditCell.value) {
-    e.preventDefault()
-    copySelection(false)
+function copySelection(withHeaders: boolean) {
+  if (visibleColumns.value.length === 0 || filteredIndices.value.length === 0) return
+  const { vrs, vcs } = getSelectedMatrix()
+  const lines: string[] = []
+  if (withHeaders) {
+    lines.push(vcs.map((vc) => visibleColumns.value[vc].col.name).join('\t'))
   }
+  for (const vr of vrs) {
+    const origIdx = filteredIndices.value[vr]
+    lines.push(
+      vcs
+        .map((vc) => {
+          const d = getCellDisplay(origIdx, visibleColumns.value[vc].origIdx)
+          return d.isNull ? '' : d.text
+        })
+        .join('\t')
+    )
+  }
+  copyText(lines.join('\n'), `Copied ${vrs.length} row(s)${withHeaders ? ' with header' : ''}.`)
+}
+
+function copyHeadersOnly() {
+  if (visibleColumns.value.length === 0) return
+  const { vcs } = getSelectedMatrix()
+  const hdrs = vcs.map((vc) => visibleColumns.value[vc].col.name)
+  copyText(hdrs.join('\t'), `Copied ${hdrs.length} column header(s).`)
+}
+
+function copyAsExpressionList() {
+  if (visibleColumns.value.length === 0 || filteredIndices.value.length === 0) return
+  const { vrs, vcs } = getSelectedMatrix()
+  const seen = new Set<string>()
+  const vals: string[] = []
+  for (const vr of vrs) {
+    const origIdx = filteredIndices.value[vr]
+    for (const vc of vcs) {
+      const col = visibleColumns.value[vc].col
+      const d = getCellDisplay(origIdx, visibleColumns.value[vc].origIdx)
+      if (d.isNull) continue
+      const isNumCol = /NUM|INT|DEC|FLOAT|DOUBLE/i.test(col.databaseType || '')
+      const literal =
+        isNumCol && /^-?\d+(\.\d+)?$/.test(d.text.trim())
+          ? d.text.trim()
+          : `'${d.text.replace(/'/g, "''")}'`
+      if (!seen.has(literal)) {
+        seen.add(literal)
+        vals.push(literal)
+      }
+    }
+  }
+  if (vals.length === 0) {
+    toast.warn('No non-null values in selection.')
+    return
+  }
+  copyText(`(${vals.join(', ')})`, `Copied ${vals.length} expression item(s).`)
+}
+
+function copyAsSqlInserts() {
+  if (visibleColumns.value.length === 0 || filteredIndices.value.length === 0) return
+  const { vrs, vcs } = getSelectedMatrix()
+  const insertCols = vcs.filter((vc) => !visibleColumns.value[vc].col.isRowId)
+  if (insertCols.length === 0) {
+    toast.warn('No insertable columns selected.')
+    return
+  }
+  const tbl = props.result.editable
+    ? props.result.editable.owner
+      ? `${props.result.editable.owner}.${props.result.editable.tableName}`
+      : props.result.editable.tableName
+    : 'EXPORT_TABLE'
+  const colNames = insertCols.map((vc) => visibleColumns.value[vc].col.name).join(', ')
+  const lines: string[] = []
+  for (const vr of vrs) {
+    const origIdx = filteredIndices.value[vr]
+    const vals = insertCols.map((vc) => {
+      const col = visibleColumns.value[vc].col
+      const d = getCellDisplay(origIdx, visibleColumns.value[vc].origIdx)
+      if (d.isNull) return 'NULL'
+      const isNumCol = /NUM|INT|DEC|FLOAT|DOUBLE/i.test(col.databaseType || '')
+      if (isNumCol && /^-?\d+(\.\d+)?$/.test(d.text.trim())) return d.text.trim()
+      return `'${d.text.replace(/'/g, "''")}'`
+    })
+    lines.push(`INSERT INTO ${tbl} (${colNames}) VALUES (${vals.join(', ')});`)
+  }
+  copyText(lines.join('\n'), `Copied ${lines.length} INSERT statement(s).`)
+}
+
+async function pasteFromClipboard() {
+  if (!editMode.value) {
+    toast.warn('Unlock Edit Mode first to paste into the grid.')
+    return
+  }
+  if (!selAnchor.value) return
+  try {
+    const clip = await navigator.clipboard.readText()
+    if (!clip) return
+    const rows = clip.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
+    if (rows.length > 1 && rows[rows.length - 1] === '') rows.pop()
+    let updated = 0
+    for (let rOff = 0; rOff < rows.length; rOff++) {
+      const vr = selAnchor.value.vr + rOff
+      if (vr >= filteredIndices.value.length) break
+      const origRowIdx = filteredIndices.value[vr]
+      const cells = rows[rOff].split('\t')
+      for (let cOff = 0; cOff < cells.length; cOff++) {
+        const vc = selAnchor.value.vc + cOff
+        if (vc >= visibleColumns.value.length) break
+        const colItem = visibleColumns.value[vc]
+        if (colItem.col.isRowId) continue
+        const val = cells[cOff]
+        const isNull = val === '' || val === '{NULL}'
+        editedCells[`${origRowIdx}:${colItem.origIdx}`] = { text: isNull ? '' : val, isNull }
+        updated++
+      }
+    }
+    toast.success(`Pasted ${updated} cell(s).`)
+  } catch (e) {
+    toast.error('Paste failed: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
+function computeColumnTotals() {
+  if (visibleColumns.value.length === 0 || filteredIndices.value.length === 0) return
+  const { vrs, vcs } = getSelectedMatrix()
+  let cells = 0
+  let nonNull = 0
+  const distinctSet = new Set<string>()
+  let numericCount = 0
+  let sum = 0
+  let min = Infinity
+  let max = -Infinity
+
+  for (const vr of vrs) {
+    const origIdx = filteredIndices.value[vr]
+    for (const vc of vcs) {
+      cells++
+      const d = getCellDisplay(origIdx, visibleColumns.value[vc].origIdx)
+      if (d.isNull) continue
+      nonNull++
+      distinctSet.add(d.text)
+      const num = Number(d.text.trim().replace(/,/g, ''))
+      if (d.text.trim() !== '' && Number.isFinite(num)) {
+        numericCount++
+        sum += num
+        if (num < min) min = num
+        if (num > max) max = num
+      }
+    }
+  }
+  totalsInfo.value = {
+    cells,
+    nonNull,
+    distinct: distinctSet.size,
+    numericCount,
+    sum,
+    avg: numericCount > 0 ? sum / numericCount : 0,
+    min: numericCount > 0 ? min : 0,
+    max: numericCount > 0 ? max : 0
+  }
+  toast.info(
+    numericCount > 0
+      ? `Totals: Sum=${sum.toLocaleString()}, Avg=${(sum / numericCount).toFixed(2)}, Count=${nonNull}`
+      : `Selection stats: ${nonNull}/${cells} non-null, ${distinctSet.size} distinct`
+  )
 }
 
 async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
-  exportMsg.value = ''
   try {
     const tbl = props.result.editable?.tableName || 'query_result'
     const filePath = await azurApi.chooseExportPath(tbl.toLowerCase(), format)
@@ -373,54 +845,336 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
       columns: props.result.columns,
       rows: props.result.rows
     })
-    exportMsg.value = `Exported ${sum.rowCount} rows -> ${sum.filePath}`
+    toast.success(`Exported ${sum.rowCount} rows -> ${sum.filePath}`)
   } catch (e) {
-    exportMsg.value = 'Export error: ' + (e instanceof Error ? e.message : String(e))
+    toast.error('Export error: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
+// Right-Click Context Menu
+function openContextMenu(e: MouseEvent, vr: number, vc: number, source: 'cell' | 'row' | 'col') {
+  focusGrid()
+  exportMenuOpen.value = false
+  colDropOpen.value = false
+
+  if (source === 'row' && vr >= 0) {
+    if (selectionMode.value !== 'rows' || !selectedRowVrs.has(vr)) {
+      selectSingleRow(vr)
+    }
+  } else if (source === 'col' && vc >= 0) {
+    if (selectionMode.value !== 'cols' || !selectedColVcs.has(vc)) {
+      selectionMode.value = 'cols'
+      selectedColVcs.clear()
+      selectedColVcs.add(vc)
+      selectedRowVrs.clear()
+      selAnchor.value = { vr: 0, vc }
+      selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc }
+    }
+  } else if (source === 'cell' && vr >= 0 && vc >= 0) {
+    if (!isCellSelected(vr, vc)) {
+      selectionMode.value = 'cells'
+      selectedRowVrs.clear()
+      selectedColVcs.clear()
+      selAnchor.value = { vr, vc }
+      selFocus.value = { vr, vc }
+    }
+  }
+
+  const menuW = 228
+  const menuH = 380
+  const x = Math.min(e.clientX, Math.max(4, window.innerWidth - menuW - 6))
+  const y = Math.min(e.clientY, Math.max(4, window.innerHeight - menuH - 6))
+  ctxMenu.x = x
+  ctxMenu.y = y
+  ctxMenu.exportSubOpen = false
+  ctxMenu.flipSubLeft = x + menuW + 145 > window.innerWidth
+  ctxMenu.targetVr = vr >= 0 ? vr : selAnchor.value?.vr ?? 0
+  ctxMenu.targetVc = vc >= 0 ? vc : selAnchor.value?.vc ?? 0
+  ctxMenu.open = true
+}
+
+function closeAllMenus() {
+  ctxMenu.open = false
+  exportMenuOpen.value = false
+  colDropOpen.value = false
+}
+
+function onWindowMouseUp() {
+  isDragging.value = 'none'
+}
+
+onMounted(() => {
+  window.addEventListener('mouseup', onWindowMouseUp)
+  window.addEventListener('click', closeAllMenus)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('mouseup', onWindowMouseUp)
+  window.removeEventListener('click', closeAllMenus)
+})
+
+function onGridKeyDown(e: KeyboardEvent) {
+  if (activeEditCell.value) return
+  const tag = (e.target as HTMLElement | null)?.tagName
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return
+
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
+    e.preventDefault()
+    copySelection(e.shiftKey)
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
+    e.preventDefault()
+    selectAll()
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'v') {
+    if (editMode.value) {
+      e.preventDefault()
+      pasteFromClipboard()
+    }
+  } else if (e.altKey && e.key === 'PageDown') {
+    if (props.result.hasMore && !props.running) {
+      e.preventDefault()
+      emit('fetchNext')
+    }
+  } else if (e.altKey && e.key === 'End') {
+    if (props.result.hasMore && !props.running) {
+      e.preventDefault()
+      emit('fetchAll')
+    }
+  } else if (e.key === 'Escape') {
+    closeAllMenus()
+    totalsInfo.value = null
+  } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
+    if (filteredIndices.value.length === 0 || visibleColumns.value.length === 0) return
+    e.preventDefault()
+    const base = selFocus.value ?? selAnchor.value ?? { vr: 0, vc: 0 }
+    let vr = base.vr
+    let vc = base.vc
+    if (e.key === 'ArrowUp') vr = Math.max(0, vr - 1)
+    if (e.key === 'ArrowDown') vr = Math.min(filteredIndices.value.length - 1, vr + 1)
+    if (e.key === 'ArrowLeft') vc = Math.max(0, vc - 1)
+    if (e.key === 'ArrowRight') vc = Math.min(visibleColumns.value.length - 1, vc + 1)
+    selectionMode.value = 'cells'
+    selectedRowVrs.clear()
+    selectedColVcs.clear()
+    if (!e.shiftKey || !selAnchor.value) {
+      selAnchor.value = { vr, vc }
+    }
+    selFocus.value = { vr, vc }
   }
 }
 </script>
 
 <template>
-  <div class="grid-wrap" tabindex="0" @keydown="onGridKeyDown">
-    <!-- Grid Toolbar -->
+  <div ref="gridWrapRef" class="grid-wrap" tabindex="0" @keydown="onGridKeyDown">
+    <!-- PL/SQL Developer 14 Icon Grid Toolbar -->
     <div class="grid-tb">
-      <button :disabled="!result.hasMore || running" @click="emit('fetchNext')">Next 100</button>
-      <button :disabled="!result.hasMore || running" @click="emit('fetchAll')">Fetch All</button>
-      <span class="tb-stat mono">{{ result.rows.length }}{{ result.hasMore ? '+' : '' }} rows ({{ result.elapsedMs }} ms)</span>
-
-      <div class="tb-sep"></div>
-
-      <input v-model="quickFilter" class="filter-in" placeholder="Filter grid..." />
-
-      <button @click="copySelection(false)" title="Copy Tab-delimited (Ctrl+C)">Copy</button>
-      <button @click="copySelection(true)" title="Copy selection with column headers">Copy+Hdr</button>
-
-      <div class="tb-sep"></div>
-
+      <!-- Edit Lock & ROWID DML Group -->
       <button
-        v-if="canEdit"
-        :class="{ primary: editMode }"
+        class="tb-icon-btn"
+        :class="{ active: editMode }"
+        :disabled="!canEdit"
+        :title="
+          !canEdit
+            ? 'Read-only: Include ROWID or FOR UPDATE in SELECT to edit inline'
+            : editMode
+              ? 'Lock Grid (Finish Inline Editing)'
+              : 'Unlock Grid (Inline ROWID Edit Mode)'
+        "
         @click="toggleEditLock"
-        title="Unlock inline ROWID editing"
       >
-        {{ editMode ? 'Editing (ROWID)' : 'Edit Lock' }}
+        <svg v-if="editMode" viewBox="0 0 16 16" width="14" height="14">
+          <path d="M5 7V5.2a3 3 0 0 1 5.8-1" fill="none" stroke="#5E8F22" stroke-width="1.5" stroke-linecap="round" />
+          <rect x="3" y="7" width="10" height="7" rx="1.5" fill="#EEF7E2" stroke="#5E8F22" stroke-width="1.3" />
+          <circle cx="8" cy="10.5" r="1" fill="#5E8F22" />
+        </svg>
+        <svg v-else viewBox="0 0 16 16" width="14" height="14">
+          <path d="M5 7V5.2a3 3 0 0 1 6 0V7" fill="none" stroke="currentColor" stroke-width="1.4" />
+          <rect x="3" y="7" width="10" height="7" rx="1.5" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <circle cx="8" cy="10.5" r="1" fill="currentColor" />
+        </svg>
       </button>
+
       <template v-if="editMode">
-        <button @click="addNewRow">+ Row</button>
-        <button class="danger" :disabled="!selAnchor" @click="toggleDeleteSelectedRow">- Row</button>
-        <button class="primary" :disabled="pendingChangeCount === 0 || editBusy" @click="postInlineEdits">
-          Post ({{ pendingChangeCount }})
+        <button class="tb-icon-btn" title="Insert New Row" @click="addNewRow">
+          <svg viewBox="0 0 16 16" width="14" height="14">
+            <path d="M8 3v10M3 8h10" stroke="#5E8F22" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button
+          class="tb-icon-btn"
+          :disabled="!hasSelection"
+          title="Mark Selected Row(s) for Delete"
+          @click="toggleDeleteSelectedRows"
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14">
+            <path d="M3 8h10" stroke="#C93B3B" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button
+          class="tb-icon-btn post-btn"
+          :class="{ pending: pendingChangeCount > 0 }"
+          :disabled="pendingChangeCount === 0 || editBusy"
+          title="Post Changes to Oracle (then F10 to Commit)"
+          @click="postInlineEdits"
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14">
+            <path d="M3 8.5l3.5 3.5L13 4.5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span v-if="pendingChangeCount > 0" class="post-badge">{{ pendingChangeCount }}</span>
         </button>
       </template>
 
+      <div class="tb-sep"></div>
+
+      <!-- Fetch Next / Last Page (Green PL/SQL Dev Arrows) -->
+      <button
+        class="tb-icon-btn"
+        :disabled="!result.hasMore || running"
+        title="Fetch Next 100 Rows (Alt+PgDn)"
+        @click="emit('fetchNext')"
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14">
+          <path
+            d="M8 2.5v8.5M4.5 8L8 12l3.5-4"
+            fill="none"
+            :stroke="!result.hasMore || running ? 'currentColor' : '#5E8F22'"
+            stroke-width="1.7"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+      <button
+        class="tb-icon-btn"
+        :disabled="!result.hasMore || running"
+        title="Fetch Last Page / All Rows (Alt+End)"
+        @click="emit('fetchAll')"
+      >
+        <svg viewBox="0 0 16 16" width="14" height="14">
+          <path
+            d="M4.5 3.5L8 7l3.5-3.5M4.5 7.5L8 11l3.5-3.5M3.5 13h9"
+            fill="none"
+            :stroke="!result.hasMore || running ? 'currentColor' : '#5E8F22'"
+            stroke-width="1.6"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+
+      <div class="tb-sep"></div>
+
+      <!-- Copy / Copy+Header / Export -->
+      <button class="tb-icon-btn" title="Copy Selection (Ctrl+C)" @click="copySelection(false)">
+        <svg viewBox="0 0 16 16" width="14" height="14">
+          <rect x="5" y="4.5" width="8" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <path d="M3.5 11H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5" fill="none" stroke="currentColor" stroke-width="1.3" />
+        </svg>
+      </button>
+      <button class="tb-icon-btn" title="Copy Selection with Headers (Ctrl+Shift+C)" @click="copySelection(true)">
+        <svg viewBox="0 0 16 16" width="14" height="14">
+          <rect x="4" y="3.5" width="9.5" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <path d="M4 6.5h9.5" stroke="#11769C" stroke-width="2" />
+          <path d="M2.5 11V2.5a1 1 0 0 1 1-1h6" fill="none" stroke="currentColor" stroke-width="1.2" />
+        </svg>
+      </button>
+
+      <div class="exp-wrap" @click.stop>
+        <button
+          class="tb-icon-btn tb-drop-btn"
+          title="Export Results (Excel .xlsx / CSV / SQL INSERT)"
+          @click="exportMenuOpen = !exportMenuOpen; ctxMenu.open = false; colDropOpen = false"
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14">
+            <path d="M2.5 10.5v2.5h11v-2.5M8 2.5v7.5M5 7l3 3 3-3" fill="none" stroke="#11769C" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+          <span class="mini-chev">▾</span>
+        </button>
+        <div v-if="exportMenuOpen" class="exp-menu">
+          <div class="exp-item" @click="exportMenuOpen = false; handleExport('xlsx')">Excel (.xlsx)</div>
+          <div class="exp-item" @click="exportMenuOpen = false; handleExport('csv')">CSV (.csv)</div>
+          <div class="exp-item" @click="exportMenuOpen = false; handleExport('sql')">SQL INSERT (.sql)</div>
+        </div>
+      </div>
+
+      <div class="tb-sep"></div>
+
+      <!-- 1. Row Data Filter -->
+      <div class="tb-search-box" title="Filter loaded rows containing text">
+        <svg viewBox="0 0 16 16" width="12" height="12" class="srch-ico">
+          <circle cx="7" cy="7" r="4.5" fill="none" stroke="currentColor" stroke-width="1.4" />
+          <path d="M10.4 10.4L13.8 13.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+        <input v-model="quickFilter" class="filter-in" placeholder="Filter rows..." />
+        <button v-if="quickFilter" class="clr-x" title="Clear row filter" @click="quickFilter = ''">×</button>
+      </div>
+
+      <!-- 2. Column Search + Filter Toggle -->
+      <div class="tb-search-box col-search-box" @click.stop>
+        <svg viewBox="0 0 16 16" width="12" height="12" class="srch-ico">
+          <rect x="2" y="2.5" width="12" height="11" rx="1" fill="none" stroke="currentColor" stroke-width="1.3" />
+          <path d="M6 2.5v11M10 2.5v11M2 6h12" stroke="currentColor" stroke-width="1.2" />
+        </svg>
+        <input
+          v-model="colSearchQuery"
+          class="filter-in col-in"
+          placeholder="Find column..."
+          title="Type column name — Enter: Jump Next, Shift+Enter: Jump Prev"
+          @focus="colDropOpen = true"
+          @keydown.enter.prevent="jumpNextColumn($event.shiftKey)"
+          @keydown.esc="colDropOpen = false"
+        />
+        <span v-if="colSearchQuery.trim()" class="col-cnt mono">
+          {{ matchedColOrigIndices.length > 0 ? `${activeColMatchPos}/${matchedColOrigIndices.length}` : '0' }}
+        </span>
+        <button v-if="colSearchQuery" class="clr-x" title="Clear column search" @click="colSearchQuery = ''">×</button>
+        <button
+          class="tb-icon-btn mini-funnel"
+          :class="{ active: filterColsOnly }"
+          title="Filter visible columns to match only"
+          @click="filterColsOnly = !filterColsOnly"
+        >
+          <svg viewBox="0 0 16 16" width="12" height="12">
+            <path d="M2 3h12L9.5 8.5v4.3l-3 1.2V8.5z" fill="none" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+          </svg>
+        </button>
+
+        <div v-if="colDropOpen && colSearchQuery.trim()" class="col-drop">
+          <div v-if="matchedColOrigIndices.length === 0" class="col-drop-empty">No matching columns</div>
+          <div
+            v-for="origIdx in matchedColOrigIndices"
+            :key="origIdx"
+            class="col-drop-item"
+            :class="{ active: highlightedColOrigIdx === origIdx }"
+            @click="jumpToColumn(origIdx); colDropOpen = false"
+          >
+            <span class="cd-name mono">{{ result.columns[origIdx].name }}</span>
+            <span class="cd-type">{{ result.columns[origIdx].databaseType }}</span>
+          </div>
+        </div>
+      </div>
+
       <div class="spacer"></div>
 
-      <button @click="handleExport('xlsx')">XLSX</button>
-      <button @click="handleExport('csv')">CSV</button>
-      <button @click="handleExport('sql')">SQL</button>
+      <span class="tb-stat mono">
+        <template v-if="quickFilter.trim()">{{ filteredIndices.length }}/{{ result.rows.length }}</template>
+        <template v-else>{{ result.rows.length }}</template>{{ result.hasMore ? '+' : '' }} rows ({{ result.elapsedMs }} ms)
+        <template v-if="filterColsOnly && colSearchQuery.trim()"> • {{ visibleColumns.length }}/{{ result.columns.length }} cols</template>
+        <template v-if="selectionSummaryText"> • {{ selectionSummaryText }}</template>
+      </span>
     </div>
 
-    <div v-if="exportMsg" class="grid-msg">{{ exportMsg }}</div>
+    <!-- Column Totals Summary Bar -->
+    <div v-if="totalsInfo" class="totals-bar mono">
+      <span><strong>Totals</strong> ({{ totalsInfo.cells }} cells, {{ totalsInfo.nonNull }} non-null, {{ totalsInfo.distinct }} distinct)</span>
+      <template v-if="totalsInfo.numericCount > 0">
+        <span>| Sum: <strong>{{ totalsInfo.sum.toLocaleString() }}</strong></span>
+        <span>| Avg: <strong>{{ totalsInfo.avg.toFixed(2) }}</strong></span>
+        <span>| Min: <strong>{{ totalsInfo.min.toLocaleString() }}</strong></span>
+        <span>| Max: <strong>{{ totalsInfo.max.toLocaleString() }}</strong></span>
+      </template>
+      <div class="spacer"></div>
+      <button class="clr-x" title="Close Totals" @click="totalsInfo = null">×</button>
+    </div>
 
     <!-- New Pending Inserts Bar (shown when + Row clicked) -->
     <div v-if="editMode && newRows.length > 0" class="inserts-box">
@@ -444,55 +1198,90 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
       <table class="data-tbl mono">
         <thead>
           <tr>
-            <th class="rn-col">#</th>
             <th
-              v-for="(col, cIdx) in result.columns"
-              :key="cIdx"
-              :style="{ width: (colWidths[cIdx] ?? 120) + 'px', minWidth: (colWidths[cIdx] ?? 120) + 'px' }"
-              :title="col.name + ' (' + col.databaseType + ')'"
+              class="rn-col rn-all"
+              title="Select All (Ctrl+A)"
+              @mousedown.left.prevent="selectAll()"
             >
-              <span class="th-text">{{ col.name }}</span>
-              <span class="col-resizer" @mousedown="onResizeStart(cIdx, $event)"></span>
+              #
+            </th>
+            <th
+              v-for="(vcItem, vcIdx) in visibleColumns"
+              :key="vcItem.origIdx"
+              :class="{
+                'col-matched': highlightedColOrigIdx === vcItem.origIdx,
+                'col-selected': selectionMode === 'cols' && selectedColVcs.has(vcIdx)
+              }"
+              :style="{
+                width: (colWidths[vcItem.origIdx] ?? 120) + 'px',
+                minWidth: (colWidths[vcItem.origIdx] ?? 120) + 'px'
+              }"
+              :title="vcItem.col.name + ' (' + vcItem.col.databaseType + ') — Click to select column'"
+              @mousedown.left="onColHeaderMouseDown(vcIdx, $event)"
+              @contextmenu.prevent.stop="openContextMenu($event, -1, vcIdx, 'col')"
+            >
+              <span class="th-text">{{ vcItem.col.name }}</span>
+              <span class="col-resizer" @mousedown.stop="onResizeStart(vcItem.origIdx, $event)"></span>
             </th>
           </tr>
         </thead>
         <tbody>
           <tr v-if="visibleRange.start > 0" :style="{ height: visibleRange.start * ROW_HEIGHT + 'px' }">
-            <td :colspan="result.columns.length + 1" class="spacer-td"></td>
+            <td :colspan="visibleColumns.length + 1" class="spacer-td"></td>
           </tr>
 
           <tr
-            v-for="item in visibleSlice"
+            v-for="(item, vIdx) in visibleSlice"
             :key="item.origIdx"
-            :class="{ 'row-deleted': deletedRowIndices.has(item.origIdx) }"
+            :class="{
+              'row-deleted': deletedRowIndices.has(item.origIdx),
+              'row-even': vIdx % 2 === 1,
+              'row-active': isRowHighlighted(item.visIdx)
+            }"
             :style="{ height: ROW_HEIGHT + 'px' }"
           >
-            <td class="rn-col">{{ item.origIdx + 1 }}</td>
             <td
-              v-for="(col, cIdx) in result.columns"
-              :key="cIdx"
-              :class="{
-                selected: isCellSelected(item.origIdx, cIdx),
-                modified: getCellDisplay(item.origIdx, cIdx).modified,
-                'cell-null': getCellDisplay(item.origIdx, cIdx).isNull
-              }"
-              :style="{ maxWidth: (colWidths[cIdx] ?? 120) + 'px' }"
-              @mousedown="selectCell(item.origIdx, cIdx, $event.shiftKey)"
-              @dblclick="handleCellDblClick(item.origIdx, cIdx)"
+              class="rn-col"
+              title="Click to select full row (Shift/Ctrl/Drag)"
+              @mousedown.left.prevent="onRowNumMouseDown(item.visIdx, $event)"
+              @mouseenter="onRowNumMouseEnter(item.visIdx)"
+              @contextmenu.prevent.stop="openContextMenu($event, item.visIdx, 0, 'row')"
             >
-              <template v-if="activeEditCell?.rowIdx === item.origIdx && activeEditCell?.colIdx === cIdx">
+              <span v-if="selAnchor?.vr === item.visIdx || (selectionMode === 'rows' && selectedRowVrs.has(item.visIdx))" class="row-ptr">▸</span>{{ item.origIdx + 1 }}
+            </td>
+            <td
+              v-for="(vcItem, vcIdx) in visibleColumns"
+              :key="vcItem.origIdx"
+              :class="{
+                selected: isCellSelected(item.visIdx, vcIdx),
+                'row-full-sel': selectionMode === 'rows' && selectedRowVrs.has(item.visIdx),
+                modified: getCellDisplay(item.origIdx, vcItem.origIdx).modified,
+                'cell-null': getCellDisplay(item.origIdx, vcItem.origIdx).isNull
+              }"
+              :style="{ maxWidth: (colWidths[vcItem.origIdx] ?? 120) + 'px' }"
+              @mousedown.left="onCellMouseDown(item.visIdx, vcIdx, $event)"
+              @mouseenter="onCellMouseEnter(item.visIdx, vcIdx)"
+              @dblclick="handleCellDblClick(item.origIdx, vcItem.origIdx)"
+              @contextmenu.prevent.stop="openContextMenu($event, item.visIdx, vcIdx, 'cell')"
+            >
+              <template v-if="activeEditCell?.rowIdx === item.origIdx && activeEditCell?.colIdx === vcItem.origIdx">
                 <input
                   v-model="activeEditInput"
                   class="cell-editor mono"
                   autofocus
+                  @mousedown.stop
                   @keydown.enter.prevent="commitCellInput(false)"
                   @keydown.esc.prevent="activeEditCell = null"
                   @blur="commitCellInput(false)"
                 />
               </template>
               <template v-else>
-                <span v-if="getCellDisplay(item.origIdx, cIdx).isNull" class="null-tag">{NULL}</span>
-                <span v-else>{{ getCellDisplay(item.origIdx, cIdx).modified ? getCellDisplay(item.origIdx, cIdx).text : formatDisplayCell(getCellDisplay(item.origIdx, cIdx).text, col) }}</span>
+                <span v-if="getCellDisplay(item.origIdx, vcItem.origIdx).isNull" class="null-tag">{NULL}</span>
+                <span v-else>{{
+                  getCellDisplay(item.origIdx, vcItem.origIdx).modified
+                    ? getCellDisplay(item.origIdx, vcItem.origIdx).text
+                    : formatDisplayCell(getCellDisplay(item.origIdx, vcItem.origIdx).text, vcItem.col)
+                }}</span>
               </template>
             </td>
           </tr>
@@ -501,10 +1290,101 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
             v-if="totalVirtualHeight - visibleRange.end * ROW_HEIGHT > 0"
             :style="{ height: totalVirtualHeight - visibleRange.end * ROW_HEIGHT + 'px' }"
           >
-            <td :colspan="result.columns.length + 1" class="spacer-td"></td>
+            <td :colspan="visibleColumns.length + 1" class="spacer-td"></td>
           </tr>
         </tbody>
       </table>
+    </div>
+
+    <!-- PL/SQL Developer 14 Right-Click Context Menu -->
+    <div
+      v-if="ctxMenu.open"
+      class="ctx-menu"
+      :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+      @click.stop
+    >
+      <div class="ctx-item" @click="copySelection(false); ctxMenu.open = false">
+        <span>Copy</span>
+        <span class="ctx-sc">Ctrl+C</span>
+      </div>
+      <div class="ctx-item" @click="copySelection(true); ctxMenu.open = false">
+        <span>Copy with Header</span>
+        <span class="ctx-sc">Ctrl+Shift+C</span>
+      </div>
+      <div class="ctx-item" @click="copyHeadersOnly(); ctxMenu.open = false">
+        <span>Copy Header</span>
+      </div>
+      <div class="ctx-item" @click="copyAsExpressionList(); ctxMenu.open = false">
+        <span>Copy as Expression List</span>
+      </div>
+      <div class="ctx-item" @click="copyAsSqlInserts(); ctxMenu.open = false">
+        <span>Copy as SQL INSERT</span>
+      </div>
+      <div class="ctx-item" :class="{ disabled: !editMode }" @click="editMode && pasteFromClipboard(); ctxMenu.open = false">
+        <span>Paste</span>
+        <span class="ctx-sc">Ctrl+V</span>
+      </div>
+
+      <div class="ctx-sep"></div>
+
+      <div class="ctx-item" @click="selectAll(); ctxMenu.open = false">
+        <span>Select All</span>
+        <span class="ctx-sc">Ctrl+A</span>
+      </div>
+      <div class="ctx-item" @click="selectSingleRow(ctxMenu.targetVr); ctxMenu.open = false">
+        <span>Select Row</span>
+      </div>
+      <div
+        class="ctx-item"
+        @click="
+          openLobForCell(
+            filteredIndices[ctxMenu.targetVr] ?? 0,
+            visibleColumns[ctxMenu.targetVc]?.origIdx ?? 0
+          );
+          ctxMenu.open = false
+        "
+      >
+        <span>Open Cell Viewer / LOB...</span>
+      </div>
+      <div class="ctx-item" @click="computeColumnTotals(); ctxMenu.open = false">
+        <span>Column Totals</span>
+      </div>
+
+      <div class="ctx-sep"></div>
+
+      <div
+        class="ctx-item"
+        :class="{ disabled: !result.hasMore || running }"
+        @click="result.hasMore && !running && emit('fetchNext'); ctxMenu.open = false"
+      >
+        <span>Fetch Next Page</span>
+        <span class="ctx-sc">Alt+PgDn</span>
+      </div>
+      <div
+        class="ctx-item"
+        :class="{ disabled: !result.hasMore || running }"
+        @click="result.hasMore && !running && emit('fetchAll'); ctxMenu.open = false"
+      >
+        <span>Fetch Last Page (All)</span>
+        <span class="ctx-sc">Alt+End</span>
+      </div>
+
+      <div class="ctx-sep"></div>
+
+      <div
+        class="ctx-item ctx-sub-wrap"
+        @mouseenter="ctxMenu.exportSubOpen = true"
+        @mouseleave="ctxMenu.exportSubOpen = false"
+        @click="ctxMenu.exportSubOpen = !ctxMenu.exportSubOpen"
+      >
+        <span>Export Results</span>
+        <span class="ctx-sc">▸</span>
+        <div v-if="ctxMenu.exportSubOpen" class="ctx-sub" :class="{ left: ctxMenu.flipSubLeft }">
+          <div class="ctx-item" @click="ctxMenu.open = false; handleExport('xlsx')">Excel (.xlsx)</div>
+          <div class="ctx-item" @click="ctxMenu.open = false; handleExport('csv')">CSV (.csv)</div>
+          <div class="ctx-item" @click="ctxMenu.open = false; handleExport('sql')">SQL INSERT (.sql)</div>
+        </div>
+      </div>
     </div>
 
     <LobModal
@@ -527,18 +1407,61 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
   outline: none;
 }
 .grid-tb {
-  padding: 3px 6px;
+  padding: 2px 6px;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border-color);
   display: flex;
   align-items: center;
-  gap: 4px;
+  gap: 3px;
   flex-wrap: wrap;
+}
+.tb-icon-btn {
+  height: 22px;
+  min-width: 24px;
+  padding: 0 5px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  color: var(--text-primary);
+}
+.tb-icon-btn:hover:not(:disabled) {
+  background: var(--bg-subtle);
+  border-color: var(--border-color);
+}
+.tb-icon-btn.active {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tb-icon-btn:disabled {
+  opacity: 0.35;
+}
+.tb-drop-btn {
+  padding: 0 4px;
+  gap: 1px;
+}
+.mini-chev {
+  font-size: 9px;
+  color: var(--text-muted);
+}
+.post-btn.pending {
+  background: var(--env-dev-bg);
+  border-color: var(--env-dev-fg);
+  color: var(--env-dev-fg);
+}
+.post-badge {
+  font-size: 10px;
+  font-weight: 700;
 }
 .tb-stat {
   font-size: 11px;
   color: var(--text-muted);
-  margin: 0 4px;
+  margin-left: 6px;
+  white-space: nowrap;
 }
 .tb-sep {
   width: 1px;
@@ -546,18 +1469,110 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
   background: var(--border-color);
   margin: 0 2px;
 }
+.tb-search-box {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  height: 22px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+  padding: 0 4px;
+  gap: 3px;
+}
+.tb-search-box:focus-within {
+  border-color: var(--accent);
+}
+.srch-ico {
+  color: var(--text-muted);
+  flex-shrink: 0;
+}
 .filter-in {
-  width: 120px;
+  width: 105px;
+  height: 18px;
+  border: none !important;
+  background: transparent !important;
+  outline: none;
+  padding: 0 2px;
+  font-size: 11px;
+}
+.col-in {
+  width: 100px;
+}
+.col-cnt {
+  font-size: 10px;
+  color: var(--accent);
+  font-weight: 600;
+  padding: 0 2px;
+}
+.clr-x {
+  border: none;
+  background: transparent;
+  height: 16px;
+  width: 16px;
+  padding: 0;
+  color: var(--text-muted);
+  font-size: 12px;
+}
+.clr-x:hover {
+  color: var(--text-primary);
+}
+.mini-funnel {
+  height: 18px;
+  min-width: 18px;
+  padding: 0 2px;
+}
+.col-drop {
+  position: absolute;
+  top: 23px;
+  left: 0;
+  z-index: 60;
+  min-width: 220px;
+  max-height: 240px;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.22);
+  padding: 2px 0;
+}
+.col-drop-empty {
+  padding: 6px 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.col-drop-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.col-drop-item:hover,
+.col-drop-item.active {
+  background: var(--bg-selected);
+}
+.cd-name {
+  font-weight: 600;
+}
+.cd-type {
+  font-size: 10px;
+  color: var(--text-muted);
 }
 .spacer {
   flex: 1;
 }
-.grid-msg {
-  padding: 2px 8px;
+.totals-bar {
+  padding: 3px 8px;
   font-size: 11px;
-  background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border-color);
-  color: var(--accent);
+  background: var(--bg-selected);
+  border-bottom: 1px solid var(--accent);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 8px;
 }
 .inserts-box {
   padding: 4px 6px;
@@ -613,6 +1628,16 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
   font-weight: 600;
   height: 22px;
   user-select: none;
+  cursor: pointer;
+}
+.data-tbl thead th.col-matched {
+  background: var(--bg-selected);
+  border-bottom: 2px solid var(--accent);
+  color: var(--accent);
+}
+.data-tbl thead th.col-selected {
+  background: var(--accent);
+  color: var(--accent-text);
 }
 .th-text {
   display: block;
@@ -637,16 +1662,116 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
   overflow: hidden;
   text-overflow: ellipsis;
   height: 22px;
+  user-select: none;
 }
 .rn-col {
-  width: 42px;
-  min-width: 42px;
+  width: 44px;
+  min-width: 44px;
   text-align: right !important;
   color: var(--text-muted);
   background: var(--bg-chrome);
+  cursor: pointer;
+}
+.rn-all {
+  text-align: center !important;
+}
+.row-ptr {
+  color: var(--accent);
+  margin-right: 2px;
+}
+.data-tbl tbody tr.row-even td:not(.rn-col):not(.selected):not(.modified) {
+  background: var(--bg-subbar);
+}
+.data-tbl tbody tr.row-active .rn-col {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+  font-weight: 700;
 }
 .data-tbl td.selected {
   background: var(--bg-selected);
+  box-shadow: inset 0 0 0 1px var(--accent);
+}
+.data-tbl td.row-full-sel.selected {
+  background: var(--accent);
+  color: var(--accent-text);
+  box-shadow: none;
+}
+.data-tbl td.row-full-sel.selected .null-tag {
+  color: rgba(255, 255, 255, 0.78);
+}
+.exp-wrap {
+  position: relative;
+}
+.exp-menu {
+  position: absolute;
+  top: 24px;
+  left: 0;
+  z-index: 60;
+  min-width: 145px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
+  padding: 2px 0;
+}
+.exp-item {
+  padding: 5px 10px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.exp-item:hover {
+  background: var(--bg-selected);
+}
+.ctx-menu {
+  position: fixed;
+  z-index: 260;
+  min-width: 220px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  padding: 3px 0;
+}
+.ctx-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 5px 12px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.ctx-item:hover:not(.disabled) {
+  background: var(--bg-selected);
+}
+.ctx-item.disabled {
+  opacity: 0.4;
+  cursor: default;
+}
+.ctx-sc {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.ctx-sep {
+  border-top: 1px solid var(--border-color);
+  margin: 3px 0;
+}
+.ctx-sub {
+  position: absolute;
+  top: -3px;
+  left: 100%;
+  min-width: 145px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  padding: 3px 0;
+}
+.ctx-sub.left {
+  left: auto;
+  right: 100%;
 }
 .data-tbl td.modified {
   background: var(--env-qas-bg);

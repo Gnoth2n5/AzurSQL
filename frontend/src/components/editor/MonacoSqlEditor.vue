@@ -50,6 +50,19 @@ function getSelectedText(): string {
   return editor.getModel()?.getValueInRange(sel) ?? ''
 }
 
+function getEditorSnapshot(): { text: string; selectedText: string; cursorLine: number; cursorCol: number } {
+  if (!editor) {
+    return { text: props.modelValue, selectedText: '', cursorLine: 1, cursorCol: 1 }
+  }
+  const pos = editor.getPosition()
+  return {
+    text: editor.getValue(),
+    selectedText: getSelectedText(),
+    cursorLine: pos?.lineNumber ?? 1,
+    cursorCol: pos?.column ?? 1
+  }
+}
+
 function insertAtCursor(text: string) {
   if (!editor) return
   const sel = editor.getSelection()
@@ -71,7 +84,7 @@ function triggerSuggest() {
   editor?.trigger('azursql', 'editor.action.triggerSuggest', {})
 }
 
-defineExpose({ getSelectedText, insertAtCursor, revealLocation, triggerSuggest, focus: () => editor?.focus() })
+defineExpose({ getSelectedText, getEditorSnapshot, insertAtCursor, revealLocation, triggerSuggest, focus: () => editor?.focus() })
 
 function applyMarkers() {
   if (!editor || !monacoApi) return
@@ -129,19 +142,6 @@ onMounted(() => {
   editor.onDidChangeCursorPosition((ev) => {
     syncAssistCtx()
     emit('cursorChange', { line: ev.position.lineNumber, col: ev.position.column })
-  })
-
-  editor.addCommand(monacoApi.KeyCode.F8, () => {
-    emit('execute')
-  })
-  editor.addCommand(monacoApi.KeyCode.F5, () => {
-    emit('explain')
-  })
-  editor.addCommand(monacoApi.KeyMod.Shift | monacoApi.KeyCode.Escape, () => {
-    emit('break')
-  })
-  editor.addCommand(monacoApi.KeyMod.CtrlCmd | monacoApi.KeyCode.KeyS, () => {
-    emit('save')
   })
 
   applyMarkers()

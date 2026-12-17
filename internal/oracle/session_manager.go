@@ -123,26 +123,60 @@ func (m *SessionManager) Start() {
 	go m.keepAliveLoop(stopCh)
 }
 
-// Stop stops the keep-alive worker and closes all open Oracle sessions cleanly.
+// Stop stops the keep-alive worker and closes all open Oracle sessions cleanly within bounded time.
 func (m *SessionManager) Stop() {
 	m.mu.Lock()
-	if m.running {
+	wasRunning := m.running
+	if wasRunning {
 		close(m.stopCh)
 		m.running = false
 	}
 	m.mu.Unlock()
 
-	m.wg.Wait()
+	if wasRunning {
+		wgDone := make(chan struct{})
+		go func() {
+			m.wg.Wait()
+			close(wgDone)
+		}()
+		select {
+		case <-wgDone:
+		case <-time.After(1500 * time.Millisecond):
+		}
+	}
 
 	m.mu.Lock()
+	raws := make([]RawSession, 0, len(m.sessions))
 	for _, ms := range m.sessions {
 		if ms.raw != nil {
-			_ = ms.raw.Close()
+			raws = append(raws, ms.raw)
 		}
 	}
 	m.sessions = make(map[string]*managedSession)
 	m.tabs = make(map[string]*tabBinding)
 	m.mu.Unlock()
+
+	if len(raws) == 0 {
+		return
+	}
+
+	var closeWg sync.WaitGroup
+	for _, r := range raws {
+		closeWg.Add(1)
+		go func(sess RawSession) {
+			defer closeWg.Done()
+			_ = sess.Close()
+		}(r)
+	}
+	closeDone := make(chan struct{})
+	go func() {
+		closeWg.Wait()
+		close(closeDone)
+	}()
+	select {
+	case <-closeDone:
+	case <-time.After(2 * time.Second):
+	}
 }
 
 func (m *SessionManager) sharingKey(tabID string, profileID int64, cfg ConnConfig) string {

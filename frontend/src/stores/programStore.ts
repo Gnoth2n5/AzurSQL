@@ -9,6 +9,7 @@ import {
   type SchemaCatalogSummary
 } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
+import { useToastStore } from './toastStore'
 
 export interface ProgramTabRuntime {
   tabId: string
@@ -60,6 +61,7 @@ export interface DiffTabRuntime {
 
 export const useProgramStore = defineStore('program', () => {
   const connStore = useConnectionStore()
+  const toast = useToastStore()
   const programMap = reactive<Record<string, ProgramTabRuntime>>({})
   const diffMap = reactive<Record<string, DiffTabRuntime>>({})
 
@@ -289,6 +291,7 @@ export const useProgramStore = defineStore('program', () => {
       st.savedSpecSource = st.specSource
       st.savedBodySource = st.bodySource
       st.lastMessage = `Saved to ${path}`
+      toast.success(`Saved ${path}`)
       connStore.trackRecentFile(path).catch(() => {})
     }
   }
@@ -327,10 +330,14 @@ export const useProgramStore = defineStore('program', () => {
       }
       // Invalidate/refresh assist metadata cleanly if needed
       if (res.ok) {
+        toast.success(res.message || `Compiled successfully (${res.elapsedMs} ms)`)
         refreshAssistCache(tabId).catch(() => {})
+      } else {
+        toast.error(res.message || `Compiled with ${res.errors?.length ?? 0} error(s)`)
       }
     } catch (e) {
       st.lastMessage = e instanceof Error ? e.message : String(e)
+      toast.error(st.lastMessage)
     } finally {
       st.compiling = false
     }
@@ -535,8 +542,10 @@ export const useProgramStore = defineStore('program', () => {
       for (const o of out) {
         invalidOutcomes.value[invalidKey({ ...o })] = o
       }
+      toast.success(`Compiled ${items.length} invalid object(s).`)
     } catch (e) {
       invalidError.value = e instanceof Error ? e.message : String(e)
+      toast.error(invalidError.value)
     } finally {
       invalidCompiling.value = false
     }

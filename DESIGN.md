@@ -9,33 +9,37 @@ Tài liệu đặc tả giao diện cho **AzurSQL** — lấy chuẩn **mật đ
 - Font UI: `"Segoe UI", Tahoma, Arial, sans-serif`, cỡ chuẩn `12px` (nhãn phụ/status `11px`).
 - Font SQL / Grid / TNS / SID: `Consolas, "Cascadia Mono", "Courier New", monospace`, cỡ `12px`.
 
-## 2. Hai Bảng Màu Chính (Themes)
+## 2. Hai Bảng Màu Chính (Themes — Cập nhật Goal 7 Azur Teal)
 
-### Theme 1: `classic` — Classic PL/SQL Dev 14 Light (Mặc định)
+### Theme 1: `classic` — Azur Teal Light (Mặc định, chống chói)
 | Token | Giá trị | Mục đích sử dụng |
 |---|---|---|
-| `--bg-chrome` | `#f5f6f8` | Nền thanh toolbar, sidebar header, status bar |
-| `--bg-surface` | `#ffffff` | Nền vùng tab, tree view, modal, input, data grid |
-| `--bg-subtle` | `#eceff4` | Nền hover, header bảng, tab không active |
-| `--bg-selected` | `#dce8f7` | Dòng/node đang chọn |
-| `--border-color` | `#c8cdd5` | Viền 1px giữa các panel, bảng, nút |
-| `--text-primary` | `#1e242b` | Chữ chính |
-| `--text-muted` | `#5c6672` | Chữ mô tả, timestamp, metadata |
-| `--accent` | `#1f6feb` | Nút hành động chính, viền focus |
-| `--danger` | `#c62828` | Nút Break/Xóa/Lỗi |
+| `--accent` (Primary) | `#11769C` | Nút hành động chính (`Logon`, `Save`, focus ring, active stripe) |
+| `--sb-bg` (Sidebar) | `#1F3033` | Nền Menu Bar trên cùng, Left Sidebar (`Objects`/`Connections`/`Windows`), Status Bar |
+| `--accent-lime` (Accent) | `#8CC63E` | Trạng thái Connected, icon Execute, active sidebar tab underline |
+| `--bg-chrome` (Background) | `#F0F2F5` | Nền Action Toolbar, Tab Strip không active, header bảng, splitters |
+| `--bg-surface` (Surface) | `#FFFFFF` | Nền Editor, Grid cells, tab đang active, modal |
+| `--bg-subtle` | `#E4E8EE` | Nền hover control, sub-header |
+| `--bg-selected` | `#D9EDF4` | Dòng/ô đang chọn |
+| `--border-color` | `#D0D7DE` | Viền 1px dịu mắt giữa các panel |
+| `--text-primary` | `#1F3033` | Chữ chính |
+| `--text-muted` | `#5F7075` | Chữ mô tả, metadata |
+| `--danger` | `#C93B3B` | Nút Break/Xóa/Lỗi |
 
-### Theme 2: `night` — Night Low-Profile (Ca đêm / Dịu mắt)
+### Theme 2: `night` — Azur Deep Night (Ca đêm / Dịu mắt)
 | Token | Giá trị | Mục đích sử dụng |
 |---|---|---|
-| `--bg-chrome` | `#1c1f24` | Nền toolbar, sidebar, status bar |
-| `--bg-surface` | `#14171a` | Nền tab, tree view, grid |
-| `--bg-subtle` | `#252a31` | Hover, header bảng, tab không active |
-| `--bg-selected` | `#2a394a` | Dòng/node đang chọn |
-| `--border-color` | `#323842` | Viền 1px phân tách |
-| `--text-primary` | `#d8dde6` | Chữ chính (độ tương phản dịu, không chói) |
-| `--text-muted` | `#8b949e` | Chữ phụ |
-| `--accent` | `#4c8bf5` | Hành động chính |
-| `--danger` | `#e05252` | Cảnh báo / ngắt |
+| `--accent` (Primary) | `#2B9AC4` | Hành động chính |
+| `--sb-bg` (Sidebar) | `#141F22` | Nền Menu Bar, Left Sidebar, Status Bar |
+| `--accent-lime` (Accent) | `#8CC63E` | Trạng thái Connected, Execute, active highlight |
+| `--bg-chrome` (Background) | `#1B282B` | Toolbar, tab không active, header bảng |
+| `--bg-surface` (Surface) | `#152023` | Tab active, Editor, Data Grid |
+| `--bg-subtle` | `#233337` | Hover |
+| `--bg-selected` | `#1E4452` | Dòng/ô đang chọn |
+| `--border-color` | `#2E4247` | Viền 1px phân tách |
+| `--text-primary` | `#DCE4E7` | Chữ chính |
+| `--text-muted` | `#899EA4` | Chữ phụ |
+| `--danger` | `#E05A5A` | Cảnh báo / ngắt |
 
 ---
 
@@ -44,17 +48,20 @@ Mỗi Saved Connection gắn `env_tag` (`DEV` / `QAS` / `PRD`) để hiển th�
 
 | Env Tag | Màu chữ / Viền (`classic`) | Nền nhạt (`classic`) | Mục đích |
 |---|---|---|---|
-| `DEV` | `#2e7d32` | `#e8f5e9` | Môi trường phát triển |
-| `QAS` | `#b26a00` | `#fff4e0` | Môi trường test / UAT / QAS |
-| `PRD` | `#c62828` | `#fdecea` | Production (cảnh báo đỏ rõ ràng) |
+| `DEV` | `#5E8F22` | `#EEF7E2` | Môi trường phát triển |
+| `QAS` | `#B86B00` | `#FFF4E0` | Môi trường test / UAT / QAS |
+| `PRD` | `#C93B3B` | `#FDECEC` | Production (cảnh báo đỏ rõ ràng) |
 
 ---
 
-## 4. Kích thước Khung Cửa Sổ (Layout Metrics)
-- **Top Toolbar:** cao `30px`, 1 hàng nút compact (Logon, New Tab, Session Mode selector, Commit `F10`, Rollback `Shift+F10`, Theme toggle).
-- **Left Sidebar (`ConnectionTree` / sau này kèm `ObjectBrowser` & `WindowList`):** mặc định rộng `240px` (kéo chỉnh `180px`–`420px`).
-- **Center MDI Tab Strip:** cao `26px`, hiển thị biểu tượng trạng thái session (xanh = `connected`, đỏ = `disconnected`, vàng = `reconnecting`), dấu `*` khi `dirtyTx`, nút đổi connection pin cho tab và nút đóng `×`.
-- **Bottom Status Bar:** cao `22px`, hiển thị `Env Badge`, `USER@DATABASE`, `SID`, trạng thái Transaction (`Clean` / `Uncommitted Tx`), và trạng thái App/Theme.
+## 4. Kích thước Khung Cửa Sổ (Layout Metrics — Cập nhật Goal 8 Streamlined PL/SQL Dev 14)
+- **Tier 1 — Menu Bar (`#1F3033`):** cao `26px`, menu `File | Session | Tools | Configure` + Theme toggle, Settings, Sidebar collapse (`Ctrl+B`).
+- **Tier 2 — Action Toolbar (`#F0F2F5`):** cao `30px` (có nút `^`/`v` thu/mở nhanh), tối giản các nút thường dùng kèm icon SVG (`white-space: nowrap`, tự rút gọn nhãn phụ dưới `1120px`).
+- **Left Sidebar (`#1F3033`):** chỉ gồm **2 tab chuẩn `Connections | Objects`**, mặc định rộng `240px` (kéo chỉnh `180px`–`460px`, thu gọn bằng `Ctrl+B`), không có ô nhập tay TNS.
+- **Center MDI Tab Strip (`#F0F2F5` / tab active `#FFFFFF`):** cao `26px`, tab cuộn ngang tự động, bên phải tích hợp **Connection Pill (`[ENV] user@db ▾`)** và nút **Window List (`▾`)** — xóa bỏ thanh phụ `Tab Connection` và thanh toolbar dọc bên trái từng editor để trả 100% chiều rộng cho SQL/PLSQL Editor.
+- **Bottom Status Bar (`#1F3033`):** cao `22px`, hiển thị `Env Badge`, `USER@DATABASE`, `SID`, Transaction, Elapsed, Rows, Cursor Ln/Col, Version.
+- **Data Grid (`VirtualDataGrid.vue`, cập nhật Goal 9):** Toolbar dùng hoàn toàn icon SVG `24×22px` chuẩn PL/SQL Developer 14 (`Edit Lock`, `+ Row`, `- Row`, `Post`, `Next 100`, `Fetch All`, `Copy`, `Copy+Hdr`, `Export ▾`); tích hợp song song ô lọc dữ liệu (`Filter rows...`) và ô tìm/nhảy/lọc cột (`Find column...`); hỗ trợ chọn cả dòng (click `#`), chọn cả cột (click header), chọn vùng/tất cả (`Ctrl+A`), và menu chuột phải đầy đủ.
+- **Global Toast Notifications (`ToastHost.vue`):** Góc dưới-phải (`right: 12px; bottom: 30px`, ngay trên Status Bar), tối đa 4 toast đồng thời, dải màu trái phân loại `success` / `info` / `warn` / `error`.
 
 ---
 

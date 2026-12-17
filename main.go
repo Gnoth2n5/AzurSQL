@@ -7,6 +7,7 @@ import (
 	"log"
 	"net/http"
 	_ "net/http/pprof"
+	"os"
 	"time"
 
 	"azursql/internal/app"
@@ -107,11 +108,12 @@ func main() {
 	toolsAPI := app.NewToolsAPI(searchSvc, monitorSvc, toolsRepo)
 
 	if err := wails.Run(&options.App{
-		Title:     "AzurSQL",
-		Width:     1280,
-		Height:    800,
-		MinWidth:  900,
-		MinHeight: 600,
+		Title:            "AzurSQL",
+		Width:            1120,
+		Height:           700,
+		MinWidth:         900,
+		MinHeight:        600,
+		WindowStartState: options.Maximised,
 		AssetServer: &assetserver.Options{
 			Assets: assets,
 		},
@@ -166,7 +168,18 @@ func main() {
 			return choice != "Yes"
 		},
 		OnShutdown: func(ctx context.Context) {
+			go func() {
+				time.Sleep(4 * time.Second)
+				os.Exit(0)
+			}()
+			querySvc.CloseAll()
+			for _, s := range sessMgr.ListTabSessions() {
+				programSvc.CancelInvalidCompile(s.TabID)
+				testSvc.CancelTab(s.TabID)
+				searchSvc.CancelTab(s.TabID)
+			}
 			sessMgr.Stop()
+			_ = db.Close()
 		},
 		Bind: []interface{}{
 			connAPI,
@@ -179,4 +192,5 @@ func main() {
 	}); err != nil {
 		log.Fatalf("wails run error: %v", err)
 	}
+	os.Exit(0)
 }

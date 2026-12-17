@@ -130,40 +130,6 @@ function onBottomDragStart(e: MouseEvent) {
 
 <template>
   <div class="progwin">
-    <!-- Compact vertical left toolbar -->
-    <div class="v-toolbar">
-      <button
-        class="v-btn primary"
-        :disabled="st.compiling || !connected"
-        title="Compile active section (F8)"
-        @click="prog.compileProgram(tabId)"
-      >
-        ⚙
-      </button>
-      <button
-        v-if="st.hasBody"
-        class="v-btn"
-        :disabled="st.compiling || !connected"
-        title="Compile Spec & Body"
-        @click="prog.compileProgram(tabId, 'both')"
-      >
-        ⚙⚙
-      </button>
-      <div class="v-sep"></div>
-      <button class="v-btn" title="Save to File (Ctrl+S)" @click="prog.saveProgramFile(tabId, false)">💾</button>
-      <button class="v-btn" title="Save As..." @click="prog.saveProgramFile(tabId, true)">📄</button>
-      <div class="v-sep"></div>
-      <button class="v-btn" title="Compare with DB (Diff)" @click="prog.openDiffForProgram(tabId)">⇄</button>
-      <button
-        class="v-btn"
-        :class="{ 'v-active': st.showOutline }"
-        title="Toggle Code Outline"
-        @click="st.showOutline = !st.showOutline"
-      >
-        ☰
-      </button>
-    </div>
-
     <div ref="bodyWrapRef" class="prog-main">
       <!-- Top Header Strip: Spec / Body Tabs + Status -->
       <div class="prog-header">
@@ -213,6 +179,27 @@ function onBottomDragStart(e: MouseEvent) {
             {{ st.activeSection === 'body' ? st.bodyStatus || st.specStatus : st.specStatus }}
           </span>
           <span class="muted">{{ st.lastMessage }}</span>
+        </div>
+
+        <div class="prog-actions">
+          <button
+            v-if="st.hasBody"
+            :disabled="st.compiling || !connected"
+            title="Compile Spec & Body together"
+            @click="prog.compileProgram(tabId, 'both')"
+          >
+            Compile Both
+          </button>
+          <button title="Save to File (Ctrl+S)" @click="prog.saveProgramFile(tabId, false)">Save</button>
+          <button title="Save As..." @click="prog.saveProgramFile(tabId, true)">Save As</button>
+          <button title="Compare with DB (Diff)" @click="prog.openDiffForProgram(tabId)">Diff</button>
+          <button
+            :class="{ primary: st.showOutline }"
+            title="Toggle Code Outline"
+            @click="st.showOutline = !st.showOutline"
+          >
+            Outline
+          </button>
         </div>
       </div>
 
@@ -303,31 +290,16 @@ function onBottomDragStart(e: MouseEvent) {
   width: 100%;
   min-height: 0;
 }
-.v-toolbar {
-  width: 30px;
-  background: var(--bg-chrome);
-  border-right: 1px solid var(--border-color);
+.prog-actions {
   display: flex;
-  flex-direction: column;
   align-items: center;
-  padding: 4px 2px;
-  gap: 3px;
+  gap: 4px;
   flex-shrink: 0;
 }
-.v-btn {
-  width: 24px;
-  height: 22px;
-  padding: 0;
-  font-size: 11px;
-}
-.v-btn.v-active {
-  background: var(--bg-selected);
-  border-color: var(--accent);
-}
-.v-sep {
-  width: 18px;
-  border-top: 1px solid var(--border-color);
-  margin: 2px 0;
+.prog-actions button {
+  height: 20px;
+  padding: 0 7px;
+  font-size: 10px;
 }
 .prog-main {
   flex: 1;
@@ -337,7 +309,7 @@ function onBottomDragStart(e: MouseEvent) {
   flex-direction: column;
 }
 .prog-header {
-  height: 26px;
+  height: 28px;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border-color);
   display: flex;
@@ -345,6 +317,8 @@ function onBottomDragStart(e: MouseEvent) {
   justify-content: space-between;
   padding: 0 6px;
   gap: 8px;
+  white-space: nowrap;
+  overflow: hidden;
 }
 .sec-tabs {
   display: flex;

@@ -12,6 +12,8 @@ import (
 	"azursql/internal/oracle"
 	"azursql/internal/oracle/tns"
 	"azursql/internal/storage"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
 
 type AppInfo struct {
@@ -68,7 +70,7 @@ func (a *ConnectionAPI) SetContext(ctx context.Context) {
 func (a *ConnectionAPI) GetAppInfo() AppInfo {
 	return AppInfo{
 		Name:    "AzurSQL",
-		Version: "1.0.0",
+		Version: "1.3.1",
 		DataDir: a.paths.DataDir,
 		DBPath:  a.paths.DBPath,
 		ExeDir:  a.paths.ExeDir,
@@ -160,6 +162,50 @@ func (a *ConnectionAPI) ListTNSEntries(filePath string) ([]tns.TNSEntry, error) 
 		return d.Entries, err
 	}
 	return tns.ParseFile(filePath)
+}
+
+// ChooseTNSFile opens a native OS file picker for tnsnames.ora, saves the chosen path
+// in AppSettings, and returns parsed entries immediately without manual typing.
+func (a *ConnectionAPI) ChooseTNSFile() (TNSDiscovery, error) {
+	if a.ctx == nil {
+		return TNSDiscovery{}, errors.New("wails context unavailable")
+	}
+	chosen, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Select tnsnames.ora",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Oracle TNS Names (tnsnames.ora; *.ora)", Pattern: "*.ora"},
+			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+		},
+	})
+	if err != nil {
+		return TNSDiscovery{}, err
+	}
+	if strings.TrimSpace(chosen) == "" {
+		return a.DiscoverTNS("")
+	}
+	entries, err := tns.ParseFile(chosen)
+	if err != nil {
+		return TNSDiscovery{}, err
+	}
+	if st, err := a.repo.GetSettings(); err == nil {
+		st.TNSAdminPath = chosen
+		_, _ = a.repo.SaveSettings(st)
+	}
+	files := tns.DiscoverFiles(chosen, a.paths.ExeDir, a.paths.DataDir)
+	return TNSDiscovery{
+		Files:   files,
+		Entries: entries,
+		Active:  chosen,
+	}, nil
+}
+
+// AutoDetectTNS clears custom override path and re-discovers tnsnames.ora from environment/PATH/Oracle dirs.
+func (a *ConnectionAPI) AutoDetectTNS() (TNSDiscovery, error) {
+	if st, err := a.repo.GetSettings(); err == nil {
+		st.TNSAdminPath = ""
+		_, _ = a.repo.SaveSettings(st)
+	}
+	return a.DiscoverTNS("")
 }
 
 func (a *ConnectionAPI) ListFolders() ([]storage.Folder, error) {

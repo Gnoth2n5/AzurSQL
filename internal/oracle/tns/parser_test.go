@@ -69,3 +69,33 @@ func TestDiscoverFiles(t *testing.T) {
 		t.Fatalf("unexpected discovery order/dedup: %v", found)
 	}
 }
+
+func TestDiscoverFilesFromPATHAndOracleHome(t *testing.T) {
+	oraBinDir := filepath.Join(t.TempDir(), "instantclient", "bin")
+	netAdmin := filepath.Join(filepath.Dir(oraBinDir), "network", "admin")
+	if err := os.MkdirAll(oraBinDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(netAdmin, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oraFile := filepath.Join(netAdmin, "tnsnames.ora")
+	if err := os.WriteFile(oraFile, []byte("FROM_PATH=(DESCRIPTION=(CONNECT_DATA=(SID=P)))"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", oraBinDir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	t.Setenv("TNS_ADMIN", "")
+	t.Setenv("ORACLE_HOME", "")
+
+	found := DiscoverFiles("", "", "")
+	has := false
+	for _, f := range found {
+		if f == oraFile {
+			has = true
+			break
+		}
+	}
+	if !has {
+		t.Fatalf("expected %s to be auto-discovered via PATH bin/../network/admin, got %v", oraFile, found)
+	}
+}

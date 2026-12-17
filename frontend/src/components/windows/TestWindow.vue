@@ -72,54 +72,6 @@ const activeCursorResult = computed(() => {
 
 <template>
   <div class="testwin">
-    <!-- Vertical mini-toolbar -->
-    <div class="v-toolbar">
-      <button
-        class="v-btn primary"
-        :disabled="st.running || tabObj?.session?.status !== 'connected'"
-        title="Execute Test Script (F8)"
-        @click="testStore.executeTestTab(tabId)"
-      >
-        ▶
-      </button>
-      <button
-        class="v-btn danger"
-        :disabled="!st.running"
-        title="Break / Cancel (Shift+Esc)"
-        @click="testStore.cancelTestTab(tabId)"
-      >
-        ■
-      </button>
-      <button class="v-btn" title="Scan :bind variables from script" @click="testStore.scanBinds(tabId)">
-        :v
-      </button>
-      <button
-        class="v-btn"
-        :class="{ 'v-active': st.enableDbmsOutput }"
-        title="Toggle DBMS_OUTPUT capture"
-        @click="st.enableDbmsOutput = !st.enableDbmsOutput"
-      >
-        O
-      </button>
-      <div class="v-sep"></div>
-      <button
-        class="v-btn"
-        :disabled="!tabObj?.session?.dirtyTx"
-        title="Commit (F10)"
-        @click="connStore.commitActiveTab()"
-      >
-        C
-      </button>
-      <button
-        class="v-btn"
-        :disabled="!tabObj?.session?.dirtyTx"
-        title="Rollback (Shift+F10)"
-        @click="connStore.rollbackActiveTab()"
-      >
-        R
-      </button>
-    </div>
-
     <div ref="containerRef" class="split-col">
       <div class="top-pane" :style="{ height: topRatio + '%' }">
         <MonacoSqlEditor
@@ -162,6 +114,14 @@ const activeCursorResult = computed(() => {
             DBMS_OUTPUT ({{ st.dbmsOutput.length }})
           </button>
           <div class="spacer"></div>
+          <button
+            class="tab-pill"
+            :class="{ active: st.enableDbmsOutput }"
+            title="Capture DBMS_OUTPUT on Execute"
+            @click="st.enableDbmsOutput = !st.enableDbmsOutput"
+          >
+            DBMS_OUT
+          </button>
           <span v-if="st.running" class="run-ind mono">Running test...</span>
           <span v-else-if="st.message" class="msg-ind mono">{{ st.message }}</span>
         </div>
@@ -272,33 +232,19 @@ const activeCursorResult = computed(() => {
   height: 100%;
   min-height: 0;
 }
-.v-toolbar {
-  width: 28px;
-  background: var(--bg-chrome);
-  border-right: 1px solid var(--border-color);
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  padding: 4px 2px;
-  gap: 4px;
+.tab-pill {
+  height: 19px;
+  padding: 0 7px;
+  margin-bottom: 3px;
+  font-size: 10px;
+  color: var(--text-muted);
+  background: var(--bg-surface);
 }
-.v-btn {
-  width: 22px;
-  height: 22px;
-  padding: 0;
-  font-weight: 700;
-  font-size: 11px;
-}
-.v-active {
+.tab-pill.active {
   background: var(--bg-selected);
   border-color: var(--accent);
   color: var(--accent);
-}
-.v-sep {
-  width: 18px;
-  height: 1px;
-  background: var(--border-color);
-  margin: 2px 0;
+  font-weight: 600;
 }
 .split-col {
   flex: 1;
@@ -324,25 +270,29 @@ const activeCursorResult = computed(() => {
   flex-direction: column;
 }
 .res-tabs {
-  height: 24px;
+  height: 26px;
   display: flex;
   align-items: flex-end;
   gap: 2px;
-  padding: 2px 6px 0;
+  padding: 3px 6px 0;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border-color);
+  overflow-x: auto;
+  overflow-y: hidden;
 }
 .res-tab {
-  height: 21px;
-  padding: 0 8px;
+  height: 22px;
+  padding: 0 9px;
   background: var(--bg-subtle);
   border: 1px solid var(--border-color);
   border-bottom: none;
+  border-radius: 3px 3px 0 0;
   font-size: 11px;
 }
 .res-tab.active {
   background: var(--bg-surface);
   font-weight: 600;
+  border-top: 2px solid var(--accent);
 }
 .res-tab.has-err {
   color: var(--danger);

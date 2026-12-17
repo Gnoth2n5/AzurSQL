@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 )
 
@@ -168,9 +169,10 @@ func extractMeta(rawDesc string) TNSEntry {
 }
 
 // DiscoverFiles locates candidate tnsnames.ora files across custom path, app dirs,
-// TNS_ADMIN, and ORACLE_HOME, preserving priority order without duplicates.
+// TNS_ADMIN, ORACLE_HOME, PATH entries, and common Windows Oracle/Instant Client folders,
+// preserving priority order without duplicates.
 func DiscoverFiles(customPath, exeDir, dataDir string) []string {
-	candidates := make([]string, 0, 8)
+	candidates := make([]string, 0, 24)
 	addCandidate := func(p string) {
 		p = strings.TrimSpace(p)
 		if p == "" {
@@ -200,6 +202,44 @@ func DiscoverFiles(customPath, exeDir, dataDir string) []string {
 	}
 	if oraHome := os.Getenv("ORACLE_HOME"); oraHome != "" {
 		addCandidate(filepath.Join(oraHome, "network", "admin", "tnsnames.ora"))
+	}
+
+	// Scan directories on PATH (Oracle Instant Client / Oracle Home bin dirs)
+	if pathEnv := os.Getenv("PATH"); pathEnv != "" {
+		for _, dir := range filepath.SplitList(pathEnv) {
+			dir = strings.TrimSpace(dir)
+			if dir == "" {
+				continue
+			}
+			addCandidate(filepath.Join(dir, "tnsnames.ora"))
+			addCandidate(filepath.Join(dir, "network", "admin", "tnsnames.ora"))
+			if strings.EqualFold(filepath.Base(dir), "bin") {
+				addCandidate(filepath.Join(filepath.Dir(dir), "network", "admin", "tnsnames.ora"))
+			}
+		}
+	}
+
+	// Bounded shallow globs for standard Windows Oracle / Instant Client locations
+	if runtime.GOOS == "windows" {
+		patterns := []string{
+			`C:\oracle\*\network\admin\tnsnames.ora`,
+			`C:\oracle\*\*\network\admin\tnsnames.ora`,
+			`D:\oracle\*\network\admin\tnsnames.ora`,
+			`C:\app\*\product\*\*\network\admin\tnsnames.ora`,
+			`C:\instantclient*\network\admin\tnsnames.ora`,
+			`C:\instantclient*\tnsnames.ora`,
+			`D:\instantclient*\network\admin\tnsnames.ora`,
+			`D:\instantclient*\tnsnames.ora`,
+			`D:\App\*\network\admin\tnsnames.ora`,
+			`D:\App\*\tnsnames.ora`,
+		}
+		for _, pat := range patterns {
+			if matches, err := filepath.Glob(pat); err == nil {
+				for _, m := range matches {
+					addCandidate(m)
+				}
+			}
+		}
 	}
 
 	seen := make(map[string]struct{}, len(candidates))

@@ -28,6 +28,18 @@ async function save() {
     busy.value = false
   }
 }
+
+async function handleBrowseTNS() {
+  const d = await connStore.browseTNSFile()
+  if (d) {
+    form.value.tnsAdminPath = d.activeFile
+  }
+}
+
+async function handleAutoTNS() {
+  await connStore.autoDetectTNS()
+  form.value.tnsAdminPath = ''
+}
 </script>
 
 <template>
@@ -42,8 +54,8 @@ async function save() {
         <div class="fld">
           <label>Theme:</label>
           <select v-model="form.theme">
-            <option value="classic">Classic Light (PL/SQL Developer 14)</option>
-            <option value="night">Night Low-Profile (Dark Shift)</option>
+            <option value="classic">Azur Teal Light (Default)</option>
+            <option value="night">Azur Deep Night (Dark Shift)</option>
           </select>
         </div>
 
@@ -62,8 +74,14 @@ async function save() {
         </div>
 
         <div class="fld">
-          <label>Custom TNS Path:</label>
-          <input v-model="form.tnsAdminPath" class="mono" placeholder="Auto-discover TNS_ADMIN / ORACLE_HOME" />
+          <label>tnsnames.ora File:</label>
+          <div class="tns-pick">
+            <span class="tns-val mono" :title="form.tnsAdminPath || connStore.tnsDiscovery.activeFile">
+              {{ form.tnsAdminPath || connStore.tnsDiscovery.activeFile || 'Auto-detect (TNS_ADMIN / PATH)' }}
+            </span>
+            <button type="button" @click="handleBrowseTNS">Browse...</button>
+            <button type="button" title="Reset to automatic discovery" @click="handleAutoTNS">Auto</button>
+          </div>
         </div>
 
         <hr class="sep" />
@@ -160,5 +178,23 @@ async function save() {
   padding: 6px 10px;
   background: var(--bg-chrome);
   border-top: 1px solid var(--border-color);
+}
+.tns-pick {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+.tns-val {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+  padding: 3px 6px;
+  background: var(--bg-chrome);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
 }
 </style>

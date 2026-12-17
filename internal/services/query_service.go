@@ -222,6 +222,33 @@ func (q *QueryService) CloseTabCursors(tabID string) {
 	}
 }
 
+// CloseAll cancels all active queries and closes every open streaming cursor.
+// Must be called on shutdown before SessionManager.Stop() so sql.DB.Close() never blocks.
+func (q *QueryService) CloseAll() {
+	q.mu.Lock()
+	cancels := make([]context.CancelFunc, 0, len(q.cancels))
+	for id, cancel := range q.cancels {
+		if cancel != nil {
+			cancels = append(cancels, cancel)
+		}
+		delete(q.cancels, id)
+	}
+	toClose := make([]*activeCursor, 0, len(q.cursors))
+	for id, ac := range q.cursors {
+		toClose = append(toClose, ac)
+		delete(q.cursors, id)
+	}
+	q.tabCur = make(map[string][]string)
+	q.mu.Unlock()
+
+	for _, cancel := range cancels {
+		cancel()
+	}
+	for _, ac := range toClose {
+		ac.close()
+	}
+}
+
 func (q *QueryService) registerCursor(tabID string, ac *activeCursor) {
 	q.mu.Lock()
 	q.cursors[ac.resultID] = ac

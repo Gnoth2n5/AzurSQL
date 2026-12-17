@@ -2,8 +2,10 @@
 import { reactive, ref, watch, computed } from 'vue'
 import { azurApi, type ConnectionProfile } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
+import { useToastStore } from '../../stores/toastStore'
 
 const store = useConnectionStore()
+const toast = useToastStore()
 
 const emptyProfile = (): ConnectionProfile => ({
   id: 0,
@@ -52,6 +54,30 @@ const selectedTnsMeta = computed(() =>
   store.tnsEntries.find((e) => e.alias.toLowerCase() === form.tnsAlias.toLowerCase())
 )
 
+async function handleBrowseTNS() {
+  try {
+    const d = await store.browseTNSFile()
+    if (d && d.entries.length > 0 && !d.entries.some((x) => x.alias.toLowerCase() === form.tnsAlias.toLowerCase())) {
+      form.tnsAlias = d.entries[0].alias
+    }
+  } catch (e) {
+    statusOk.value = false
+    statusMsg.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
+async function handleAutoDetectTNS() {
+  try {
+    const d = await store.autoDetectTNS()
+    if (d && d.entries.length > 0 && !d.entries.some((x) => x.alias.toLowerCase() === form.tnsAlias.toLowerCase())) {
+      form.tnsAlias = d.entries[0].alias
+    }
+  } catch (e) {
+    statusOk.value = false
+    statusMsg.value = e instanceof Error ? e.message : String(e)
+  }
+}
+
 function buildPayload(): ConnectionProfile {
   return {
     ...form,
@@ -69,9 +95,12 @@ async function handleTest() {
     const res = await azurApi.testConnection(buildPayload(), passwordInput.value)
     statusOk.value = res.ok
     statusMsg.value = res.message
+    if (res.ok) toast.success(res.message)
+    else toast.error(res.message)
   } catch (e) {
     statusOk.value = false
     statusMsg.value = e instanceof Error ? e.message : String(e)
+    toast.error(statusMsg.value)
   } finally {
     testing.value = false
   }
@@ -82,9 +111,11 @@ async function handleSaveOnly() {
     await azurApi.saveConnection(buildPayload())
     await store.refreshCatalog()
     store.logonOpen = false
+    toast.success('Connection profile saved.')
   } catch (e) {
     statusOk.value = false
     statusMsg.value = e instanceof Error ? e.message : String(e)
+    toast.error(statusMsg.value)
   }
 }
 
@@ -174,9 +205,17 @@ async function handleConnect() {
 
         <template v-if="form.connType === 'tns'">
           <div class="form-row">
-            <label>Database (TNS Alias)</label>
+            <div class="tns-hdr-row">
+              <label>Database (TNS Alias — {{ store.tnsEntries.length }} found)</label>
+              <div class="tns-btns">
+                <button type="button" class="mini-tns-btn" title="Auto-detect tnsnames.ora from Oracle/PATH" @click="handleAutoDetectTNS">Auto-Detect</button>
+                <button type="button" class="mini-tns-btn" title="Select tnsnames.ora file..." @click="handleBrowseTNS">Browse...</button>
+              </div>
+            </div>
             <select v-model="form.tnsAlias">
-              <option value="" disabled>Select TNS alias...</option>
+              <option value="" disabled>
+                {{ store.tnsEntries.length ? 'Select TNS alias...' : 'No tnsnames.ora detected — click Browse...' }}
+              </option>
               <option v-for="e in store.tnsEntries" :key="e.alias" :value="e.alias">
                 {{ e.alias }} ({{ e.host }}:{{ e.port }} / {{ e.serviceName || e.sid }})
               </option>
@@ -184,6 +223,9 @@ async function handleConnect() {
           </div>
           <div v-if="selectedTnsMeta" class="tns-preview mono">
             {{ selectedTnsMeta.host }}:{{ selectedTnsMeta.port }} — {{ selectedTnsMeta.serviceName ? 'SERVICE=' + selectedTnsMeta.serviceName : 'SID=' + selectedTnsMeta.sid }}
+          </div>
+          <div class="tns-src mono" :title="store.tnsDiscovery.activeFile">
+            Source: {{ store.tnsDiscovery.activeFile || 'Auto-detect found none (click Browse...)' }}
           </div>
         </template>
 
@@ -335,6 +377,28 @@ async function handleConnect() {
   padding: 7px 10px;
   background: var(--bg-chrome);
   border-top: 1px solid var(--border-color);
+}
+.tns-hdr-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.tns-btns {
+  display: flex;
+  gap: 4px;
+}
+.mini-tns-btn {
+  height: 19px;
+  padding: 0 6px;
+  font-size: 10px;
+}
+.tns-src {
+  font-size: 10px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .spacer {
   flex: 1;

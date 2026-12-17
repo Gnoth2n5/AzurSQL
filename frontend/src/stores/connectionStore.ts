@@ -11,6 +11,7 @@ import {
   type TNSDiscovery,
   type TNSEntry
 } from '../api/azursql'
+import { useToastStore } from './toastStore'
 
 export interface WorkspaceTab {
   tabId: string
@@ -22,6 +23,7 @@ export interface WorkspaceTab {
 let tabCounter = 1
 
 export const useConnectionStore = defineStore('connection', () => {
+  const toast = useToastStore()
   const appInfo = ref<AppInfo | null>(null)
   const settings = ref<AppSettings>({
     sessionMode: 'multi',
@@ -260,12 +262,44 @@ export const useConnectionStore = defineStore('connection', () => {
     await azurApi.saveSettings(settings.value)
   }
 
+  async function browseTNSFile() {
+    if (!isWailsRuntime()) return
+    const d = await azurApi.chooseTNSFile()
+    tnsDiscovery.value = d
+    tnsEntries.value = d.entries
+    settings.value.tnsAdminPath = d.activeFile
+    if (d.activeFile) {
+      toast.success(`Loaded ${d.entries.length} TNS entries from ${d.activeFile}`)
+    }
+    return d
+  }
+
+  async function autoDetectTNS() {
+    if (!isWailsRuntime()) return
+    const d = await azurApi.autoDetectTNS()
+    tnsDiscovery.value = d
+    tnsEntries.value = d.entries
+    settings.value.tnsAdminPath = ''
+    if (d.entries.length > 0) {
+      toast.success(`Auto-detected ${d.entries.length} TNS entries`)
+    } else {
+      toast.warn('No tnsnames.ora found automatically. Use Browse... to pick one.')
+    }
+    return d
+  }
+
   async function connectWithProfile(p: ConnectionProfile, passwordOverride = '', tabId = activeTabId.value) {
     lastBannerError.value = ''
-    const info = await azurApi.connectTab(tabId, p, passwordOverride)
-    updateTabSession(info)
-    await refreshCatalog()
-    return info
+    try {
+      const info = await azurApi.connectTab(tabId, p, passwordOverride)
+      updateTabSession(info)
+      await refreshCatalog()
+      toast.success(`Connected to ${info.username}@${info.database}`)
+      return info
+    } catch (e) {
+      toast.error('Connection failed: ' + (e instanceof Error ? e.message : String(e)))
+      throw e
+    }
   }
 
   async function switchActiveTabProfile(profileId: number) {
@@ -276,26 +310,48 @@ export const useConnectionStore = defineStore('connection', () => {
       openLogonModal(prof, activeTab.value.tabId)
       return
     }
-    const info = await azurApi.switchTabConnection(activeTab.value.tabId, profileId, '')
-    updateTabSession(info)
+    try {
+      const info = await azurApi.switchTabConnection(activeTab.value.tabId, profileId, '')
+      updateTabSession(info)
+      toast.success(`Connected to ${info.username}@${info.database}`)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      lastBannerError.value = msg
+      toast.error('Connection failed: ' + msg)
+    }
   }
 
   async function reconnectActiveTab() {
     if (!activeTab.value) return
-    const info = await azurApi.reconnectTab(activeTab.value.tabId)
-    updateTabSession(info)
+    try {
+      const info = await azurApi.reconnectTab(activeTab.value.tabId)
+      updateTabSession(info)
+      toast.success(`Reconnected to ${info.username}@${info.database}`)
+    } catch (e) {
+      toast.error('Reconnect failed: ' + (e instanceof Error ? e.message : String(e)))
+    }
   }
 
   async function commitActiveTab() {
     if (!activeTab.value) return
-    const info = await azurApi.commitTab(activeTab.value.tabId)
-    updateTabSession(info)
+    try {
+      const info = await azurApi.commitTab(activeTab.value.tabId)
+      updateTabSession(info)
+      toast.success('Transaction committed.')
+    } catch (e) {
+      toast.error('Commit failed: ' + (e instanceof Error ? e.message : String(e)))
+    }
   }
 
   async function rollbackActiveTab() {
     if (!activeTab.value) return
-    const info = await azurApi.rollbackTab(activeTab.value.tabId)
-    updateTabSession(info)
+    try {
+      const info = await azurApi.rollbackTab(activeTab.value.tabId)
+      updateTabSession(info)
+      toast.info('Transaction rolled back.')
+    } catch (e) {
+      toast.error('Rollback failed: ' + (e instanceof Error ? e.message : String(e)))
+    }
   }
 
   async function setSessionMode(mode: 'multi' | 'dual' | 'single') {
@@ -303,6 +359,7 @@ export const useConnectionStore = defineStore('connection', () => {
     if (isWailsRuntime()) {
       settings.value = await azurApi.saveSettings(settings.value)
     }
+    toast.info(`Session mode switched to ${mode.toUpperCase()}`)
   }
 
   async function toggleTheme() {
@@ -319,6 +376,7 @@ export const useConnectionStore = defineStore('connection', () => {
     if (isWailsRuntime()) {
       settings.value = await azurApi.saveSettings(settings.value)
     }
+    toast.success('Preferences saved.')
   }
 
   async function trackRecentFile(filePath: string) {
@@ -365,6 +423,8 @@ export const useConnectionStore = defineStore('connection', () => {
     openLogonModal,
     refreshCatalog,
     reloadTNS,
+    browseTNSFile,
+    autoDetectTNS,
     connectWithProfile,
     switchActiveTabProfile,
     reconnectActiveTab,

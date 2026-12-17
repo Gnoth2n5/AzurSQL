@@ -1,0 +1,591 @@
+<script setup lang="ts">
+import { onMounted, onUnmounted, ref } from 'vue'
+import { useConnectionStore } from '../../stores/connectionStore'
+import { useProgramStore } from '../../stores/programStore'
+import { useTestStore } from '../../stores/testStore'
+import { useToolsStore } from '../../stores/toolsStore'
+
+defineProps<{
+  isConnected: boolean
+  canExecute: boolean
+  isRunning: boolean
+  isProgramTab: boolean
+  dirtyTx: boolean
+  sidebarCollapsed: boolean
+}>()
+
+const emit = defineEmits<{
+  (e: 'newSql'): void
+  (e: 'execute'): void
+  (e: 'breakExec'): void
+  (e: 'explain'): void
+  (e: 'openPath', path: string): void
+  (e: 'toggleSidebar'): void
+}>()
+
+const store = useConnectionStore()
+const prog = useProgramStore()
+const testStore = useTestStore()
+const tools = useToolsStore()
+
+type MenuName = 'file' | 'session' | 'tools' | 'configure' | null
+const openMenu = ref<MenuName>(null)
+const navRoot = ref<HTMLElement | null>(null)
+const actionBarCollapsed = ref(false)
+
+function toggleMenu(m: Exclude<MenuName, null>) {
+  openMenu.value = openMenu.value === m ? null : m
+}
+
+function hoverMenu(m: Exclude<MenuName, null>) {
+  if (openMenu.value !== null) {
+    openMenu.value = m
+  }
+}
+
+function runAndClose(fn: () => void) {
+  openMenu.value = null
+  fn()
+}
+
+function onDocClick(ev: MouseEvent) {
+  if (openMenu.value && navRoot.value && !navRoot.value.contains(ev.target as Node)) {
+    openMenu.value = null
+  }
+}
+
+function onDocKey(ev: KeyboardEvent) {
+  if (ev.key === 'Escape' && openMenu.value) {
+    openMenu.value = null
+  }
+}
+
+onMounted(() => {
+  window.addEventListener('mousedown', onDocClick)
+  window.addEventListener('keydown', onDocKey)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('mousedown', onDocClick)
+  window.removeEventListener('keydown', onDocKey)
+})
+
+function setMode(m: 'multi' | 'dual' | 'single') {
+  openMenu.value = null
+  store.setSessionMode(m)
+}
+</script>
+
+<template>
+  <div ref="navRoot" class="top-nav">
+    <!-- Tier 1: Dark Slate Teal Menu Bar (#1F3033) -->
+    <div class="menu-bar">
+      <div class="brand mono" title="AzurSQL Portable Oracle IDE">
+        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+          <rect x="1.5" y="1.5" width="13" height="13" rx="2.5" fill="#11769C" />
+          <path d="M4 5.2h6.5M4 8h5.5M4 10.8h4.5" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" />
+          <path d="M11 7.5l-1.5 2.7h2L10.3 13" stroke="#8CC63E" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>AzurSQL</span>
+      </div>
+
+      <!-- File Menu -->
+      <div class="menu-wrap">
+        <button
+          class="menu-btn"
+          :class="{ open: openMenu === 'file' }"
+          @click="toggleMenu('file')"
+          @mouseenter="hoverMenu('file')"
+        >
+          File
+        </button>
+        <div v-if="openMenu === 'file'" class="menu-drop">
+          <div class="m-item" @click="runAndClose(() => emit('newSql'))">
+            <span>New SQL Window</span><span class="m-key">Ctrl+N</span>
+          </div>
+          <div class="m-item" @click="runAndClose(() => prog.createBlankProgram('PACKAGE'))">
+            <span>New Program (Package)</span><span class="m-key"></span>
+          </div>
+          <div class="m-item" @click="runAndClose(() => prog.createBlankProgram('PROCEDURE'))">
+            <span>New Procedure / Function</span><span class="m-key"></span>
+          </div>
+          <div class="m-item" @click="runAndClose(() => testStore.openBlankTestTab())">
+            <span>New Test Window</span><span class="m-key"></span>
+          </div>
+          <div class="m-sep"></div>
+          <div class="m-item" @click="runAndClose(() => prog.openProgramFromFile())">
+            <span>Open File...</span><span class="m-key"></span>
+          </div>
+          <div v-if="store.settings.recentFiles?.length" class="m-hdr">Recent Files</div>
+          <div
+            v-for="rf in (store.settings.recentFiles ?? []).slice(0, 6)"
+            :key="rf"
+            class="m-item m-sub mono"
+            :title="rf"
+            @click="runAndClose(() => emit('openPath', rf))"
+          >
+            {{ rf }}
+          </div>
+          <div
+            v-if="store.settings.recentFiles?.length"
+            class="m-item m-danger"
+            @click="runAndClose(() => store.clearRecentFiles())"
+          >
+            Clear Recent Files
+          </div>
+          <div class="m-sep"></div>
+          <div class="m-item" @click="runAndClose(() => tools.openWorkspaceModal())">
+            <span>Workspaces (Save / Load)...</span><span class="m-key"></span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Session Menu -->
+      <div class="menu-wrap">
+        <button
+          class="menu-btn"
+          :class="{ open: openMenu === 'session' }"
+          @click="toggleMenu('session')"
+          @mouseenter="hoverMenu('session')"
+        >
+          Session
+        </button>
+        <div v-if="openMenu === 'session'" class="menu-drop">
+          <div class="m-item" @click="runAndClose(() => store.openLogonModal(null))">
+            <span>Logon...</span><span class="m-key"></span>
+          </div>
+          <div
+            class="m-item"
+            :class="{ disabled: !canExecute }"
+            @click="canExecute && runAndClose(() => emit('execute'))"
+          >
+            <span>{{ isProgramTab ? 'Compile' : 'Execute' }}</span><span class="m-key">F8</span>
+          </div>
+          <div
+            class="m-item"
+            :class="{ disabled: !isRunning }"
+            @click="isRunning && runAndClose(() => emit('breakExec'))"
+          >
+            <span>Break Execution</span><span class="m-key">Shift+Esc</span>
+          </div>
+          <div class="m-sep"></div>
+          <div
+            class="m-item"
+            :class="{ disabled: !dirtyTx }"
+            @click="dirtyTx && runAndClose(() => store.commitActiveTab())"
+          >
+            <span>Commit</span><span class="m-key">F10</span>
+          </div>
+          <div
+            class="m-item"
+            :class="{ disabled: !dirtyTx }"
+            @click="dirtyTx && runAndClose(() => store.rollbackActiveTab())"
+          >
+            <span>Rollback</span><span class="m-key">Shift+F10</span>
+          </div>
+          <div class="m-sep"></div>
+          <div
+            class="m-item"
+            :class="{ disabled: !isConnected }"
+            @click="isConnected && runAndClose(() => emit('explain'))"
+          >
+            <span>Explain Plan</span><span class="m-key">F5</span>
+          </div>
+          <div class="m-sep"></div>
+          <div class="m-hdr">Session Mode</div>
+          <div class="m-item" @click="setMode('multi')">
+            <span>{{ store.settings.sessionMode === 'multi' ? '✓ ' : '  ' }}Multi Session (1 per tab)</span>
+          </div>
+          <div class="m-item" @click="setMode('dual')">
+            <span>{{ store.settings.sessionMode === 'dual' ? '✓ ' : '  ' }}Dual Session</span>
+          </div>
+          <div class="m-item" @click="setMode('single')">
+            <span>{{ store.settings.sessionMode === 'single' ? '✓ ' : '  ' }}Single Session</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Tools Menu -->
+      <div class="menu-wrap">
+        <button
+          class="menu-btn"
+          :class="{ open: openMenu === 'tools' }"
+          @click="toggleMenu('tools')"
+          @mouseenter="hoverMenu('tools')"
+        >
+          Tools
+        </button>
+        <div v-if="openMenu === 'tools'" class="menu-drop">
+          <div
+            class="m-item"
+            :class="{ disabled: !isConnected }"
+            @click="isConnected && runAndClose(() => tools.openQuickSearchTab())"
+          >
+            <span>Quick Data Search (Multi-Thread)</span><span class="m-key"></span>
+          </div>
+          <div
+            class="m-item"
+            :class="{ disabled: !isConnected }"
+            @click="isConnected && runAndClose(() => tools.openMonitorTab())"
+          >
+            <span>Session Monitor & Locks</span><span class="m-key"></span>
+          </div>
+          <div
+            class="m-item"
+            :class="{ disabled: !isConnected }"
+            @click="isConnected && runAndClose(() => prog.openInvalidModal())"
+          >
+            <span>Compile Invalid Objects...</span><span class="m-key"></span>
+          </div>
+          <div class="m-sep"></div>
+          <div class="m-item" @click="runAndClose(() => tools.openHistoryModal())">
+            <span>Query History (FTS5) & Snippets</span><span class="m-key">Ctrl+E</span>
+          </div>
+          <div class="m-item" @click="runAndClose(() => prog.openDiffTab())">
+            <span>Compare / Diff Viewer...</span><span class="m-key"></span>
+          </div>
+          <div
+            class="m-item"
+            :class="{ disabled: !isConnected || prog.assistRefreshing }"
+            @click="isConnected && !prog.assistRefreshing && runAndClose(() => prog.refreshAssistCache())"
+          >
+            <span>{{ prog.assistRefreshing ? 'Refreshing Code Assistant...' : 'Refresh Code Assistant Cache' }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Configure Menu -->
+      <div class="menu-wrap">
+        <button
+          class="menu-btn"
+          :class="{ open: openMenu === 'configure' }"
+          @click="toggleMenu('configure')"
+          @mouseenter="hoverMenu('configure')"
+        >
+          Configure
+        </button>
+        <div v-if="openMenu === 'configure'" class="menu-drop">
+          <div class="m-item" @click="runAndClose(() => { store.settingsOpen = true })">
+            <span>Preferences & Fonts...</span><span class="m-key"></span>
+          </div>
+          <div class="m-item" @click="runAndClose(() => store.toggleTheme())">
+            <span>Switch Theme ({{ store.settings.theme === 'classic' ? 'Night' : 'Azur Teal Light' }})</span>
+          </div>
+          <div class="m-sep"></div>
+          <div class="m-item" @click="runAndClose(() => emit('toggleSidebar'))">
+            <span>{{ sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar' }}</span><span class="m-key">Ctrl+B</span>
+          </div>
+        </div>
+      </div>
+
+      <div class="spacer"></div>
+
+      <!-- Right Utility Controls in Dark Menu Bar -->
+      <div class="menu-right">
+        <button class="dk-btn" title="Toggle Sidebar (Ctrl+B)" @click="emit('toggleSidebar')">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+            <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" stroke-width="1.3" />
+            <path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.3" />
+          </svg>
+        </button>
+
+        <button class="dk-btn" title="Switch Theme" @click="store.toggleTheme">
+          <svg v-if="store.settings.theme === 'classic'" width="13" height="13" viewBox="0 0 16 16" fill="none">
+            <path d="M12.5 10.2A5 5 0 015.8 3.5a5.5 5.5 0 106.7 6.7z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+          </svg>
+          <svg v-else width="13" height="13" viewBox="0 0 16 16" fill="none">
+            <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.3" />
+            <path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
+          </svg>
+          <span class="dk-txt">{{ store.settings.theme === 'classic' ? 'Night' : 'Light' }}</span>
+        </button>
+
+        <button class="dk-btn" title="Preferences & Fonts" @click="store.settingsOpen = true">
+          <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+            <circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.3" />
+            <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+          </svg>
+          <span class="dk-txt">Settings</span>
+        </button>
+
+        <button
+          class="dk-btn"
+          :title="actionBarCollapsed ? 'Show Action Toolbar' : 'Collapse Action Toolbar'"
+          @click="actionBarCollapsed = !actionBarCollapsed"
+        >
+          {{ actionBarCollapsed ? '▾' : '▴' }}
+        </button>
+      </div>
+    </div>
+
+    <!-- Tier 2: Compact PL/SQL Dev Action Toolbar (#F0F2F5) -->
+    <div v-show="!actionBarCollapsed" class="action-bar">
+      <button class="primary" title="Connect / Logon to Oracle" @click="store.openLogonModal(null)">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <path d="M6.5 7.5a3 3 0 112.8 4L8 12.8l-1.5 1.5H4.8v-1.7l2-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>Logon</span>
+      </button>
+
+      <button title="New SQL Window (Ctrl+N)" @click="emit('newSql')">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <path d="M3.5 2h6l3 3v9h-9V2z" stroke="#11769C" stroke-width="1.3" />
+          <path d="M8 6.5v4M6 8.5h4" stroke="#8CC63E" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+        <span>New SQL</span>
+      </button>
+
+      <button title="Open .sql / .pck / .prc file" @click="prog.openProgramFromFile()">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <path d="M2 4.5h4l1.3 1.5H14v7H2v-8.5z" stroke="#11769C" stroke-width="1.3" stroke-linejoin="round" />
+        </svg>
+        <span class="tb-txt-opt">Open</span>
+      </button>
+
+      <div class="tb-sep"></div>
+
+      <button
+        :disabled="!canExecute"
+        :title="isProgramTab ? 'Compile PL/SQL (F8)' : 'Execute Statement (F8)'"
+        @click="emit('execute')"
+      >
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <path d="M4 3l9 5-9 5V3z" fill="#8CC63E" stroke="#5E8F22" stroke-width="1" stroke-linejoin="round" />
+        </svg>
+        <span>{{ isProgramTab ? 'Compile' : 'Execute' }}</span>
+      </button>
+
+      <button
+        class="danger"
+        :disabled="!isRunning"
+        title="Break Execution (Shift+Esc)"
+        @click="emit('breakExec')"
+      >
+        <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+          <rect x="3" y="3" width="10" height="10" rx="1" fill="currentColor" />
+        </svg>
+        <span class="tb-txt-opt">Break</span>
+      </button>
+
+      <button :disabled="!isConnected" title="Explain Plan (F5)" @click="emit('explain')">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <rect x="2" y="2.5" width="4" height="3" stroke="#11769C" stroke-width="1.3" />
+          <rect x="10" y="6.5" width="4" height="3" stroke="#11769C" stroke-width="1.3" />
+          <rect x="10" y="11" width="4" height="3" stroke="#11769C" stroke-width="1.3" />
+          <path d="M4 5.5v7h6M4 8h6" stroke="#11769C" stroke-width="1.2" />
+        </svg>
+        <span class="tb-txt-opt">Explain</span>
+      </button>
+
+      <div class="tb-sep"></div>
+
+      <button :disabled="!dirtyTx" title="Commit Transaction (F10)" @click="store.commitActiveTab">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <path d="M3 8.5l3.2 3.2L13 4.5" stroke="#5E8F22" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span>Commit</span>
+      </button>
+
+      <button :disabled="!dirtyTx" title="Rollback Transaction (Shift+F10)" @click="store.rollbackActiveTab">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <path d="M6 4L2.5 7.5 6 11" stroke="#C93B3B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M3 7.5h6.5a3.5 3.5 0 010 7H8" stroke="#C93B3B" stroke-width="1.4" stroke-linecap="round" />
+        </svg>
+        <span class="tb-txt-opt">Rollback</span>
+      </button>
+
+      <div class="tb-sep"></div>
+
+      <button :disabled="!isConnected" title="Quick Data Search (Multi-Thread)" @click="tools.openQuickSearchTab()">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <circle cx="7" cy="7" r="4.3" stroke="#11769C" stroke-width="1.4" />
+          <path d="M10.4 10.4l3.3 3.3" stroke="#11769C" stroke-width="1.5" stroke-linecap="round" />
+        </svg>
+        <span class="tb-txt-opt">Search</span>
+      </button>
+
+      <button title="Query History & Snippets (Ctrl+E)" @click="tools.openHistoryModal()">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <circle cx="8" cy="8" r="5.5" stroke="#11769C" stroke-width="1.3" />
+          <path d="M8 4.8V8l2.4 1.6" stroke="#11769C" stroke-width="1.4" stroke-linecap="round" />
+        </svg>
+        <span class="tb-txt-opt">History</span>
+      </button>
+
+      <button title="Compare / Diff Viewer" @click="prog.openDiffTab()">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <rect x="2" y="2.5" width="5" height="11" stroke="#11769C" stroke-width="1.2" />
+          <rect x="9" y="2.5" width="5" height="11" stroke="#11769C" stroke-width="1.2" />
+        </svg>
+        <span class="tb-txt-opt">Diff</span>
+      </button>
+    </div>
+  </div>
+</template>
+
+<style scoped>
+.top-nav {
+  display: flex;
+  flex-direction: column;
+  flex-shrink: 0;
+  user-select: none;
+}
+.menu-bar {
+  height: 26px;
+  padding: 0 8px;
+  background: var(--sb-bg);
+  color: var(--sb-text);
+  border-bottom: 1px solid var(--sb-deep);
+  display: flex;
+  align-items: center;
+  gap: 2px;
+}
+.brand {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-weight: 700;
+  font-size: 12px;
+  color: #FFFFFF;
+  margin-right: 10px;
+  white-space: nowrap;
+}
+.menu-wrap {
+  position: relative;
+}
+.menu-btn {
+  height: 22px;
+  padding: 0 8px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: var(--sb-text);
+  font-size: 11px;
+  border-radius: 2px;
+}
+.menu-btn:hover,
+.menu-btn.open {
+  background: var(--sb-hover);
+  border-color: var(--sb-border);
+  color: #FFFFFF;
+}
+.menu-drop {
+  position: absolute;
+  top: 24px;
+  left: 0;
+  z-index: 120;
+  min-width: 240px;
+  max-width: 340px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
+  padding: 3px 0;
+}
+.m-hdr {
+  padding: 3px 10px;
+  font-size: 10px;
+  font-weight: 700;
+  color: var(--text-muted);
+  text-transform: uppercase;
+}
+.m-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 5px 10px;
+  font-size: 11px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.m-item:hover:not(.disabled) {
+  background: var(--bg-selected);
+  color: var(--text-primary);
+}
+.m-item.disabled {
+  opacity: 0.45;
+  cursor: default;
+}
+.m-item.m-sub {
+  font-size: 10px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: block;
+}
+.m-item.m-danger {
+  color: var(--danger);
+}
+.m-key {
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.m-sep {
+  border-top: 1px solid var(--border-color);
+  margin: 3px 0;
+}
+.spacer {
+  flex: 1;
+}
+.menu-right {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.dk-lbl {
+  font-size: 11px;
+  color: var(--sb-muted);
+  white-space: nowrap;
+}
+.dk-select {
+  height: 20px;
+  padding: 0 4px;
+  font-size: 11px;
+  background: var(--sb-deep);
+  color: var(--sb-text);
+  border: 1px solid var(--sb-border);
+}
+.dk-btn {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 11px;
+  background: transparent;
+  color: var(--sb-text);
+  border: 1px solid transparent;
+}
+.dk-btn:hover {
+  background: var(--sb-hover);
+  border-color: var(--sb-border);
+  color: #FFFFFF;
+}
+
+.action-bar {
+  height: 32px;
+  padding: 0 8px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border-color);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.action-bar::-webkit-scrollbar {
+  height: 4px;
+}
+.tb-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-color);
+  margin: 0 3px;
+  flex-shrink: 0;
+}
+
+@media (max-width: 1120px) {
+  .tb-txt-opt,
+  .dk-txt,
+  .dk-lbl {
+    display: none;
+  }
+}
+</style>

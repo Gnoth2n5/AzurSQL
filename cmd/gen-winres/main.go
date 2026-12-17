@@ -18,10 +18,10 @@ func renderIcon(size int) image.Image {
 	cx, cy := s/2.0, s/2.0
 	rad := s * 0.44
 
-	bgTop := color.NRGBA{R: 22, G: 84, B: 196, A: 255}
-	bgBot := color.NRGBA{R: 13, G: 52, B: 132, A: 255}
-	gold := color.NRGBA{R: 255, G: 205, B: 56, A: 255}
-	white := color.NRGBA{R: 242, G: 246, B: 255, A: 255}
+	bgTop := color.NRGBA{R: 17, G: 118, B: 156, A: 255}  // #11769C
+	bgBot := color.NRGBA{R: 31, G: 48, B: 51, A: 255}    // #1F3033
+	gold := color.NRGBA{R: 140, G: 198, B: 62, A: 255}   // #8CC63E
+	white := color.NRGBA{R: 255, G: 255, B: 255, A: 255} // #FFFFFF
 
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
@@ -144,18 +144,18 @@ func main() {
     "#1": {
       "0000": {
         "fixed": {
-          "file_version": "1.0.0.0",
-          "product_version": "1.0.0.0"
+          "file_version": "1.3.1.0",
+          "product_version": "1.3.1.0"
         },
         "info": {
           "0409": {
             "CompanyName": "AzurSQL",
             "FileDescription": "AzurSQL — Portable Oracle IDE (Pure Go + Wails v2)",
-            "FileVersion": "1.0.0.0",
+            "FileVersion": "1.3.1.0",
             "InternalName": "AzurSQL",
             "OriginalFilename": "AzurSQL.exe",
             "ProductName": "AzurSQL",
-            "ProductVersion": "1.0.0"
+            "ProductVersion": "1.3.1"
           }
         }
       }
