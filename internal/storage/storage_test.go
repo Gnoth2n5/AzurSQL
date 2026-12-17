@@ -117,15 +117,37 @@ func TestSettingsPersistence(t *testing.T) {
 		t.Fatalf("settings mismatch: %+v", loaded)
 	}
 
-	// Invalid ForUpdateLockMode must normalize back to optimistic.
+	// Invalid values must normalize safely back to defaults.
 	norm, err := repo.SaveSettings(config.AppSettings{
-		ForUpdateLockMode: "invalid-mode",
+		ForUpdateLockMode:    "invalid-mode",
+		ConfirmCommitMode:    "bad",
+		SqlFormatKeywordCase: "bad",
+		CodeAssistInsertCase: "bad",
+		EnvColorDEV:          "not-hex",
+		DefaultPageSize:      5,
 	})
 	if err != nil {
 		t.Fatalf("SaveSettings invalid mode: %v", err)
 	}
-	if norm.ForUpdateLockMode != "optimistic" {
-		t.Fatalf("expected invalid ForUpdateLockMode to normalize to optimistic, got %q", norm.ForUpdateLockMode)
+	if norm.ForUpdateLockMode != "optimistic" || norm.ConfirmCommitMode != "prd" ||
+		norm.SqlFormatKeywordCase != "upper" || norm.CodeAssistInsertCase != "preserve" ||
+		norm.EnvColorDEV != "#11769C" || norm.DefaultPageSize != 100 || norm.KeyBindings["execute"] != "F8" {
+		t.Fatalf("unexpected normalized settings: %+v", norm)
+	}
+
+	// Backward compatibility: an old v1.3.5 JSON blob lacking G10 keys preserves all true defaults.
+	legacyJSON := `{"sessionMode":"multi","keepAliveSeconds":60,"forUpdateLockMode":"eager","theme":"classic"}`
+	if _, err := repo.db.Exec(`INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, settingsKey, legacyJSON); err != nil {
+		t.Fatalf("seed legacy json: %v", err)
+	}
+	compat, err := repo.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings legacy: %v", err)
+	}
+	if !compat.AutoSelectDefault || !compat.WarnPrdUnsafeDml || !compat.AutoReplaceEnabled ||
+		!compat.StoreQueryHistory || compat.AutoReplaceRules["sf"] != "SELECT * FROM " ||
+		compat.KeyBindings["execute"] != "F8" || compat.ForUpdateLockMode != "eager" {
+		t.Fatalf("legacy settings upgrade lost G10 defaults: %+v", compat)
 	}
 }
 

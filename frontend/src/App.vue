@@ -8,6 +8,7 @@ import { useToolsStore } from './stores/toolsStore'
 import { useToastStore } from './stores/toastStore'
 import { useDialogStore } from './stores/dialogStore'
 import { azurApi, isWailsRuntime } from './api/azursql'
+import { DEFAULT_KEY_BINDINGS, matchesShortcut } from './utils/shortcuts'
 import ConnectionTree from './components/connection/ConnectionTree.vue'
 import LogonModal from './components/connection/LogonModal.vue'
 import SettingsModal from './components/shell/SettingsModal.vue'
@@ -220,19 +221,17 @@ function isAnyModalOpen(): boolean {
 function onKeyDown(e: KeyboardEvent) {
   if (isAnyModalOpen()) return
 
-  const isF8 = e.key === 'F8' || e.code === 'F8'
-  const isF5 = e.key === 'F5' || e.code === 'F5'
-  const isF10 = e.key === 'F10' || e.code === 'F10'
+  const kb = { ...DEFAULT_KEY_BINDINGS, ...(store.settings.keyBindings || {}) }
 
-  if (isF8) {
+  if (matchesShortcut(e, kb.execute)) {
     e.preventDefault()
     e.stopPropagation()
     handleF8Action()
-  } else if (isF5) {
+  } else if (matchesShortcut(e, kb.explainPlan)) {
     e.preventDefault()
     e.stopPropagation()
     handleExplainAction()
-  } else if (e.key === 'Escape' && e.shiftKey) {
+  } else if (matchesShortcut(e, kb.breakExec)) {
     e.preventDefault()
     e.stopPropagation()
     if (store.activeTab?.kind === 'test') {
@@ -240,13 +239,25 @@ function onKeyDown(e: KeyboardEvent) {
     } else if (store.activeTabId) {
       workspace.cancelTab(store.activeTabId)
     }
+  } else if (matchesShortcut(e, kb.formatSql)) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (store.activeTabId) {
+      workspace.formatTabEditor(store.activeTabId)
+    }
+  } else if (matchesShortcut(e, kb.toggleComment)) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (store.activeTabId) {
+      workspace.toggleCommentTabEditor(store.activeTabId)
+    }
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
     if (store.activeTab?.kind === 'program') {
       e.preventDefault()
       e.stopPropagation()
       prog.saveProgramFile(store.activeTab.tabId, e.shiftKey)
     }
-  } else if (isF10 && !e.shiftKey) {
+  } else if (matchesShortcut(e, kb.commit)) {
     e.preventDefault()
     e.stopPropagation()
     if (store.activeTab?.session?.dirtyTx) {
@@ -254,7 +265,7 @@ function onKeyDown(e: KeyboardEvent) {
     } else {
       toast.info('No uncommitted changes to commit.')
     }
-  } else if (isF10 && e.shiftKey) {
+  } else if (matchesShortcut(e, kb.rollback)) {
     e.preventDefault()
     e.stopPropagation()
     if (store.activeTab?.session?.dirtyTx) {
@@ -262,13 +273,13 @@ function onKeyDown(e: KeyboardEvent) {
     } else {
       toast.info('No uncommitted changes to rollback.')
     }
-  } else if (e.ctrlKey && e.key.toLowerCase() === 'n') {
+  } else if (matchesShortcut(e, kb.newSql)) {
     e.preventDefault()
     handleNewTab()
-  } else if (e.ctrlKey && e.key.toLowerCase() === 'e') {
+  } else if (matchesShortcut(e, kb.recallHistory)) {
     e.preventDefault()
     tools.openHistoryModal()
-  } else if (e.ctrlKey && e.key.toLowerCase() === 'b') {
+  } else if (matchesShortcut(e, kb.toggleSidebar)) {
     e.preventDefault()
     sidebarCollapsed.value = !sidebarCollapsed.value
   } else if (e.ctrlKey && e.key === 'Tab') {
@@ -282,6 +293,19 @@ function onKeyDown(e: KeyboardEvent) {
 }
 
 let recoveryTimer: ReturnType<typeof setInterval> | null = null
+
+function resetRecoveryTimer() {
+  if (recoveryTimer) {
+    clearInterval(recoveryTimer)
+    recoveryTimer = null
+  }
+  const sec = store.settings.autoRecoverySeconds
+  if (sec > 0) {
+    recoveryTimer = setInterval(() => {
+      tools.saveRecoveryNow()
+    }, sec * 1000)
+  }
+}
 
 function closeStripMenus() {
   connMenuOpen.value = false
@@ -301,10 +325,15 @@ onMounted(async () => {
   }
   window.addEventListener('keydown', onKeyDown, true)
   window.addEventListener('click', closeStripMenus)
-  recoveryTimer = setInterval(() => {
-    tools.saveRecoveryNow()
-  }, 20000)
+  resetRecoveryTimer()
 })
+
+watch(
+  () => store.settings.autoRecoverySeconds,
+  () => {
+    resetRecoveryTimer()
+  }
+)
 
 watch(
   () => store.activeTabId,
@@ -609,7 +638,7 @@ const activeGridRowCount = computed(() => {
         <div class="spacer"></div>
       </template>
       <span class="sb-sep">|</span>
-      <span class="mono">{{ store.appInfo?.version || '1.3.5' }}</span>
+      <span class="mono">{{ store.appInfo?.version || '1.4.0' }}</span>
     </footer>
 
     <LogonModal />

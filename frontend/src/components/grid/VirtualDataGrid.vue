@@ -747,7 +747,15 @@ async function postInlineEdits() {
     activeEditCell.value = null
 
     emit('refreshAfterPost', { message: res.message, reload: hadInserts })
-    toast.success(res.message || 'Changes posted to Oracle (press F10 to Commit).')
+    if (connStore.settings.commitOnPost) {
+      const committedInfo = await azurApi.commitTab(props.tabId)
+      if (tabObj?.session) {
+        tabObj.session.dirtyTx = committedInfo.dirtyTx
+      }
+      toast.success('Changes posted & committed.')
+    } else {
+      toast.success(res.message || 'Changes posted to Oracle (press F10 to Commit).')
+    }
   } catch (e) {
     toast.error('Post failed: ' + (e instanceof Error ? e.message : String(e)))
   } finally {
@@ -1031,7 +1039,7 @@ function onGridKeyDown(e: KeyboardEvent) {
 
   if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'c') {
     e.preventDefault()
-    copySelection(e.shiftKey)
+    copySelection(e.shiftKey || connStore.settings.gridCopyWithHeader)
   } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'a') {
     e.preventDefault()
     selectAll()
@@ -1201,7 +1209,7 @@ function onGridKeyDown(e: KeyboardEvent) {
       <div class="tb-sep"></div>
 
       <!-- Copy / Copy+Header / Export -->
-      <button class="tb-icon-btn" title="Copy Selection (Ctrl+C)" @click="copySelection(false)">
+      <button class="tb-icon-btn" title="Copy Selection (Ctrl+C)" @click="copySelection(connStore.settings.gridCopyWithHeader)">
         <svg viewBox="0 0 16 16" width="14" height="14">
           <rect x="5" y="4.5" width="8" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.3" />
           <path d="M3.5 11H3a1 1 0 0 1-1-1V3a1 1 0 0 1 1-1h6a1 1 0 0 1 1 1v.5" fill="none" stroke="currentColor" stroke-width="1.3" />
@@ -1372,7 +1380,7 @@ function onGridKeyDown(e: KeyboardEvent) {
             :key="item.origIdx"
             :class="{
               'row-deleted': deletedRowIndices.has(item.origIdx),
-              'row-even': vIdx % 2 === 1,
+              'row-even': connStore.settings.gridZebraRows && vIdx % 2 === 1,
               'row-active': isRowHighlighted(item.visIdx)
             }"
             :style="{ height: ROW_HEIGHT + 'px' }"
@@ -1415,7 +1423,9 @@ function onGridKeyDown(e: KeyboardEvent) {
                 />
               </template>
               <template v-else>
-                <span v-if="getCellDisplay(item.origIdx, vcItem.origIdx).isNull" class="null-tag">{NULL}</span>
+                <span v-if="getCellDisplay(item.origIdx, vcItem.origIdx).isNull" class="null-tag">{{
+                  connStore.settings.gridShowNullLabel ? '{NULL}' : ''
+                }}</span>
                 <span v-else>{{
                   getCellDisplay(item.origIdx, vcItem.origIdx).modified
                     ? getCellDisplay(item.origIdx, vcItem.origIdx).text

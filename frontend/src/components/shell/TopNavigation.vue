@@ -4,6 +4,8 @@ import { useConnectionStore } from '../../stores/connectionStore'
 import { useProgramStore } from '../../stores/programStore'
 import { useTestStore } from '../../stores/testStore'
 import { useToolsStore } from '../../stores/toolsStore'
+import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { formatShortcutBadge } from '../../utils/shortcuts'
 
 defineProps<{
   isConnected: boolean
@@ -27,6 +29,11 @@ const store = useConnectionStore()
 const prog = useProgramStore()
 const testStore = useTestStore()
 const tools = useToolsStore()
+const workspace = useWorkspaceStore()
+
+function keyHint(action: string, fallback: string): string {
+  return formatShortcutBadge(store.settings.keyBindings?.[action], fallback)
+}
 
 type MenuName = 'file' | 'session' | 'tools' | 'configure' | null
 const openMenu = ref<MenuName>(null)
@@ -101,7 +108,7 @@ function setMode(m: 'multi' | 'dual' | 'single') {
         </button>
         <div v-if="openMenu === 'file'" class="menu-drop">
           <div class="m-item" @click="runAndClose(() => emit('newSql'))">
-            <span>New SQL Window</span><span class="m-key">Ctrl+N</span>
+            <span>New SQL Window</span><span class="m-key">{{ keyHint('newSql', 'Ctrl+N') }}</span>
           </div>
           <div class="m-item" @click="runAndClose(() => prog.createBlankProgram('PACKAGE'))">
             <span>New Program (Package)</span><span class="m-key"></span>
@@ -159,14 +166,14 @@ function setMode(m: 'multi' | 'dual' | 'single') {
             :class="{ disabled: !canExecute }"
             @click="canExecute && runAndClose(() => emit('execute'))"
           >
-            <span>{{ isProgramTab ? 'Compile' : 'Execute' }}</span><span class="m-key">F8</span>
+            <span>{{ isProgramTab ? 'Compile' : 'Execute' }}</span><span class="m-key">{{ keyHint('execute', 'F8') }}</span>
           </div>
           <div
             class="m-item"
             :class="{ disabled: !isRunning }"
             @click="isRunning && runAndClose(() => emit('breakExec'))"
           >
-            <span>Break Execution</span><span class="m-key">Shift+Esc</span>
+            <span>Break Execution</span><span class="m-key">{{ keyHint('breakExec', 'Shift+Esc') }}</span>
           </div>
           <div class="m-sep"></div>
           <div
@@ -174,14 +181,14 @@ function setMode(m: 'multi' | 'dual' | 'single') {
             :class="{ disabled: !dirtyTx }"
             @click="dirtyTx && runAndClose(() => store.commitActiveTab())"
           >
-            <span>Commit</span><span class="m-key">F10</span>
+            <span>Commit</span><span class="m-key">{{ keyHint('commit', 'F10') }}</span>
           </div>
           <div
             class="m-item"
             :class="{ disabled: !dirtyTx }"
             @click="dirtyTx && runAndClose(() => store.rollbackActiveTab())"
           >
-            <span>Rollback</span><span class="m-key">Shift+F10</span>
+            <span>Rollback</span><span class="m-key">{{ keyHint('rollback', 'Shift+F10') }}</span>
           </div>
           <div class="m-sep"></div>
           <div
@@ -189,7 +196,7 @@ function setMode(m: 'multi' | 'dual' | 'single') {
             :class="{ disabled: !isConnected }"
             @click="isConnected && runAndClose(() => emit('explain'))"
           >
-            <span>Explain Plan</span><span class="m-key">F5</span>
+            <span>Explain Plan</span><span class="m-key">{{ keyHint('explainPlan', 'F5') }}</span>
           </div>
           <div class="m-sep"></div>
           <div class="m-hdr">Session Mode</div>
@@ -238,8 +245,15 @@ function setMode(m: 'multi' | 'dual' | 'single') {
             <span>Compile Invalid Objects...</span><span class="m-key"></span>
           </div>
           <div class="m-sep"></div>
+          <div class="m-item" @click="runAndClose(() => store.activeTabId && workspace.formatTabEditor(store.activeTabId))">
+            <span>Format / Beautify SQL</span><span class="m-key">{{ keyHint('formatSql', 'Ctrl+Shift+F') }}</span>
+          </div>
+          <div class="m-item" @click="runAndClose(() => store.activeTabId && workspace.toggleCommentTabEditor(store.activeTabId))">
+            <span>Toggle Line Comment</span><span class="m-key">{{ keyHint('toggleComment', 'Ctrl+/') }}</span>
+          </div>
+          <div class="m-sep"></div>
           <div class="m-item" @click="runAndClose(() => tools.openHistoryModal())">
-            <span>Query History (FTS5) & Snippets</span><span class="m-key">Ctrl+E</span>
+            <span>Query History (FTS5) & Snippets</span><span class="m-key">{{ keyHint('recallHistory', 'Ctrl+E') }}</span>
           </div>
           <div class="m-item" @click="runAndClose(() => prog.openDiffTab())">
             <span>Compare / Diff Viewer...</span><span class="m-key"></span>
@@ -273,7 +287,7 @@ function setMode(m: 'multi' | 'dual' | 'single') {
           </div>
           <div class="m-sep"></div>
           <div class="m-item" @click="runAndClose(() => emit('toggleSidebar'))">
-            <span>{{ sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar' }}</span><span class="m-key">Ctrl+B</span>
+            <span>{{ sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar' }}</span><span class="m-key">{{ keyHint('toggleSidebar', 'Ctrl+B') }}</span>
           </div>
         </div>
       </div>

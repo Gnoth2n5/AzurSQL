@@ -1,4 +1,4 @@
-AzurSQL Portable v1.3.5 (Windows x64)
+AzurSQL Portable v1.4.0 (Windows x64)
 =====================================
 
 Portable Oracle Database IDE built with Pure Go (CGO_ENABLED=0), go-ora/v2, modernc.org/sqlite, and Wails v2 (WebView2).

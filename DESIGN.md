@@ -60,7 +60,8 @@ Mỗi Saved Connection gắn `env_tag` (`DEV` / `QAS` / `PRD`) để hiển th�
 - **Left Sidebar (`#1F3033`):** chỉ gồm **2 tab chuẩn `Connections | Objects`**, mặc định rộng `240px` (kéo chỉnh `180px`–`460px`, thu gọn bằng `Ctrl+B`), không có ô nhập tay TNS.
 - **Center MDI Tab Strip (`#F0F2F5` / tab active `#FFFFFF`):** cao `26px`, tab cuộn ngang tự động, bên phải tích hợp **Connection Pill (`[ENV] user@db ▾`)** và nút **Window List (`▾`)** — xóa bỏ thanh phụ `Tab Connection` và thanh toolbar dọc bên trái từng editor để trả 100% chiều rộng cho SQL/PLSQL Editor.
 - **Bottom Status Bar (`#1F3033`):** cao `22px`, hiển thị `Env Badge`, `USER@DATABASE`, `SID`, Transaction, Elapsed, Rows, Cursor Ln/Col, Version.
-- **Data Grid (`VirtualDataGrid.vue`, cập nhật Goal 9):** Toolbar dùng hoàn toàn icon SVG `24×22px` chuẩn PL/SQL Developer 14 (`Edit Lock`, `+ Row`, `- Row`, `Post`, `Next 100`, `Fetch All`, `Copy`, `Copy+Hdr`, `Export ▾`); tích hợp song song ô lọc dữ liệu (`Filter rows...`) và ô tìm/nhảy/lọc cột (`Find column...`); hỗ trợ chọn cả dòng (click `#`), chọn cả cột (click header), chọn vùng/tất cả (`Ctrl+A`), và menu chuột phải đầy đủ.
+- **Data Grid (`VirtualDataGrid.vue`, cập nhật Goal 9–10):** Toolbar dùng hoàn toàn icon SVG `24×22px` chuẩn PL/SQL Developer 14 (`Edit Lock`, `+ Row`, `- Row`, `Post`, `Next 100`, `Fetch All`, `Copy`, `Copy+Hdr`, `Export ▾`); tích hợp song song ô lọc dữ liệu (`Filter rows...`) và ô tìm/nhảy/lọc cột (`Find column...`); hỗ trợ chọn cả dòng (click `#`), chọn cả cột (click header), chọn vùng/tất cả (`Ctrl+A`), menu chuột phải đầy đủ, đếm thay đổi trực tiếp khi gõ (`Post` 1 chạm) và tùy chọn hiển thị `{NULL}` / Zebra / Commit on Post.
+- **Preferences Dialog (`SettingsModal.vue`, cập nhật Goal 10):** Thiết kế **2 cột (`720×530px`)** chuẩn PL/SQL Developer: Sidebar trái nền `#172427` (`168px`, viền active `#8CC63E`) gồm 7 nhóm (`Oracle & Session`, `SQL Window & Grid`, `Editor & Formatter`, `AutoReplace`, `Code Assistant`, `Files & History`, `Key Configuration`), bên phải là bảng tùy chọn cuộn độc lập cùng nút `Reset All Defaults`.
 - **Global Toast Notifications (`ToastHost.vue`):** Góc dưới-phải (`right: 12px; bottom: 30px`, ngay trên Status Bar), tối đa 4 toast đồng thời, dải màu trái phân loại `success` / `info` / `warn` / `error`.
 
 ---
@@ -83,3 +84,4 @@ Mỗi Saved Connection gắn `env_tag` (`DEV` / `QAS` / `PRD`) để hiển th�
 | `session:state` | `TabSessionInfo` | Trạng thái tab thay đổi (kết nối mới, `dirtyTx`, đổi mode) |
 | `session:disconnected` | `{ tabId, reason }` | Mất kết nối Oracle (`ORA-03114`/timeout), UI hiện banner Reconnect an toàn |
 | `session:reconnected` | `TabSessionInfo` | Phục hồi kết nối tab thành công |
+| `session:init-warning` | `{ tabId, sql, error }` | Cảnh báo khi câu `SessionInitSQL` chạy lỗi lúc mở phiên mới |

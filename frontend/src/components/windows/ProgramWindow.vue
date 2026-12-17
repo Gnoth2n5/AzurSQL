@@ -1,7 +1,8 @@
 <script setup lang="ts">
-import { computed, nextTick, ref } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, ref } from 'vue'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useProgramStore } from '../../stores/programStore'
+import { useWorkspaceStore } from '../../stores/workspaceStore'
 import type { CompileError } from '../../api/azursql'
 import MonacoSqlEditor, { type EditorMarker } from '../editor/MonacoSqlEditor.vue'
 import { extractPlsqlOutline, type PlsqlOutlineNode } from '../editor/plsqlOutline'
@@ -12,6 +13,18 @@ const props = defineProps<{
 
 const connStore = useConnectionStore()
 const prog = useProgramStore()
+const workspace = useWorkspaceStore()
+
+onMounted(() => {
+  workspace.registerEditorActions(props.tabId, {
+    formatSql: () => editorRef.value?.formatSql(),
+    toggleComment: () => editorRef.value?.toggleLineComment()
+  })
+})
+
+onUnmounted(() => {
+  workspace.unregisterEditorActions(props.tabId)
+})
 
 const editorRef = ref<InstanceType<typeof MonacoSqlEditor> | null>(null)
 const bodyWrapRef = ref<HTMLElement | null>(null)

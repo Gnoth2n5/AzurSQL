@@ -7,17 +7,66 @@ export interface AppInfo {
 }
 
 export interface AppSettings {
+  // Oracle & Session
   sessionMode: 'multi' | 'dual' | 'single'
   keepAliveSeconds: number
   forUpdateLockMode: 'optimistic' | 'eager'
   tnsAdminPath: string
+  sessionInitSql: string
+  useDbaViews: boolean
+  queryTimeoutSeconds: number
+  autoReconnect: boolean
+  envColorDev: string
+  envColorQas: string
+  envColorPrd: string
+
+  // SQL Window & Grid
+  autoSelectDefault: boolean
+  commitOnPost: boolean
+  confirmCommitMode: 'prd' | 'always' | 'never'
+  warnPrdUnsafeDml: boolean
+  defaultPageSize: number
+  gridShowNullLabel: boolean
+  gridZebraRows: boolean
+  gridCopyWithHeader: boolean
+  dbmsOutputDefault: boolean
+  dbmsOutputBufferSize: number
+  dateFormat: string
+  numberFormat: 'plain' | 'grouped'
+  gridFontSize: number
+
+  // Editor, AutoReplace & Formatter
   theme: 'classic' | 'night'
   editorFontFamily: string
   editorFontSize: number
-  gridFontSize: number
-  dateFormat: string
-  numberFormat: 'plain' | 'grouped'
+  editorTabSize: number
+  editorInsertSpaces: boolean
+  editorWordWrap: boolean
+  editorHighlightActiveLine: boolean
+  editorShowWhitespace: boolean
+  editorFolding: boolean
+  autoReplaceEnabled: boolean
+  autoReplaceRules: Record<string, string>
+  sqlFormatKeywordCase: 'upper' | 'lower' | 'preserve'
+  sqlFormatBeforeSave: boolean
+
+  // Code Assistant
+  codeAssistAutoPopup: boolean
+  codeAssistDelayMs: number
+  codeAssistInsertCase: 'preserve' | 'upper' | 'lower'
+  codeAssistAliasAware: boolean
+
+  // Files, History & Auto-Recovery
+  defaultSqlDir: string
+  defaultExportDir: string
+  storeQueryHistory: boolean
+  historyMaxEntries: number
+  historyStoreErrors: boolean
+  autoRecoverySeconds: number
   recentFiles: string[]
+
+  // Key Configuration
+  keyBindings: Record<string, string>
 }
 
 export interface OpenedFileResult {
@@ -96,6 +145,8 @@ interface ConnectionAPIBindings {
   GetAppInfo(): Promise<AppInfo>
   GetSettings(): Promise<AppSettings>
   SaveSettings(s: AppSettings): Promise<AppSettings>
+  ResetSettings(): Promise<AppSettings>
+  ChooseDirectory(title: string): Promise<string>
   DiscoverTNS(customPath: string): Promise<TNSDiscovery>
   ListTNSEntries(filePath: string): Promise<TNSEntry[]>
   ChooseTNSFile(): Promise<TNSDiscovery>
@@ -750,6 +801,8 @@ export const azurApi = {
   getAppInfo: (): Promise<AppInfo> => getConnAPI().GetAppInfo(),
   getSettings: (): Promise<AppSettings> => getConnAPI().GetSettings(),
   saveSettings: (s: AppSettings): Promise<AppSettings> => getConnAPI().SaveSettings(s),
+  resetSettings: (): Promise<AppSettings> => getConnAPI().ResetSettings(),
+  chooseDirectory: (title: string): Promise<string> => getConnAPI().ChooseDirectory(title),
   discoverTNS: (customPath = ''): Promise<TNSDiscovery> => getConnAPI().DiscoverTNS(customPath),
   listTNSEntries: (filePath: string): Promise<TNSEntry[]> => getConnAPI().ListTNSEntries(filePath),
   chooseTNSFile: (): Promise<TNSDiscovery> => getConnAPI().ChooseTNSFile(),

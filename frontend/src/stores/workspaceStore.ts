@@ -3,6 +3,7 @@ import { reactive, computed } from 'vue'
 import { azurApi, isWailsRuntime, type QueryResultSet } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
 import { useToastStore } from './toastStore'
+import { useDialogStore } from './dialogStore'
 
 export interface SqlEditorSnapshot {
   text: string
@@ -27,11 +28,18 @@ export interface SqlTabRuntime {
   errorText: string
 }
 
+export interface EditorActionsProvider {
+  formatSql: () => void
+  toggleComment: () => void
+}
+
 export const useWorkspaceStore = defineStore('workspace', () => {
   const connStore = useConnectionStore()
   const toast = useToastStore()
+  const dialog = useDialogStore()
   const stateMap = reactive<Record<string, SqlTabRuntime>>({})
   const snapshotProviders = new Map<string, () => SqlEditorSnapshot>()
+  const editorActionProviders = new Map<string, EditorActionsProvider>()
   let eventHooked = false
 
   function registerSnapshotProvider(tabId: string, fn: () => SqlEditorSnapshot) {
@@ -40,6 +48,22 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function unregisterSnapshotProvider(tabId: string) {
     snapshotProviders.delete(tabId)
+  }
+
+  function registerEditorActions(tabId: string, actions: EditorActionsProvider) {
+    editorActionProviders.set(tabId, actions)
+  }
+
+  function unregisterEditorActions(tabId: string) {
+    editorActionProviders.delete(tabId)
+  }
+
+  function formatTabEditor(tabId: string) {
+    editorActionProviders.get(tabId)?.formatSql()
+  }
+
+  function toggleCommentTabEditor(tabId: string) {
+    editorActionProviders.get(tabId)?.toggleComment()
   }
 
   function getTabSelectedText(tabId: string): string {
@@ -53,8 +77,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         sqlText: '-- Press F8 to execute statement at cursor\nSELECT USER, SYSDATE FROM DUAL;\n',
         cursorLine: 2,
         cursorCol: 1,
-        autoSelect: true,
-        enableDbmsOutput: false,
+        autoSelect: connStore.settings.autoSelectDefault,
+        enableDbmsOutput: connStore.settings.dbmsOutputDefault,
         running: false,
         progressCount: 0,
         totalElapsedMs: 0,
@@ -105,6 +129,25 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       st.cursorCol = snap.cursorCol
     }
     const selectedText = selectedTextOverride !== undefined ? selectedTextOverride : (snap?.selectedText ?? '')
+    const sqlToCheck = (selectedText.trim() || st.sqlText)
+      .replace(/--[^\n]*/g, ' ')
+      .replace(/\/\*[\s\S]*?\*\//g, ' ')
+      .replace(/'(?:''|[^'])*'/g, "''")
+    if (connStore.settings.warnPrdUnsafeDml && tabObj?.session?.envTag === 'PRD') {
+      const statements = sqlToCheck.split(';').map((s) => s.trim()).filter(Boolean)
+      const unsafe = statements.some(
+        (s) => (/^(DELETE|UPDATE)\b/i.test(s) && !/\bWHERE\b/i.test(s))
+      )
+      if (unsafe) {
+        const proceed = await dialog.confirm({
+          title: 'PRD Safety Warning',
+          message: 'Detected UPDATE/DELETE without a WHERE clause on a PRD connection. Execute anyway?',
+          confirmLabel: 'Execute on PRD',
+          tone: 'danger'
+        })
+        if (!proceed) return
+      }
+    }
 
     st.running = true
     st.errorText = ''
@@ -118,7 +161,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         cursorLine: st.cursorLine,
         cursorCol: st.cursorCol,
         autoSelect: st.autoSelect,
-        pageSize: 100,
+        pageSize: connStore.settings.defaultPageSize || 100,
         enableDbmsOutput: st.enableDbmsOutput
       })
       st.results = resp.results
@@ -237,6 +280,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     removeTabState,
     registerSnapshotProvider,
     unregisterSnapshotProvider,
+    registerEditorActions,
+    unregisterEditorActions,
+    formatTabEditor,
+    toggleCommentTabEditor,
     getTabSelectedText,
     executeTab,
     cancelTab,

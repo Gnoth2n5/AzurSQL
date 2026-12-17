@@ -282,6 +282,21 @@ Mỗi **Goal** có đầu ra chạy thật (`AzurSQL.exe`) và tiêu chí nghi�
 
 ---
 
+### GOAL 10: Bộ Preferences Toàn Diện Chuẩn PL/SQL Developer (`v1.4.0`)
+**Đầu ra độc lập (Definition of Done):** Hộp thoại Preferences 2 cột đầy đủ 6 nhóm tùy chọn cốt lõi của PL/SQL Developer (`Oracle & Session`, `SQL Window & Grid`, `Editor & Formatter`, `AutoReplace`, `Code Assistant`, `Files & History`, `Key Configuration`), có nút `Reset All Defaults`, lưu bền vững và tương thích ngược SQLite, áp dụng tức thì không cần khởi động lại app.
+
+- [x] **Milestone 10.1: Expanded Settings Schema & Runtime Backend Hooks**
+  - [x] **Phase 10.1.1 — Schema & Normalization (`settings.go`, `connection_repo.go`, `tools_repo.go`):** Mở rộng `AppSettings` cho cả 6 nhóm, chuẩn hóa an toàn mọi giá trị/màu hex/phím tắt, bổ sung `TrimHistory(max)` và test tương thích ngược JSON cũ.
+  - [x] **Phase 10.1.2 — Session & Query Runtime (`session_manager.go`, `query_service.go`, `dbms_output.go`, `browser_service.go`):** Thực thi `SessionInitSQL` (giống `AfterConnect.sql`), `QueryTimeoutSeconds` (hủy query quá ngưỡng không làm hỏng cursor đang phân trang), `DbmsOutputBufferSize`, `UseDBAViews` (fallback `ORA-00942` sang `ALL_*`), thư mục mặc định cho dialog Save/Open/Export (`ChooseDirectory`), và `ResetSettings()`.
+- [x] **Milestone 10.2: Editor, SQL Window, Code Assistant, Shortcuts & 2-Column Preferences UI**
+  - [x] **Phase 10.2.1 — SQL & Grid Controls (`workspaceStore.ts`, `connectionStore.ts`, `VirtualDataGrid.vue`, `SqlWindow.vue`):** Áp dụng `AutoSelectDefault`, `CommitOnPost`, `ConfirmCommitMode`, `WarnPrdUnsafeDml` (cảnh báo `UPDATE`/`DELETE` thiếu `WHERE` trên `PRD`), `DefaultPageSize`, `GridShowNullLabel`, `GridZebraRows`, `GridCopyWithHeader`, `DbmsOutputDefault`, `AutoReconnect` và màu viền môi trường tùy chỉnh.
+  - [x] **Phase 10.2.2 — Editor, AutoReplace, Formatter & Shortcuts (`MonacoSqlEditor.vue`, `sqlFormatter.ts`, `codeAssistant.ts`, `shortcuts.ts`, `App.vue`, `TopNavigation.vue`):** Mở rộng AutoReplace khi bấm `Space`, `formatOracleSql` (`Format on Save`, `Keyword Case`), tùy chọn Monaco (`TabSize`, `InsertSpaces`, `WordWrap`, `HighlightActiveLine`, `ShowWhitespace`, `Folding`), Code Assistant (`AutoPopup`, `DelayMs`, `InsertCase`, `AliasAware`), `AutoRecoverySeconds` động, và 10 phím tắt tùy biến.
+  - [x] **Phase 10.2.3 — 2-Column Preferences Modal (`SettingsModal.vue`):** Giao diện 2 cột Sidebar trái + Bảng cấu hình phải, bảng chỉnh AutoReplace, chọn thư mục native, bộ ghi phím tắt trực tiếp và `Reset All Defaults`.
+- [x] **Milestone 10.3: Live Oracle Test & Release `v1.4.0`**
+  - [x] **Phase 10.3.1 — Verification & Packaging:** Pass `go test -race`, `TestLiveOracle_G10_PreferencesFeatures` trên `dev-oracle`, `vue-tsc`, `vite build`, và `make package-win` đóng gói `v1.4.0`.
+
+---
+
 ## 4. Kế Hoạch Kiểm Thử & Cổng Nghiệm Thu (Verification Plan)
 
 ### Automated Tests (chạy ngay trong WSL2 sau mỗi Milestone)
@@ -325,4 +340,5 @@ make build-win && file build/bin/AzurSQL.exe
 | **Goal 6** | Themes, Soak/Network-Drop Test, `pprof` Memory Check, Portable Release | `Done` | `AzurSQL-win64-portable/` (`39,091,200` bytes), 15/15 live tests & soak tests PASS; kèm `walkthrough.md` |
 | **Goal 7** | UI/UX Overhaul (PL/SQL Dev 14 Two-Tier Bar, Azur Teal Palette `#11769C`/`#1F3033`/`#8CC63E`, Responsive) | `Done` | Bản phát hành `v1.1.0` (`39,110,656` bytes), `go test -race` + `vue-tsc` + `vite build` PASS |
 | **Goal 8** | Smart TNS Auto-Discovery (`PATH`/Native Browse) & PL/SQL Dev 14 Structural Streamlining | `Done` | Bỏ nhập tay path TNS, xóa các thanh dư thừa, nâng lên `v1.2.0` |
-| **Goal 9** | Fix `F8`, Data Grid Icons/Row-Select/Right-Click/Column-Search & Global Toast | `Done` | Bản phát hành `v1.3.0` (`39,160,320` bytes), `go test -race` + `vue-tsc` + `vite build` PASS |
+| **Goal 9** | Fix `F8`, Data Grid Icons/Row-Select/Right-Click/Column-Search & Global Toast | `Done` | Bản phát hành `v1.3.0`–`v1.3.5` + hotfix `FOR UPDATE`, `go test -race` + live Oracle + `make package-win` PASS |
+| **Goal 10** | Full PL/SQL Developer Preferences Suite (6 nhóm: Oracle/SQL/Editor/AutoReplace/CodeAssist/Files/Keys) | `Done` | Giao diện Preferences 2 cột, `v1.4.0` pass `go test -race`, `TestLiveOracle_G10_PreferencesFeatures`, `vue-tsc`, `make package-win` |

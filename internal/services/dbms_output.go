@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"fmt"
 
 	"azursql/internal/oracle"
 
@@ -10,7 +11,16 @@ import (
 
 // EnableDBMSOutput turns on session-level DBMS_OUTPUT buffering with unlimited size.
 func EnableDBMSOutput(ctx context.Context, sess oracle.RawSession) error {
-	_, err := sess.ExecContext(ctx, `BEGIN DBMS_OUTPUT.ENABLE(NULL); END;`)
+	return EnableDBMSOutputWithSize(ctx, sess, 0)
+}
+
+// EnableDBMSOutputWithSize turns on session-level DBMS_OUTPUT buffering with bufferSize bytes (<= 0 means unlimited).
+func EnableDBMSOutputWithSize(ctx context.Context, sess oracle.RawSession, bufferSize int) error {
+	if bufferSize <= 0 {
+		_, err := sess.ExecContext(ctx, `BEGIN DBMS_OUTPUT.ENABLE(NULL); END;`)
+		return err
+	}
+	_, err := sess.ExecContext(ctx, fmt.Sprintf(`BEGIN DBMS_OUTPUT.ENABLE(%d); END;`, bufferSize))
 	return err
 }
 

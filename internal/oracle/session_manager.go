@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -62,6 +63,7 @@ type SessionManager struct {
 	mode    SessionMode
 
 	keepAliveInterval time.Duration
+	sessionInitSQL    string
 	stopCh            chan struct{}
 	wg                sync.WaitGroup
 	running           bool
@@ -105,6 +107,37 @@ func (m *SessionManager) SetKeepAlive(d time.Duration) {
 	m.mu.Lock()
 	m.keepAliveInterval = d
 	m.mu.Unlock()
+}
+
+func (m *SessionManager) SetSessionInitSQL(sqlText string) {
+	m.mu.Lock()
+	m.sessionInitSQL = sqlText
+	m.mu.Unlock()
+}
+
+func (m *SessionManager) runSessionInitSQL(raw RawSession, tabID string) {
+	m.mu.RLock()
+	initSQL := strings.TrimSpace(m.sessionInitSQL)
+	m.mu.RUnlock()
+	if initSQL == "" {
+		return
+	}
+	for _, part := range strings.Split(initSQL, ";") {
+		stmt := strings.TrimSpace(part)
+		if stmt == "" || strings.HasPrefix(stmt, "--") {
+			continue
+		}
+		execCtx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		_, err := raw.ExecContext(execCtx, stmt)
+		cancel()
+		if err != nil {
+			m.emitter.Emit("session:init-warning", map[string]any{
+				"tabId": tabID,
+				"sql":   stmt,
+				"error": err.Error(),
+			})
+		}
+	}
 }
 
 // Start launches the background keep-alive worker. Calling Start multiple times is safe.
@@ -246,6 +279,7 @@ func (m *SessionManager) ConnectTab(ctx context.Context, tabID string, profileID
 		return TabSessionInfo{}, err
 	}
 	sid, _ := raw.SessionID(ctx)
+	m.runSessionInitSQL(raw, tabID)
 
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -351,6 +385,7 @@ func (m *SessionManager) ReconnectTab(ctx context.Context, tabID string) (TabSes
 		return TabSessionInfo{}, err
 	}
 	sid, _ := raw.SessionID(ctx)
+	m.runSessionInitSQL(raw, tabID)
 
 	m.mu.Lock()
 	b, ok = m.tabs[tabID]

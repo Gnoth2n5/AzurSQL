@@ -48,6 +48,7 @@ type ConnectionAPI struct {
 	sessions        *oracle.SessionManager
 	query           *services.QueryService
 	onTabDisconnect func(tabID string)
+	onApplySettings func(config.AppSettings)
 	dirtyEditors    atomic.Int32
 }
 
@@ -67,6 +68,10 @@ func NewConnectionAPI(
 	}
 }
 
+func (a *ConnectionAPI) SetOnApplySettings(fn func(config.AppSettings)) {
+	a.onApplySettings = fn
+}
+
 func (a *ConnectionAPI) SetContext(ctx context.Context) {
 	a.ctx = ctx
 }
@@ -74,7 +79,7 @@ func (a *ConnectionAPI) SetContext(ctx context.Context) {
 func (a *ConnectionAPI) GetAppInfo() AppInfo {
 	return AppInfo{
 		Name:    "AzurSQL",
-		Version: "1.3.5",
+		Version: "1.4.0",
 		DataDir: a.paths.DataDir,
 		DBPath:  a.paths.DBPath,
 		ExeDir:  a.paths.ExeDir,
@@ -136,12 +141,32 @@ func (a *ConnectionAPI) SaveSettings(s config.AppSettings) (config.AppSettings, 
 	if err != nil {
 		return saved, err
 	}
-	a.sessions.SetMode(oracle.SessionMode(saved.SessionMode))
-	a.sessions.SetKeepAlive(time.Duration(saved.KeepAliveSeconds) * time.Second)
-	if a.query != nil {
-		a.query.SetForUpdateLockMode(saved.ForUpdateLockMode)
+	if a.onApplySettings != nil {
+		a.onApplySettings(saved)
+	} else {
+		a.sessions.SetMode(oracle.SessionMode(saved.SessionMode))
+		a.sessions.SetKeepAlive(time.Duration(saved.KeepAliveSeconds) * time.Second)
+		if a.query != nil {
+			a.query.SetForUpdateLockMode(saved.ForUpdateLockMode)
+		}
 	}
 	return saved, nil
+}
+
+func (a *ConnectionAPI) ResetSettings() (config.AppSettings, error) {
+	return a.SaveSettings(config.DefaultSettings())
+}
+
+func (a *ConnectionAPI) ChooseDirectory(title string) (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("wails context unavailable")
+	}
+	if strings.TrimSpace(title) == "" {
+		title = "Select Directory"
+	}
+	return runtime.OpenDirectoryDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: title,
+	})
 }
 
 func (a *ConnectionAPI) DiscoverTNS(customPath string) (TNSDiscovery, error) {

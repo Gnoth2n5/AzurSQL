@@ -155,6 +155,8 @@ type QueryService struct {
 
 	mu             sync.Mutex
 	eagerForUpdate atomic.Bool
+	queryTimeout   atomic.Int64 // seconds; 0 = unlimited
+	dbmsBufSize    atomic.Int64 // bytes; 0 = unlimited
 	cursors        map[string]*activeCursor      // resultID -> cursor
 	tabCur         map[string][]string           // tabID -> []resultID
 	cancels        map[string]context.CancelFunc // tabID -> active cancel func
@@ -175,6 +177,20 @@ func NewQueryService(sessions *oracle.SessionManager, emitter oracle.EventEmitte
 
 func (q *QueryService) SetForUpdateLockMode(mode string) {
 	q.eagerForUpdate.Store(mode == ForUpdateModeEager)
+}
+
+func (q *QueryService) SetQueryTimeoutSeconds(sec int) {
+	if sec < 0 {
+		sec = 0
+	}
+	q.queryTimeout.Store(int64(sec))
+}
+
+func (q *QueryService) SetDBMSOutputBufferSize(bytes int) {
+	if bytes < 0 {
+		bytes = 0
+	}
+	q.dbmsBufSize.Store(int64(bytes))
 }
 
 func (q *QueryService) SetHistoryRecorder(fn HistoryRecorder) {
@@ -329,7 +345,14 @@ func (q *QueryService) Execute(ctx context.Context, req ExecuteRequest) (Execute
 
 	runCtx, cancel := context.WithCancel(ctx)
 	q.setTabCancel(req.TabID, cancel)
+	var timeoutTimer *time.Timer
+	if tSec := q.queryTimeout.Load(); tSec > 0 {
+		timeoutTimer = time.AfterFunc(time.Duration(tSec)*time.Second, cancel)
+	}
 	defer func() {
+		if timeoutTimer != nil {
+			timeoutTimer.Stop()
+		}
 		q.clearTabCancel(req.TabID)
 		// Only cancel runCtx now if no lazy streaming cursors remain open on this tab;
 		// otherwise activeCursor.close() owns canceling when paging completes or tab closes.
@@ -343,7 +366,7 @@ func (q *QueryService) Execute(ctx context.Context, req ExecuteRequest) (Execute
 
 	batchStart := time.Now()
 	if req.EnableDBMSOutput {
-		_ = EnableDBMSOutput(runCtx, sess)
+		_ = EnableDBMSOutputWithSize(runCtx, sess, int(q.dbmsBufSize.Load()))
 	}
 	results := make([]QueryResultSet, 0, len(stmts))
 

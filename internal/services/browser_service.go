@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync/atomic"
 
 	"azursql/internal/oracle"
 )
@@ -97,11 +98,35 @@ var recompileSQLType = map[string]bool{
 
 // BrowserService queries Oracle data dictionary views safely for Object Browser navigation.
 type BrowserService struct {
-	sessions *oracle.SessionManager
+	sessions    *oracle.SessionManager
+	useDBAViews atomic.Bool
 }
 
 func NewBrowserService(sessions *oracle.SessionManager) *BrowserService {
 	return &BrowserService{sessions: sessions}
+}
+
+func (b *BrowserService) SetUseDBAViews(enabled bool) {
+	b.useDBAViews.Store(enabled)
+}
+
+func (b *BrowserService) queryWithDBAFallback(
+	ctx context.Context,
+	sess oracle.RawSession,
+	dbaSQL string,
+	allSQL string,
+	args ...any,
+) (*sql.Rows, error) {
+	if b.useDBAViews.Load() {
+		rows, err := sess.QueryContext(ctx, dbaSQL, args...)
+		if err == nil {
+			return rows, nil
+		}
+		if !strings.Contains(strings.ToUpper(err.Error()), "ORA-00942") {
+			return nil, err
+		}
+	}
+	return sess.QueryContext(ctx, allSQL, args...)
 }
 
 func (b *BrowserService) getSession(tabID string) (oracle.RawSession, error) {
@@ -116,7 +141,12 @@ func (b *BrowserService) ListOwners(ctx context.Context, tabID string) ([]string
 	if err != nil {
 		return nil, err
 	}
-	rows, err := sess.QueryContext(ctx, `SELECT username FROM all_users ORDER BY username ASC`)
+	rows, err := b.queryWithDBAFallback(
+		ctx,
+		sess,
+		`SELECT username FROM dba_users ORDER BY username ASC`,
+		`SELECT username FROM all_users ORDER BY username ASC`,
+	)
 	if err != nil {
 		b.sessions.HandleError(tabID, err)
 		return nil, err
@@ -155,80 +185,114 @@ func (b *BrowserService) ListObjects(ctx context.Context, tabID, ownerScope, obj
 	}
 	pat := buildLikePattern(nameFilter)
 
-	var query string
+	var dbaQuery, allQuery string
 	var args []any
 
 	switch normType {
 	case "DATABASE LINK":
 		if scope == "MY" {
-			query = `SELECT USER AS owner, db_link AS object_name, 'DATABASE LINK' AS object_type, 'VALID' AS status
-			           FROM user_db_links
-			          WHERE UPPER(db_link) LIKE :1
-			          ORDER BY db_link ASC`
+			allQuery = `SELECT USER AS owner, db_link AS object_name, 'DATABASE LINK' AS object_type, 'VALID' AS status
+			              FROM user_db_links
+			             WHERE UPPER(db_link) LIKE :1
+			             ORDER BY db_link ASC`
 			args = []any{pat}
 		} else if scope == "ALL" {
-			query = `SELECT owner, db_link AS object_name, 'DATABASE LINK' AS object_type, 'VALID' AS status
-			           FROM all_db_links
-			          WHERE UPPER(db_link) LIKE :1
-			          ORDER BY owner ASC, db_link ASC`
+			dbaQuery = `SELECT owner, db_link AS object_name, 'DATABASE LINK' AS object_type, 'VALID' AS status
+			              FROM dba_db_links
+			             WHERE UPPER(db_link) LIKE :1
+			             ORDER BY owner ASC, db_link ASC`
+			allQuery = `SELECT owner, db_link AS object_name, 'DATABASE LINK' AS object_type, 'VALID' AS status
+			              FROM all_db_links
+			             WHERE UPPER(db_link) LIKE :1
+			             ORDER BY owner ASC, db_link ASC`
 			args = []any{pat}
 		} else {
-			query = `SELECT owner, db_link AS object_name, 'DATABASE LINK' AS object_type, 'VALID' AS status
-			           FROM all_db_links
-			          WHERE owner = :1 AND UPPER(db_link) LIKE :2
-			          ORDER BY db_link ASC`
+			dbaQuery = `SELECT owner, db_link AS object_name, 'DATABASE LINK' AS object_type, 'VALID' AS status
+			              FROM dba_db_links
+			             WHERE owner = :1 AND UPPER(db_link) LIKE :2
+			             ORDER BY db_link ASC`
+			allQuery = `SELECT owner, db_link AS object_name, 'DATABASE LINK' AS object_type, 'VALID' AS status
+			              FROM all_db_links
+			             WHERE owner = :1 AND UPPER(db_link) LIKE :2
+			             ORDER BY db_link ASC`
 			args = []any{scope, pat}
 		}
 	case "JOB":
 		if scope == "MY" {
-			query = `SELECT USER AS owner, job_name AS object_name, 'JOB' AS object_type, state AS status
-			           FROM user_scheduler_jobs
-			          WHERE UPPER(job_name) LIKE :1
-			          ORDER BY job_name ASC`
+			allQuery = `SELECT USER AS owner, job_name AS object_name, 'JOB' AS object_type, state AS status
+			              FROM user_scheduler_jobs
+			             WHERE UPPER(job_name) LIKE :1
+			             ORDER BY job_name ASC`
 			args = []any{pat}
 		} else if scope == "ALL" {
-			query = `SELECT owner, job_name AS object_name, 'JOB' AS object_type, state AS status
-			           FROM all_scheduler_jobs
-			          WHERE UPPER(job_name) LIKE :1
-			          ORDER BY owner ASC, job_name ASC`
+			dbaQuery = `SELECT owner, job_name AS object_name, 'JOB' AS object_type, state AS status
+			              FROM dba_scheduler_jobs
+			             WHERE UPPER(job_name) LIKE :1
+			             ORDER BY owner ASC, job_name ASC`
+			allQuery = `SELECT owner, job_name AS object_name, 'JOB' AS object_type, state AS status
+			              FROM all_scheduler_jobs
+			             WHERE UPPER(job_name) LIKE :1
+			             ORDER BY owner ASC, job_name ASC`
 			args = []any{pat}
 		} else {
-			query = `SELECT owner, job_name AS object_name, 'JOB' AS object_type, state AS status
-			           FROM all_scheduler_jobs
-			          WHERE owner = :1 AND UPPER(job_name) LIKE :2
-			          ORDER BY job_name ASC`
+			dbaQuery = `SELECT owner, job_name AS object_name, 'JOB' AS object_type, state AS status
+			              FROM dba_scheduler_jobs
+			             WHERE owner = :1 AND UPPER(job_name) LIKE :2
+			             ORDER BY job_name ASC`
+			allQuery = `SELECT owner, job_name AS object_name, 'JOB' AS object_type, state AS status
+			              FROM all_scheduler_jobs
+			             WHERE owner = :1 AND UPPER(job_name) LIKE :2
+			             ORDER BY job_name ASC`
 			args = []any{scope, pat}
 		}
 	default:
 		if scope == "MY" {
-			query = `SELECT USER AS owner, object_name, object_type, status
-			           FROM user_objects
-			          WHERE object_type = :1
-			            AND object_name NOT LIKE 'BIN$%'
-			            AND UPPER(object_name) LIKE :2
-			          ORDER BY object_name ASC`
+			allQuery = `SELECT USER AS owner, object_name, object_type, status
+			              FROM user_objects
+			             WHERE object_type = :1
+			               AND object_name NOT LIKE 'BIN$%'
+			               AND UPPER(object_name) LIKE :2
+			             ORDER BY object_name ASC`
 			args = []any{normType, pat}
 		} else if scope == "ALL" {
-			query = `SELECT owner, object_name, object_type, status
-			           FROM all_objects
-			          WHERE object_type = :1
-			            AND object_name NOT LIKE 'BIN$%'
-			            AND UPPER(object_name) LIKE :2
-			          ORDER BY owner ASC, object_name ASC`
+			dbaQuery = `SELECT owner, object_name, object_type, status
+			              FROM dba_objects
+			             WHERE object_type = :1
+			               AND object_name NOT LIKE 'BIN$%'
+			               AND UPPER(object_name) LIKE :2
+			             ORDER BY owner ASC, object_name ASC`
+			allQuery = `SELECT owner, object_name, object_type, status
+			              FROM all_objects
+			             WHERE object_type = :1
+			               AND object_name NOT LIKE 'BIN$%'
+			               AND UPPER(object_name) LIKE :2
+			             ORDER BY owner ASC, object_name ASC`
 			args = []any{normType, pat}
 		} else {
-			query = `SELECT owner, object_name, object_type, status
-			           FROM all_objects
-			          WHERE owner = :1
-			            AND object_type = :2
-			            AND object_name NOT LIKE 'BIN$%'
-			            AND UPPER(object_name) LIKE :3
-			          ORDER BY object_name ASC`
+			dbaQuery = `SELECT owner, object_name, object_type, status
+			              FROM dba_objects
+			             WHERE owner = :1
+			               AND object_type = :2
+			               AND object_name NOT LIKE 'BIN$%'
+			               AND UPPER(object_name) LIKE :3
+			             ORDER BY object_name ASC`
+			allQuery = `SELECT owner, object_name, object_type, status
+			              FROM all_objects
+			             WHERE owner = :1
+			               AND object_type = :2
+			               AND object_name NOT LIKE 'BIN$%'
+			               AND UPPER(object_name) LIKE :3
+			             ORDER BY object_name ASC`
 			args = []any{scope, normType, pat}
 		}
 	}
 
-	rows, err := sess.QueryContext(ctx, query, args...)
+	var rows *sql.Rows
+	if dbaQuery != "" {
+		rows, err = b.queryWithDBAFallback(ctx, sess, dbaQuery, allQuery, args...)
+	} else {
+		rows, err = sess.QueryContext(ctx, allQuery, args...)
+	}
 	if err != nil {
 		b.sessions.HandleError(tabID, err)
 		return nil, err

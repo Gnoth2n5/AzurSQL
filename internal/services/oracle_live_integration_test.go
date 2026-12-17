@@ -2053,3 +2053,83 @@ END;`, tbl)
 	}
 }
 
+func TestLiveOracle_G10_PreferencesFeatures(t *testing.T) {
+	cfg := liveOracleConfig(t)
+
+	sm := oracle.NewSessionManager(oracle.NewGoOraDriver(), oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	sm.SetSessionInitSQL("ALTER SESSION SET NLS_DATE_FORMAT = 'YYYY/MM/DD'")
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	defer cancel()
+
+	if _, err := sm.ConnectTab(ctx, "tab-g10", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect tab-g10: %v", err)
+	}
+
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	bs := services.NewBrowserService(sm)
+
+	// 1. Verify SessionInitSQL ran on new session
+	rInit, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-g10",
+		SQL:   "SELECT TO_CHAR(DATE '2026-12-17') FROM DUAL",
+	})
+	if err != nil || rInit.Results[0].Error != "" || len(rInit.Results[0].Rows) != 1 {
+		t.Fatalf("SessionInitSQL verify query failed: err=%v res=%+v", err, rInit)
+	}
+	if got := rInit.Results[0].Rows[0][0].Text; got != "2026/12/17" {
+		t.Fatalf("expected NLS_DATE_FORMAT YYYY/MM/DD from SessionInitSQL, got %q", got)
+	}
+
+	// 2. Verify EnableDBMSOutput + SetDBMSOutputBufferSize(10000)
+	qs.SetDBMSOutputBufferSize(10000)
+	rDbms, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID:            "tab-g10",
+		SQL:              "BEGIN DBMS_OUTPUT.PUT_LINE('G10_BUF_OK'); END;",
+		EnableDBMSOutput: true,
+	})
+	if err != nil || rDbms.Results[0].Error != "" {
+		t.Fatalf("DBMS_OUTPUT with 10000 buffer failed: err=%v res=%+v", err, rDbms)
+	}
+	if len(rDbms.DBMSOutput) == 0 || rDbms.DBMSOutput[0] != "G10_BUF_OK" {
+		t.Fatalf("expected DBMS_OUTPUT line G10_BUF_OK, got %+v", rDbms.DBMSOutput)
+	}
+
+	// 3. Verify BrowserService UseDBAViews with seamless fallback on ORA-00942
+	bs.SetUseDBAViews(true)
+	owners, err := bs.ListOwners(ctx, "tab-g10")
+	if err != nil || len(owners) == 0 {
+		t.Fatalf("ListOwners with UseDBAViews=true failed: err=%v owners=%v", err, owners)
+	}
+	objs, err := bs.ListObjects(ctx, "tab-g10", "ALL", "TABLES", "")
+	if err != nil {
+		t.Fatalf("ListObjects ALL TABLES with UseDBAViews=true failed: %v", err)
+	}
+	_ = objs
+
+	// 4. Verify QueryTimeoutSeconds cancels slow query cleanly and leaves session usable
+	qs.SetQueryTimeoutSeconds(1)
+	rSlow, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-g10",
+		SQL:   "SELECT COUNT(*) FROM (SELECT LEVEL n FROM DUAL CONNECT BY LEVEL <= 15000) a, (SELECT LEVEL m FROM DUAL CONNECT BY LEVEL <= 15000) b",
+	})
+	if err != nil {
+		t.Fatalf("expected statement error rather than top-level err: %v", err)
+	}
+	if len(rSlow.Results) == 0 || rSlow.Results[0].Error == "" {
+		t.Fatalf("expected timeout cancel error on slow query, got %+v", rSlow)
+	}
+	qs.SetQueryTimeoutSeconds(0)
+
+	// Session must still work after timeout cancellation
+	rPing, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-g10",
+		SQL:   "SELECT 'ALIVE' FROM DUAL",
+	})
+	if err != nil || rPing.Results[0].Error != "" || rPing.Results[0].Rows[0][0].Text != "ALIVE" {
+		t.Fatalf("session broken after timeout cancel: err=%v res=%+v", err, rPing)
+	}
+}
+

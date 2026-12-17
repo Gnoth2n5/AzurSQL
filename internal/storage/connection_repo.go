@@ -290,6 +290,19 @@ func (r *ConnectionRepo) GetSettings() (config.AppSettings, error) {
 	return normalizeAppSettings(def), nil
 }
 
+func isValidHexColor(s string) bool {
+	if len(s) != 7 || s[0] != '#' {
+		return false
+	}
+	for i := 1; i < 7; i++ {
+		c := s[i]
+		if !((c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F')) {
+			return false
+		}
+	}
+	return true
+}
+
 func normalizeAppSettings(s config.AppSettings) config.AppSettings {
 	def := config.DefaultSettings()
 	switch s.SessionMode {
@@ -309,12 +322,42 @@ func normalizeAppSettings(s config.AppSettings) config.AppSettings {
 	}
 	if s.KeepAliveSeconds < 0 {
 		s.KeepAliveSeconds = 0
+	} else if s.KeepAliveSeconds > 600 {
+		s.KeepAliveSeconds = 600
+	}
+	if s.QueryTimeoutSeconds < 0 {
+		s.QueryTimeoutSeconds = 0
+	} else if s.QueryTimeoutSeconds > 3600 {
+		s.QueryTimeoutSeconds = 3600
+	}
+	if !isValidHexColor(s.EnvColorDEV) {
+		s.EnvColorDEV = def.EnvColorDEV
+	}
+	if !isValidHexColor(s.EnvColorQAS) {
+		s.EnvColorQAS = def.EnvColorQAS
+	}
+	if !isValidHexColor(s.EnvColorPRD) {
+		s.EnvColorPRD = def.EnvColorPRD
+	}
+	switch s.ConfirmCommitMode {
+	case "prd", "always", "never":
+	default:
+		s.ConfirmCommitMode = def.ConfirmCommitMode
+	}
+	if s.DefaultPageSize < 25 || s.DefaultPageSize > 2000 {
+		s.DefaultPageSize = def.DefaultPageSize
+	}
+	if s.DbmsOutputBufferSize < 0 {
+		s.DbmsOutputBufferSize = 0
 	}
 	if strings.TrimSpace(s.EditorFontFamily) == "" {
 		s.EditorFontFamily = def.EditorFontFamily
 	}
 	if s.EditorFontSize < 9 || s.EditorFontSize > 24 {
 		s.EditorFontSize = def.EditorFontSize
+	}
+	if s.EditorTabSize < 2 || s.EditorTabSize > 8 {
+		s.EditorTabSize = def.EditorTabSize
 	}
 	if s.GridFontSize < 9 || s.GridFontSize > 22 {
 		s.GridFontSize = def.GridFontSize
@@ -325,11 +368,44 @@ func normalizeAppSettings(s config.AppSettings) config.AppSettings {
 	if s.NumberFormat != "grouped" {
 		s.NumberFormat = "plain"
 	}
+	if s.AutoReplaceRules == nil {
+		s.AutoReplaceRules = def.AutoReplaceRules
+	}
+	switch s.SqlFormatKeywordCase {
+	case "upper", "lower", "preserve":
+	default:
+		s.SqlFormatKeywordCase = def.SqlFormatKeywordCase
+	}
+	if s.CodeAssistDelayMs < 0 {
+		s.CodeAssistDelayMs = 0
+	} else if s.CodeAssistDelayMs > 2000 {
+		s.CodeAssistDelayMs = 2000
+	}
+	switch s.CodeAssistInsertCase {
+	case "preserve", "upper", "lower":
+	default:
+		s.CodeAssistInsertCase = def.CodeAssistInsertCase
+	}
+	if s.HistoryMaxEntries < 0 {
+		s.HistoryMaxEntries = 0
+	}
+	if s.AutoRecoverySeconds < 0 {
+		s.AutoRecoverySeconds = 0
+	} else if s.AutoRecoverySeconds > 600 {
+		s.AutoRecoverySeconds = 600
+	}
 	if s.RecentFiles == nil {
 		s.RecentFiles = []string{}
 	} else if len(s.RecentFiles) > 15 {
 		s.RecentFiles = s.RecentFiles[:15]
 	}
+	mergedKeys := config.DefaultKeyBindings()
+	for k, v := range s.KeyBindings {
+		if strings.TrimSpace(v) != "" {
+			mergedKeys[k] = strings.TrimSpace(v)
+		}
+	}
+	s.KeyBindings = mergedKeys
 	return s
 }
 

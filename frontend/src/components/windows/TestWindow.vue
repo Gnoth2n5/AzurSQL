@@ -1,8 +1,9 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref } from 'vue'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useProgramStore } from '../../stores/programStore'
 import { useTestStore } from '../../stores/testStore'
+import { useWorkspaceStore } from '../../stores/workspaceStore'
 import type { BindVariable } from '../../api/azursql'
 import MonacoSqlEditor from '../editor/MonacoSqlEditor.vue'
 import VirtualDataGrid from '../grid/VirtualDataGrid.vue'
@@ -15,6 +16,19 @@ const props = defineProps<{
 const connStore = useConnectionStore()
 const prog = useProgramStore()
 const testStore = useTestStore()
+const workspace = useWorkspaceStore()
+const editorRef = ref<InstanceType<typeof MonacoSqlEditor> | null>(null)
+
+onMounted(() => {
+  workspace.registerEditorActions(props.tabId, {
+    formatSql: () => editorRef.value?.formatSql(),
+    toggleComment: () => editorRef.value?.toggleLineComment()
+  })
+})
+
+onUnmounted(() => {
+  workspace.unregisterEditorActions(props.tabId)
+})
 
 const st = computed(() => testStore.ensureTestState(props.tabId))
 const tabObj = computed(() => connStore.tabs.find((t) => t.tabId === props.tabId) ?? null)
@@ -75,6 +89,7 @@ const activeCursorResult = computed(() => {
     <div ref="containerRef" class="split-col">
       <div class="top-pane" :style="{ height: topRatio + '%' }">
         <MonacoSqlEditor
+          ref="editorRef"
           v-model="st.script"
           :theme="connStore.settings.theme"
           :tab-id="tabId"

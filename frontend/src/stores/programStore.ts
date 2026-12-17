@@ -10,6 +10,7 @@ import {
 } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
 import { useToastStore } from './toastStore'
+import { formatOracleSql } from '../components/editor/sqlFormatter'
 
 export interface ProgramTabRuntime {
   tabId: string
@@ -271,6 +272,15 @@ export const useProgramStore = defineStore('program', () => {
   async function saveProgramFile(tabId: string, saveAs = false) {
     if (!isWailsRuntime()) return
     const st = ensureProgramState(tabId)
+    if (connStore.settings.sqlFormatBeforeSave) {
+      const fmtOpts = {
+        keywordCase: connStore.settings.sqlFormatKeywordCase,
+        tabSize: connStore.settings.editorTabSize,
+        insertSpaces: connStore.settings.editorInsertSpaces
+      }
+      if (st.specSource.trim()) st.specSource = formatOracleSql(st.specSource, fmtOpts)
+      if (st.hasBody && st.bodySource.trim()) st.bodySource = formatOracleSql(st.bodySource, fmtOpts)
+    }
     const path = await azurApi.saveProgramFile(
       {
         owner: st.owner,

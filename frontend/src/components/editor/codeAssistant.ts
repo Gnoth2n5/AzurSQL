@@ -14,6 +14,22 @@ const activeCtx: AssistContext = {
   connected: false
 }
 
+const assistPrefs: { insertCase: 'preserve' | 'upper' | 'lower'; aliasAware: boolean } = {
+  insertCase: 'preserve',
+  aliasAware: true
+}
+
+export function setCodeAssistantPrefs(prefs: { insertCase: 'preserve' | 'upper' | 'lower'; aliasAware: boolean }) {
+  assistPrefs.insertCase = prefs.insertCase
+  assistPrefs.aliasAware = prefs.aliasAware
+}
+
+function applyInsertCase(text: string): string {
+  if (assistPrefs.insertCase === 'upper') return text.toUpperCase()
+  if (assistPrefs.insertCase === 'lower') return text.toLowerCase()
+  return text
+}
+
 export function setCodeAssistantContext(tabId: string, profileKey: string, connected: boolean) {
   activeCtx.tabId = tabId
   activeCtx.profileKey = profileKey
@@ -79,7 +95,7 @@ export function ensureCodeAssistantRegistered() {
 
         let targetOwner = part1
         let targetName = part2
-        if (!part1 && aliases[part2]) {
+        if (!part1 && assistPrefs.aliasAware && aliases[part2]) {
           targetOwner = aliases[part2].owner
           targetName = aliases[part2].table
         }
@@ -98,7 +114,7 @@ export function ensureCodeAssistantRegistered() {
                 label: c.name,
                 kind: monaco.languages.CompletionItemKind.Field,
                 detail: `${c.dataType}${c.isPk ? ' [PK]' : c.nullable ? '' : ' NOT NULL'}`,
-                insertText: c.name,
+                insertText: applyInsertCase(c.name),
                 sortText: '0_' + c.name,
                 range
               })
@@ -126,7 +142,7 @@ export function ensureCodeAssistantRegistered() {
                     ? monaco.languages.CompletionItemKind.Function
                     : monaco.languages.CompletionItemKind.Method,
                 detail: `${mem.kind} ${mem.signature}`,
-                insertText: mem.memberName,
+                insertText: applyInsertCase(mem.memberName),
                 sortText: '0_' + mem.memberName,
                 range
               })
@@ -146,7 +162,7 @@ export function ensureCodeAssistantRegistered() {
                 label: o.name,
                 kind: monaco.languages.CompletionItemKind.Class,
                 detail: `${o.owner}.${o.name} (${o.type})`,
-                insertText: o.name,
+                insertText: applyInsertCase(o.name),
                 range
               })
             }
@@ -174,7 +190,7 @@ export function ensureCodeAssistantRegistered() {
                 ? monaco.languages.CompletionItemKind.Struct
                 : monaco.languages.CompletionItemKind.Module,
               detail: `${o.owner}.${o.name} (${o.type})`,
-              insertText: o.name,
+              insertText: applyInsertCase(o.name),
               sortText: (afterTableKw ? '0_' : '1_') + o.name,
               range
             })

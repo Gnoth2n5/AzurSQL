@@ -56,10 +56,15 @@ onMounted(() => {
       }
     )
   })
+  workspace.registerEditorActions(props.tabId, {
+    formatSql: () => editorRef.value?.formatSql(),
+    toggleComment: () => editorRef.value?.toggleLineComment()
+  })
 })
 
 onUnmounted(() => {
   workspace.unregisterSnapshotProvider(props.tabId)
+  workspace.unregisterEditorActions(props.tabId)
 })
 
 defineExpose({ runExecute, runBreak, runExplain })
@@ -163,7 +168,7 @@ const activeResult = computed(() => {
               :tab-id="tabId"
               :result="activeResult"
               :running="st.running"
-              @fetch-next="workspace.fetchNext(tabId, st.activeResultIdx, 100)"
+              @fetch-next="workspace.fetchNext(tabId, st.activeResultIdx, connStore.settings.defaultPageSize || 100)"
               @fetch-all="workspace.fetchAll(tabId, st.activeResultIdx)"
               @refresh-after-post="onRefreshAfterPost"
             />

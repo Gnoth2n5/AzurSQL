@@ -3,8 +3,11 @@ package app
 import (
 	"context"
 	"fmt"
+	"os"
+	"strings"
 
 	"azursql/internal/services"
+	"azursql/internal/storage"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -14,10 +17,11 @@ import (
 type QueryAPI struct {
 	ctx   context.Context
 	query *services.QueryService
+	repo  *storage.ConnectionRepo
 }
 
-func NewQueryAPI(query *services.QueryService) *QueryAPI {
-	return &QueryAPI{query: query}
+func NewQueryAPI(query *services.QueryService, repo *storage.ConnectionRepo) *QueryAPI {
+	return &QueryAPI{query: query, repo: repo}
 }
 
 func (a *QueryAPI) SetContext(ctx context.Context) {
@@ -68,14 +72,24 @@ func (a *QueryAPI) ChooseExportPath(defaultName, format string) (string, error) 
 	if ext == "" {
 		ext = "xlsx"
 	}
-	return runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+	opts := runtime.SaveDialogOptions{
 		Title:           "Export Query Results",
 		DefaultFilename: defaultName + "." + ext,
 		Filters: []runtime.FileFilter{
 			{DisplayName: "Export File (*." + ext + ")", Pattern: "*." + ext},
 			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
 		},
-	})
+	}
+	if a.repo != nil {
+		if st, sErr := a.repo.GetSettings(); sErr == nil {
+			if dir := strings.TrimSpace(st.DefaultExportDir); dir != "" {
+				if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+					opts.DefaultDirectory = dir
+				}
+			}
+		}
+	}
+	return runtime.SaveFileDialog(a.ctx, opts)
 }
 
 func (a *QueryAPI) ExportResult(req services.ExportRequest) (services.ExportSummary, error) {

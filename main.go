@@ -8,6 +8,7 @@ import (
 	"net/http"
 	_ "net/http/pprof"
 	"os"
+	"sync/atomic"
 	"time"
 
 	"azursql/internal/app"
@@ -68,12 +69,21 @@ func main() {
 	emitter := app.NewWailsEmitter()
 	drv := oracle.NewGoOraDriver()
 	sessMgr := oracle.NewSessionManager(drv, emitter)
-	sessMgr.SetMode(oracle.SessionMode(settings.SessionMode))
-	sessMgr.SetKeepAlive(time.Duration(settings.KeepAliveSeconds) * time.Second)
+
+	var (
+		histStore      atomic.Bool
+		histStoreErrs  atomic.Bool
+		histMaxEntries atomic.Int64
+	)
 
 	querySvc := services.NewQueryService(sessMgr, emitter)
-	querySvc.SetForUpdateLockMode(settings.ForUpdateLockMode)
 	querySvc.SetHistoryRecorder(func(profileID int64, profileName, username, dbName, sqlText string, elapsedMs int64, status, errMsg, rowsInfo string) {
+		if !histStore.Load() {
+			return
+		}
+		if status == "ERROR" && !histStoreErrs.Load() {
+			return
+		}
 		_, _ = toolsRepo.AddHistoryEntry(storage.QueryHistoryEntry{
 			ProfileID:    profileID,
 			ProfileName:  profileName,
@@ -85,6 +95,9 @@ func main() {
 			ErrorMsg:     errMsg,
 			RowsInfo:     rowsInfo,
 		})
+		if maxEntries := int(histMaxEntries.Load()); maxEntries > 0 {
+			_ = toolsRepo.TrimHistory(maxEntries)
+		}
 	})
 	browserSvc := services.NewBrowserService(sessMgr)
 	programSvc := services.NewProgramService(sessMgr, emitter)
@@ -94,7 +107,25 @@ func main() {
 	searchSvc := services.NewSearchService(drv, sessMgr, emitter)
 	monitorSvc := services.NewMonitorService(sessMgr)
 
+	applyRuntimeSettings := func(s config.AppSettings) {
+		sessMgr.SetMode(oracle.SessionMode(s.SessionMode))
+		sessMgr.SetKeepAlive(time.Duration(s.KeepAliveSeconds) * time.Second)
+		sessMgr.SetSessionInitSQL(s.SessionInitSQL)
+		querySvc.SetForUpdateLockMode(s.ForUpdateLockMode)
+		querySvc.SetQueryTimeoutSeconds(s.QueryTimeoutSeconds)
+		querySvc.SetDBMSOutputBufferSize(s.DbmsOutputBufferSize)
+		browserSvc.SetUseDBAViews(s.UseDBAViews)
+		histStore.Store(s.StoreQueryHistory)
+		histStoreErrs.Store(s.HistoryStoreErrors)
+		histMaxEntries.Store(int64(s.HistoryMaxEntries))
+		if s.StoreQueryHistory && s.HistoryMaxEntries > 0 {
+			_ = toolsRepo.TrimHistory(s.HistoryMaxEntries)
+		}
+	}
+	applyRuntimeSettings(settings)
+
 	connAPI := app.NewConnectionAPI(paths, repo, drv, sessMgr, querySvc)
+	connAPI.SetOnApplySettings(applyRuntimeSettings)
 	connAPI.SetOnTabDisconnect(func(tabID string) {
 		querySvc.CancelTab(tabID)
 		querySvc.CloseTabCursors(tabID)
@@ -102,7 +133,7 @@ func main() {
 		testSvc.CancelTab(tabID)
 		searchSvc.CancelTab(tabID)
 	})
-	queryAPI := app.NewQueryAPI(querySvc)
+	queryAPI := app.NewQueryAPI(querySvc, repo)
 	browserAPI := app.NewBrowserAPI(browserSvc, browserRepo)
 	programAPI := app.NewProgramAPI(paths, repo, drv, programSvc, metadataSvc)
 	testAPI := app.NewTestAPI(testSvc, planSvc)

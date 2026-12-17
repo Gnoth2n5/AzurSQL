@@ -12,6 +12,9 @@ import {
   type TNSEntry
 } from '../api/azursql'
 import { useToastStore } from './toastStore'
+import { useDialogStore } from './dialogStore'
+import { DEFAULT_KEY_BINDINGS } from '../utils/shortcuts'
+import { setCodeAssistantPrefs } from '../components/editor/codeAssistant'
 
 export interface WorkspaceTab {
   tabId: string
@@ -22,22 +25,78 @@ export interface WorkspaceTab {
 
 let tabCounter = 1
 
-export const useConnectionStore = defineStore('connection', () => {
-  const toast = useToastStore()
-  const appInfo = ref<AppInfo | null>(null)
-  const settings = ref<AppSettings>({
+export const DEFAULT_AUTO_REPLACE_RULES: Record<string, string> = {
+  sf: 'SELECT * FROM ',
+  sfa: 'SELECT a.*, a.ROWID FROM ',
+  scf: 'SELECT COUNT(*) FROM ',
+  df: 'DELETE FROM ',
+  uf: 'UPDATE ',
+  wh: 'WHERE ',
+  ob: 'ORDER BY ',
+  gb: 'GROUP BY ',
+  fu: 'FOR UPDATE',
+  ii: 'INSERT INTO '
+}
+
+export function createDefaultSettings(): AppSettings {
+  return {
     sessionMode: 'multi',
     keepAliveSeconds: 60,
     forUpdateLockMode: 'optimistic',
     tnsAdminPath: '',
+    sessionInitSql: '',
+    useDbaViews: false,
+    queryTimeoutSeconds: 0,
+    autoReconnect: false,
+    envColorDev: '#11769C',
+    envColorQas: '#D9822B',
+    envColorPrd: '#C93B3B',
+    autoSelectDefault: true,
+    commitOnPost: false,
+    confirmCommitMode: 'prd',
+    warnPrdUnsafeDml: true,
+    defaultPageSize: 100,
+    gridShowNullLabel: true,
+    gridZebraRows: true,
+    gridCopyWithHeader: false,
+    dbmsOutputDefault: false,
+    dbmsOutputBufferSize: 0,
+    dateFormat: 'YYYY-MM-DD HH24:MI:SS',
+    numberFormat: 'plain',
+    gridFontSize: 12,
     theme: 'classic',
     editorFontFamily: 'Consolas, "Cascadia Mono", "Courier New", monospace',
     editorFontSize: 12,
-    gridFontSize: 12,
-    dateFormat: 'YYYY-MM-DD HH24:MI:SS',
-    numberFormat: 'plain',
-    recentFiles: []
-  })
+    editorTabSize: 2,
+    editorInsertSpaces: true,
+    editorWordWrap: false,
+    editorHighlightActiveLine: true,
+    editorShowWhitespace: false,
+    editorFolding: true,
+    autoReplaceEnabled: true,
+    autoReplaceRules: { ...DEFAULT_AUTO_REPLACE_RULES },
+    sqlFormatKeywordCase: 'upper',
+    sqlFormatBeforeSave: false,
+    codeAssistAutoPopup: true,
+    codeAssistDelayMs: 150,
+    codeAssistInsertCase: 'preserve',
+    codeAssistAliasAware: true,
+    defaultSqlDir: '',
+    defaultExportDir: '',
+    storeQueryHistory: true,
+    historyMaxEntries: 2000,
+    historyStoreErrors: true,
+    autoRecoverySeconds: 20,
+    recentFiles: [],
+    keyBindings: { ...DEFAULT_KEY_BINDINGS }
+  }
+}
+
+export const useConnectionStore = defineStore('connection', () => {
+  const toast = useToastStore()
+  const dialog = useDialogStore()
+  const appInfo = ref<AppInfo | null>(null)
+  const settings = ref<AppSettings>(createDefaultSettings())
   const settingsOpen = ref(false)
 
   const folders = ref<Folder[]>([])
@@ -72,6 +131,13 @@ export const useConnectionStore = defineStore('connection', () => {
     root.setProperty('--editor-font', settings.value.editorFontFamily || 'Consolas, "Cascadia Mono", "Courier New", monospace')
     root.setProperty('--editor-font-size', `${settings.value.editorFontSize || 12}px`)
     root.setProperty('--grid-font-size', `${settings.value.gridFontSize || 12}px`)
+    if (settings.value.envColorDev) root.setProperty('--env-dev-fg', settings.value.envColorDev)
+    if (settings.value.envColorQas) root.setProperty('--env-qas-fg', settings.value.envColorQas)
+    if (settings.value.envColorPrd) root.setProperty('--env-prd-fg', settings.value.envColorPrd)
+    setCodeAssistantPrefs({
+      insertCase: settings.value.codeAssistInsertCase,
+      aliasAware: settings.value.codeAssistAliasAware
+    })
   }
 
   async function init() {
@@ -103,13 +169,27 @@ export const useConnectionStore = defineStore('connection', () => {
         const p = payload as { tabId: string; reason: string }
         const tab = tabs.value.find((t) => t.tabId === p.tabId)
         if (tab?.session) {
+          const wasDirty = tab.session.dirtyTx
           tab.session.status = 'disconnected'
           tab.session.lastError = p.reason
+          if (settings.value.autoReconnect && !wasDirty) {
+            azurApi
+              .reconnectTab(p.tabId)
+              .then((info) => {
+                updateTabSession(info)
+                toast.info(`Auto-reconnected ${info.username}@${info.database}`)
+              })
+              .catch(() => {})
+          }
         }
       })
       azurApi.onEvent('session:reconnected', (payload) => {
         const s = payload as TabSessionInfo
         updateTabSession(s)
+      })
+      azurApi.onEvent('session:init-warning', (payload) => {
+        const w = payload as { sql: string; error: string }
+        toast.warn(`Session Init SQL warning: ${w.error}`)
       })
     } catch (e) {
       lastBannerError.value = e instanceof Error ? e.message : String(e)
@@ -335,6 +415,18 @@ export const useConnectionStore = defineStore('connection', () => {
 
   async function commitActiveTab() {
     if (!activeTab.value) return
+    const mode = settings.value.confirmCommitMode
+    const isPrd = activeTab.value.session?.envTag === 'PRD'
+    if (mode === 'always' || (mode === 'prd' && isPrd)) {
+      const target = `${activeTab.value.session?.username || ''}@${activeTab.value.session?.database || activeTab.value.title}`
+      const ok = await dialog.confirm({
+        title: isPrd ? 'Confirm Commit on PRD' : 'Confirm Commit',
+        message: `Commit uncommitted transaction on ${target}?`,
+        confirmLabel: 'Commit (F10)',
+        tone: isPrd ? 'danger' : 'warn'
+      })
+      if (!ok) return
+    }
     try {
       const info = await azurApi.commitTab(activeTab.value.tabId)
       updateTabSession(info)
@@ -376,8 +468,17 @@ export const useConnectionStore = defineStore('connection', () => {
     applyAppearancePrefs()
     if (isWailsRuntime()) {
       settings.value = await azurApi.saveSettings(settings.value)
+      applyAppearancePrefs()
     }
     toast.success('Preferences saved.')
+  }
+
+  async function resetPreferences() {
+    const def = isWailsRuntime() ? await azurApi.resetSettings() : createDefaultSettings()
+    settings.value = def
+    applyAppearancePrefs()
+    toast.info('Preferences reset to PL/SQL Developer defaults.')
+    return def
   }
 
   async function trackRecentFile(filePath: string) {
@@ -453,6 +554,7 @@ export const useConnectionStore = defineStore('connection', () => {
     setSessionMode,
     toggleTheme,
     savePreferences,
+    resetPreferences,
     trackRecentFile,
     clearRecentFiles,
     moveConnectionToFolder,

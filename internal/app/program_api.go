@@ -88,12 +88,31 @@ func (a *ProgramAPI) CancelInvalidCompile(tabID string) {
 	a.program.CancelInvalidCompile(tabID)
 }
 
+func (a *ProgramAPI) defaultSqlDirectory() string {
+	if a.repo == nil {
+		return ""
+	}
+	st, err := a.repo.GetSettings()
+	if err != nil {
+		return ""
+	}
+	dir := strings.TrimSpace(st.DefaultSqlDir)
+	if dir == "" {
+		return ""
+	}
+	if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+		return dir
+	}
+	return ""
+}
+
 func (a *ProgramAPI) OpenProgramFile() (services.ProgramSource, error) {
 	if a.ctx == nil {
 		return services.ProgramSource{}, fmt.Errorf("wails context unavailable")
 	}
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Open PL/SQL Program File",
+		Title:            "Open PL/SQL Program File",
+		DefaultDirectory: a.defaultSqlDirectory(),
 		Filters: []runtime.FileFilter{
 			{DisplayName: "PL/SQL Program Files (*.pck, *.spc, *.bdy, *.prc, *.fnc, *.trg, *.vw, *.sql)", Pattern: "*.pck;*.spc;*.bdy;*.prc;*.fnc;*.trg;*.vw;*.sql"},
 			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
@@ -154,7 +173,8 @@ func (a *ProgramAPI) OpenTextFile() (LocalTextFile, error) {
 		return LocalTextFile{}, fmt.Errorf("wails context unavailable")
 	}
 	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title: "Open File for Compare",
+		Title:            "Open File for Compare",
+		DefaultDirectory: a.defaultSqlDirectory(),
 		Filters: []runtime.FileFilter{
 			{DisplayName: "SQL & PL/SQL Files (*.pck, *.spc, *.bdy, *.prc, *.fnc, *.trg, *.vw, *.sql, *.txt)", Pattern: "*.pck;*.spc;*.bdy;*.prc;*.fnc;*.trg;*.vw;*.sql;*.txt"},
 			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
@@ -189,8 +209,9 @@ func (a *ProgramAPI) SaveProgramFile(src services.ProgramSource, saveAs bool) (s
 			defName = "program"
 		}
 		chosen, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
-			Title:           "Save PL/SQL Program",
-			DefaultFilename: strings.ToLower(defName) + defExt,
+			Title:            "Save PL/SQL Program",
+			DefaultDirectory: a.defaultSqlDirectory(),
+			DefaultFilename:  strings.ToLower(defName) + defExt,
 			Filters: []runtime.FileFilter{
 				{DisplayName: "PL/SQL Program (*.pck, *.spc, *.bdy, *.prc, *.fnc, *.trg, *.vw, *.sql)", Pattern: "*.pck;*.spc;*.bdy;*.prc;*.fnc;*.trg;*.vw;*.sql"},
 				{DisplayName: "All Files (*.*)", Pattern: "*.*"},

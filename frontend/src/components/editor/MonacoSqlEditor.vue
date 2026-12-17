@@ -2,6 +2,7 @@
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { initMonaco, type monaco as MonacoType } from './monacoSetup'
 import { setCodeAssistantContext } from './codeAssistant'
+import { formatOracleSql } from './sqlFormatter'
 import { useConnectionStore } from '../../stores/connectionStore'
 
 export interface EditorMarker {
@@ -84,7 +85,43 @@ function triggerSuggest() {
   editor?.trigger('azursql', 'editor.action.triggerSuggest', {})
 }
 
-defineExpose({ getSelectedText, getEditorSnapshot, insertAtCursor, revealLocation, triggerSuggest, focus: () => editor?.focus() })
+function formatSql() {
+  if (!editor || props.readOnly) return
+  const model = editor.getModel()
+  if (!model) return
+  const sel = editor.getSelection()
+  const opts = {
+    keywordCase: connStore.settings.sqlFormatKeywordCase || 'upper',
+    tabSize: connStore.settings.editorTabSize || 2,
+    insertSpaces: connStore.settings.editorInsertSpaces ?? true
+  }
+  if (sel && !sel.isEmpty()) {
+    const formatted = formatOracleSql(model.getValueInRange(sel), opts)
+    editor.executeEdits('azursql-format', [{ range: sel, text: formatted, forceMoveMarkers: true }])
+  } else {
+    const fullRange = model.getFullModelRange()
+    const formatted = formatOracleSql(model.getValue(), opts)
+    editor.executeEdits('azursql-format', [{ range: fullRange, text: formatted, forceMoveMarkers: true }])
+  }
+  editor.focus()
+}
+
+function toggleLineComment() {
+  if (!editor || props.readOnly) return
+  editor.trigger('azursql', 'editor.action.commentLine', {})
+  editor.focus()
+}
+
+defineExpose({
+  getSelectedText,
+  getEditorSnapshot,
+  insertAtCursor,
+  revealLocation,
+  triggerSuggest,
+  formatSql,
+  toggleLineComment,
+  focus: () => editor?.focus()
+})
 
 function applyMarkers() {
   if (!editor || !monacoApi) return
@@ -109,25 +146,72 @@ onMounted(() => {
   monacoApi = initMonaco()
   if (!hostRef.value) return
 
+  function buildEditorOptions() {
+    const s = connStore.settings
+    const fs = s.editorFontSize || 12
+    return {
+      fontFamily: s.editorFontFamily || 'Consolas, "Cascadia Mono", "Courier New", monospace',
+      fontSize: fs,
+      lineHeight: Math.max(16, fs + 6),
+      tabSize: s.editorTabSize || 2,
+      insertSpaces: s.editorInsertSpaces ?? true,
+      wordWrap: (s.editorWordWrap ? 'on' : 'off') as 'on' | 'off',
+      renderLineHighlight: (s.editorHighlightActiveLine ? 'line' : 'none') as 'line' | 'none',
+      renderWhitespace: (s.editorShowWhitespace ? 'all' : 'none') as 'all' | 'none',
+      folding: s.editorFolding ?? true,
+      quickSuggestions: s.codeAssistAutoPopup
+        ? { other: true, comments: false, strings: false }
+        : false,
+      suggestOnTriggerCharacters: s.codeAssistAutoPopup ?? true,
+      quickSuggestionsDelay: s.codeAssistDelayMs ?? 150
+    }
+  }
+
   editor = monacoApi.editor.create(hostRef.value, {
     value: props.modelValue,
     language: 'plsql',
     theme: props.theme === 'night' ? 'azursql-night' : 'azursql-classic',
     readOnly: Boolean(props.readOnly),
     automaticLayout: true,
-    fontFamily: connStore.settings.editorFontFamily || 'Consolas, "Cascadia Mono", "Courier New", monospace',
-    fontSize: connStore.settings.editorFontSize || 12,
-    lineHeight: Math.max(16, (connStore.settings.editorFontSize || 12) + 6),
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
-    renderLineHighlight: 'line',
-    tabSize: 2,
-    insertSpaces: true,
-    wordWrap: 'off',
     lineNumbersMinChars: 4,
-    folding: true,
-    quickSuggestions: { other: true, comments: false, strings: false },
-    suggestOnTriggerCharacters: true
+    ...buildEditorOptions()
+  })
+
+  // AutoReplace shorthand expansion on Space key
+  editor.onKeyDown((ev) => {
+    if (!editor || !monacoApi || props.readOnly) return
+    if (!connStore.settings.autoReplaceEnabled) return
+    if (ev.keyCode !== monacoApi.KeyCode.Space || ev.ctrlKey || ev.altKey || ev.metaKey || ev.shiftKey) return
+    const sel = editor.getSelection()
+    const model = editor.getModel()
+    if (!sel || !sel.isEmpty() || !model) return
+    const pos = sel.getPosition()
+    const linePrefix = model.getLineContent(pos.lineNumber).slice(0, pos.column - 1)
+    // Skip inside single-quoted string or line comment
+    if (/--/.test(linePrefix)) return
+    const quoteCount = (linePrefix.match(/'/g) || []).length
+    if (quoteCount % 2 === 1) return
+
+    const m = /([a-zA-Z0-9_$#]+)$/.exec(linePrefix)
+    if (!m) return
+    const typed = m[1]
+    const rules = connStore.settings.autoReplaceRules || {}
+    const exactOrLower = rules[typed] ?? rules[typed.toLowerCase()] ?? rules[typed.toUpperCase()]
+    if (!exactOrLower) return
+
+    ev.preventDefault()
+    ev.stopPropagation()
+    const startCol = pos.column - typed.length
+    const replacement = /[\s.(]$/.test(exactOrLower) ? exactOrLower : exactOrLower + ' '
+    editor.executeEdits('azursql-autoreplace', [
+      {
+        range: new monacoApi.Range(pos.lineNumber, startCol, pos.lineNumber, pos.column),
+        text: replacement,
+        forceMoveMarkers: true
+      }
+    ])
   })
 
   editor.onDidFocusEditorWidget(() => {
@@ -167,13 +251,33 @@ watch(
 )
 
 watch(
-  () => [connStore.settings.editorFontFamily, connStore.settings.editorFontSize] as const,
-  ([fontFamily, fontSize]) => {
+  () => [
+    connStore.settings.editorFontFamily,
+    connStore.settings.editorFontSize,
+    connStore.settings.editorTabSize,
+    connStore.settings.editorInsertSpaces,
+    connStore.settings.editorWordWrap,
+    connStore.settings.editorHighlightActiveLine,
+    connStore.settings.editorShowWhitespace,
+    connStore.settings.editorFolding,
+    connStore.settings.codeAssistAutoPopup,
+    connStore.settings.codeAssistDelayMs
+  ] as const,
+  ([fontFamily, fontSize, tabSize, insertSpaces, wordWrap, highlightLine, showWs, folding, autoPopup, delayMs]) => {
     const fs = fontSize || 12
     editor?.updateOptions({
       fontFamily: fontFamily || 'Consolas, "Cascadia Mono", "Courier New", monospace',
       fontSize: fs,
-      lineHeight: Math.max(16, fs + 6)
+      lineHeight: Math.max(16, fs + 6),
+      tabSize: tabSize || 2,
+      insertSpaces: insertSpaces ?? true,
+      wordWrap: wordWrap ? 'on' : 'off',
+      renderLineHighlight: highlightLine ? 'line' : 'none',
+      renderWhitespace: showWs ? 'all' : 'none',
+      folding: folding ?? true,
+      quickSuggestions: autoPopup ? { other: true, comments: false, strings: false } : false,
+      suggestOnTriggerCharacters: autoPopup ?? true,
+      quickSuggestionsDelay: delayMs ?? 150
     })
   }
 )

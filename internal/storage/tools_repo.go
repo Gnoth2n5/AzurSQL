@@ -315,6 +315,17 @@ func (r *ToolsRepo) ClearHistory() error {
 	return err
 }
 
+func (r *ToolsRepo) TrimHistory(maxEntries int) error {
+	if maxEntries <= 0 {
+		return nil
+	}
+	_, err := r.db.Exec(`
+		DELETE FROM query_history
+		 WHERE id NOT IN (SELECT id FROM query_history ORDER BY id DESC LIMIT ?)
+	`, maxEntries)
+	return err
+}
+
 // --- SQL Snippets ---
 
 func (r *ToolsRepo) ListSnippets() ([]SqlSnippet, error) {
