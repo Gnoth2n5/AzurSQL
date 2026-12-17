@@ -1,0 +1,212 @@
+import * as monaco from 'monaco-editor/editor/editor.api.js'
+import { azurApi, isWailsRuntime } from '../../api/azursql'
+import { PLSQL_BUILTINS, PLSQL_KEYWORDS } from './plsqlLanguage'
+
+interface AssistContext {
+  tabId: string
+  profileKey: string
+  connected: boolean
+}
+
+const activeCtx: AssistContext = {
+  tabId: '',
+  profileKey: '',
+  connected: false
+}
+
+export function setCodeAssistantContext(tabId: string, profileKey: string, connected: boolean) {
+  activeCtx.tabId = tabId
+  activeCtx.profileKey = profileKey
+  activeCtx.connected = connected
+}
+
+const SQL_CLAUSE_STOPWORDS = new Set([
+  'WHERE', 'SET', 'ON', 'USING', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'FULL', 'CROSS',
+  'ORDER', 'GROUP', 'HAVING', 'VALUES', 'UNION', 'INTERSECT', 'MINUS', 'START', 'CONNECT',
+  'SELECT', 'FROM', 'UPDATE', 'INTO', 'AS'
+])
+
+function extractAliasTableMap(sqlText: string): Record<string, { owner: string; table: string }> {
+  const map: Record<string, { owner: string; table: string }> = {}
+  const re =
+    /\b(?:FROM|JOIN|UPDATE|INTO)\s+([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?)(?:\s+(?:AS\s+)?([a-zA-Z0-9_$#"]+))?/gi
+  let m: RegExpExecArray | null
+  while ((m = re.exec(sqlText)) !== null) {
+    const rawTarget = m[1].replace(/"/g, '').toUpperCase()
+    const parts = rawTarget.split('.')
+    const owner = parts.length === 2 ? parts[0] : ''
+    const table = parts.length === 2 ? parts[1] : parts[0]
+    if (!table || SQL_CLAUSE_STOPWORDS.has(table)) continue
+
+    map[table] = { owner, table }
+    if (m[2]) {
+      const alias = m[2].replace(/"/g, '').toUpperCase()
+      if (alias && !SQL_CLAUSE_STOPWORDS.has(alias)) {
+        map[alias] = { owner, table }
+      }
+    }
+  }
+  return map
+}
+
+let providerRegistered = false
+
+export function ensureCodeAssistantRegistered() {
+  if (providerRegistered) return
+  providerRegistered = true
+
+  monaco.languages.registerCompletionItemProvider('plsql', {
+    triggerCharacters: ['.'],
+    async provideCompletionItems(model, position) {
+      const word = model.getWordUntilPosition(position)
+      const range: monaco.IRange = {
+        startLineNumber: position.lineNumber,
+        endLineNumber: position.lineNumber,
+        startColumn: word.startColumn,
+        endColumn: word.endColumn
+      }
+
+      const linePrefix = model.getLineContent(position.lineNumber).slice(0, position.column - 1)
+      const suggestions: monaco.languages.CompletionItem[] = []
+
+      // 1. Dot-completion: <alias>.col or <table>.col or <pkg>.member or <schema>.<pkg>.member
+      const dotMatch = /(?:([a-zA-Z0-9_$#"]+)\.)?([a-zA-Z0-9_$#"]+)\.[a-zA-Z0-9_$#"]*$/i.exec(linePrefix)
+      if (dotMatch && activeCtx.connected && activeCtx.tabId && isWailsRuntime()) {
+        const part1 = (dotMatch[1] || '').replace(/"/g, '').toUpperCase()
+        const part2 = dotMatch[2].replace(/"/g, '').toUpperCase()
+        const fullText = model.getValue()
+        const aliases = extractAliasTableMap(fullText)
+
+        let targetOwner = part1
+        let targetName = part2
+        if (!part1 && aliases[part2]) {
+          targetOwner = aliases[part2].owner
+          targetName = aliases[part2].table
+        }
+
+        // Try table/view columns first
+        try {
+          const cols = await azurApi.getTableColumns(
+            activeCtx.tabId,
+            activeCtx.profileKey,
+            targetOwner,
+            targetName
+          )
+          if (cols.length > 0) {
+            for (const c of cols) {
+              suggestions.push({
+                label: c.name,
+                kind: monaco.languages.CompletionItemKind.Field,
+                detail: `${c.dataType}${c.isPk ? ' [PK]' : c.nullable ? '' : ' NOT NULL'}`,
+                insertText: c.name,
+                sortText: '0_' + c.name,
+                range
+              })
+            }
+            return { suggestions }
+          }
+        } catch {
+          // ignore transient assist error
+        }
+
+        // Try package members next (e.g. pkg_name.)
+        try {
+          const members = await azurApi.getPackageMembers(
+            activeCtx.tabId,
+            activeCtx.profileKey,
+            part1,
+            part2
+          )
+          if (members.length > 0) {
+            for (const mem of members) {
+              suggestions.push({
+                label: mem.memberName,
+                kind:
+                  mem.kind === 'FUNCTION'
+                    ? monaco.languages.CompletionItemKind.Function
+                    : monaco.languages.CompletionItemKind.Method,
+                detail: `${mem.kind} ${mem.signature}`,
+                insertText: mem.memberName,
+                sortText: '0_' + mem.memberName,
+                range
+              })
+            }
+            return { suggestions }
+          }
+        } catch {
+          // ignore
+        }
+
+        // Could be OWNER.<object> -> filter objects by owner
+        if (!part1 && activeCtx.connected) {
+          try {
+            const objs = await azurApi.getSchemaObjects(activeCtx.tabId, activeCtx.profileKey, part2 + '.', 80)
+            for (const o of objs) {
+              suggestions.push({
+                label: o.name,
+                kind: monaco.languages.CompletionItemKind.Class,
+                detail: `${o.owner}.${o.name} (${o.type})`,
+                insertText: o.name,
+                range
+              })
+            }
+            if (suggestions.length > 0) {
+              return { suggestions }
+            }
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      // 2. Context-aware TABLE/VIEW completion after FROM / JOIN / UPDATE / INTO
+      const afterTableKw = /\b(?:FROM|JOIN|UPDATE|INTO)\s+[a-zA-Z0-9_$#"]*$/i.test(linePrefix)
+      if (activeCtx.connected && activeCtx.tabId && isWailsRuntime()) {
+        try {
+          const prefix = word.word || ''
+          const objs = await azurApi.getSchemaObjects(activeCtx.tabId, activeCtx.profileKey, prefix, 120)
+          for (const o of objs) {
+            const isRel = o.type === 'TABLE' || o.type === 'VIEW' || o.type === 'SYNONYM'
+            if (afterTableKw && !isRel) continue
+            suggestions.push({
+              label: o.name,
+              kind: isRel
+                ? monaco.languages.CompletionItemKind.Struct
+                : monaco.languages.CompletionItemKind.Module,
+              detail: `${o.owner}.${o.name} (${o.type})`,
+              insertText: o.name,
+              sortText: (afterTableKw ? '0_' : '1_') + o.name,
+              range
+            })
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      // 3. Always include Oracle SQL/PLSQL keywords & built-in functions
+      if (!afterTableKw) {
+        for (const kw of PLSQL_KEYWORDS) {
+          suggestions.push({
+            label: kw,
+            kind: monaco.languages.CompletionItemKind.Keyword,
+            insertText: kw,
+            sortText: '2_' + kw,
+            range
+          })
+        }
+        for (const fn of PLSQL_BUILTINS) {
+          suggestions.push({
+            label: fn,
+            kind: monaco.languages.CompletionItemKind.Function,
+            insertText: fn,
+            sortText: '2_' + fn,
+            range
+          })
+        }
+      }
+
+      return { suggestions }
+    }
+  })
+}

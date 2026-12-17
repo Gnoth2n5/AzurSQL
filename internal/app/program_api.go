@@ -1,0 +1,235 @@
+package app
+
+import (
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"azursql/internal/config"
+	"azursql/internal/oracle"
+	"azursql/internal/services"
+	"azursql/internal/storage"
+
+	"github.com/wailsapp/wails/v2/pkg/runtime"
+)
+
+type LocalTextFile struct {
+	FilePath string `json:"filePath"`
+	Name     string `json:"name"`
+	Content  string `json:"content"`
+}
+
+// ProgramAPI exposes PL/SQL Program Editor, ALL_ERRORS compiler, Invalid Objects batch tool,
+// cross-environment Diff loading, local .pck/.prc/.fnc file I/O, and Code Assistant metadata.
+type ProgramAPI struct {
+	ctx      context.Context
+	paths    config.Paths
+	repo     *storage.ConnectionRepo
+	driver   oracle.Driver
+	program  *services.ProgramService
+	metadata *services.MetadataService
+}
+
+func NewProgramAPI(
+	paths config.Paths,
+	repo *storage.ConnectionRepo,
+	driver oracle.Driver,
+	program *services.ProgramService,
+	metadata *services.MetadataService,
+) *ProgramAPI {
+	return &ProgramAPI{
+		paths:    paths,
+		repo:     repo,
+		driver:   driver,
+		program:  program,
+		metadata: metadata,
+	}
+}
+
+func (a *ProgramAPI) SetContext(ctx context.Context) {
+	a.ctx = ctx
+}
+
+func (a *ProgramAPI) bgCtx() context.Context {
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
+}
+
+func (a *ProgramAPI) LoadProgramSource(tabID, owner, objectType, objectName string) (services.ProgramSource, error) {
+	return a.program.LoadProgramSource(a.bgCtx(), tabID, owner, objectType, objectName)
+}
+
+func (a *ProgramAPI) CompileProgram(tabID string, req services.CompileRequest) (services.CompileResult, error) {
+	return a.program.CompileProgram(a.bgCtx(), tabID, req)
+}
+
+func (a *ProgramAPI) ListInvalidObjects(tabID, ownerScope string) ([]services.InvalidObject, error) {
+	return a.program.ListInvalidObjects(a.bgCtx(), tabID, ownerScope)
+}
+
+func (a *ProgramAPI) CompileInvalidObjects(tabID string, items []services.InvalidObject) ([]services.InvalidCompileOutcome, error) {
+	return a.program.CompileInvalidObjects(a.bgCtx(), tabID, items)
+}
+
+func (a *ProgramAPI) CancelInvalidCompile(tabID string) {
+	a.program.CancelInvalidCompile(tabID)
+}
+
+func (a *ProgramAPI) OpenProgramFile() (services.ProgramSource, error) {
+	if a.ctx == nil {
+		return services.ProgramSource{}, fmt.Errorf("wails context unavailable")
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Open PL/SQL Program File",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "PL/SQL Program Files (*.pck, *.spc, *.bdy, *.prc, *.fnc, *.trg, *.vw, *.sql)", Pattern: "*.pck;*.spc;*.bdy;*.prc;*.fnc;*.trg;*.vw;*.sql"},
+			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+		},
+	})
+	if err != nil {
+		return services.ProgramSource{}, err
+	}
+	if strings.TrimSpace(path) == "" {
+		return services.ProgramSource{}, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return services.ProgramSource{}, err
+	}
+	return services.ParseProgramFile(path, string(raw)), nil
+}
+
+func (a *ProgramAPI) OpenTextFile() (LocalTextFile, error) {
+	if a.ctx == nil {
+		return LocalTextFile{}, fmt.Errorf("wails context unavailable")
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: "Open File for Compare",
+		Filters: []runtime.FileFilter{
+			{DisplayName: "SQL & PL/SQL Files (*.pck, *.spc, *.bdy, *.prc, *.fnc, *.trg, *.vw, *.sql, *.txt)", Pattern: "*.pck;*.spc;*.bdy;*.prc;*.fnc;*.trg;*.vw;*.sql;*.txt"},
+			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+		},
+	})
+	if err != nil {
+		return LocalTextFile{}, err
+	}
+	if strings.TrimSpace(path) == "" {
+		return LocalTextFile{}, nil
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return LocalTextFile{}, err
+	}
+	return LocalTextFile{
+		FilePath: path,
+		Name:     filepath.Base(path),
+		Content:  string(raw),
+	}, nil
+}
+
+func (a *ProgramAPI) SaveProgramFile(src services.ProgramSource, saveAs bool) (string, error) {
+	target := strings.TrimSpace(src.FilePath)
+	if saveAs || target == "" {
+		if a.ctx == nil {
+			return "", fmt.Errorf("wails context unavailable")
+		}
+		defExt := defaultProgramExtension(src.ObjectType, src.HasBody)
+		defName := strings.TrimSpace(src.ObjectName)
+		if defName == "" {
+			defName = "program"
+		}
+		chosen, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+			Title:           "Save PL/SQL Program",
+			DefaultFilename: strings.ToLower(defName) + defExt,
+			Filters: []runtime.FileFilter{
+				{DisplayName: "PL/SQL Program (*.pck, *.spc, *.bdy, *.prc, *.fnc, *.trg, *.vw, *.sql)", Pattern: "*.pck;*.spc;*.bdy;*.prc;*.fnc;*.trg;*.vw;*.sql"},
+				{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+			},
+		})
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(chosen) == "" {
+			return "", nil
+		}
+		target = chosen
+	}
+
+	content := services.FormatProgramFile(src)
+	if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+		return "", err
+	}
+	return target, nil
+}
+
+func defaultProgramExtension(objType string, hasBody bool) string {
+	switch strings.ToUpper(strings.TrimSpace(objType)) {
+	case "PACKAGE", "TYPE":
+		if hasBody {
+			return ".pck"
+		}
+		return ".spc"
+	case "PACKAGE BODY", "TYPE BODY":
+		return ".bdy"
+	case "PROCEDURE":
+		return ".prc"
+	case "FUNCTION":
+		return ".fnc"
+	case "TRIGGER":
+		return ".trg"
+	case "VIEW":
+		return ".vw"
+	default:
+		return ".sql"
+	}
+}
+
+// LoadObjectSourceFromProfile opens a short-lived read-only Oracle session against any saved
+// connection profile (e.g. QAS or PRD) to fetch an object's source for Diff without touching active tabs.
+func (a *ProgramAPI) LoadObjectSourceFromProfile(
+	profileID int64,
+	passwordOverride, owner, objectType, objectName, section string,
+) (string, error) {
+	if profileID <= 0 {
+		return "", fmt.Errorf("valid profileId is required")
+	}
+	prof, err := a.repo.GetConnection(profileID)
+	if err != nil {
+		return "", err
+	}
+	cfg, _, err := resolveStoredConnConfig(a.paths, a.repo, prof, passwordOverride)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(a.bgCtx(), 20*time.Second)
+	defer cancel()
+
+	sess, err := a.driver.Open(ctx, cfg)
+	if err != nil {
+		return "", err
+	}
+	defer sess.Close()
+
+	return a.program.LoadProgramFromSession(ctx, sess, owner, objectType, objectName, section)
+}
+
+func (a *ProgramAPI) RefreshSchemaMetadata(tabID, profileKey string) (services.SchemaCatalogSummary, error) {
+	return a.metadata.RefreshSchemaMetadata(a.bgCtx(), tabID, profileKey)
+}
+
+func (a *ProgramAPI) GetSchemaObjects(tabID, profileKey, prefix string, limit int) ([]services.SchemaObjectHint, error) {
+	return a.metadata.GetSchemaObjects(a.bgCtx(), tabID, profileKey, prefix, limit)
+}
+
+func (a *ProgramAPI) GetTableColumns(tabID, profileKey, owner, tableName string) ([]services.ColumnHint, error) {
+	return a.metadata.GetTableColumns(a.bgCtx(), tabID, profileKey, owner, tableName)
+}
+
+func (a *ProgramAPI) GetPackageMembers(tabID, profileKey, owner, pkgName string) ([]services.PackageMemberHint, error) {
+	return a.metadata.GetPackageMembers(a.bgCtx(), tabID, profileKey, owner, pkgName)
+}

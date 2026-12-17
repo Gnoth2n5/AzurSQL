@@ -2,6 +2,7 @@
 import { computed, ref } from 'vue'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { useProgramStore } from '../../stores/programStore'
 import MonacoSqlEditor from '../editor/MonacoSqlEditor.vue'
 import VirtualDataGrid from '../grid/VirtualDataGrid.vue'
 
@@ -11,6 +12,7 @@ const props = defineProps<{
 
 const connStore = useConnectionStore()
 const workspace = useWorkspaceStore()
+const prog = useProgramStore()
 
 const editorRef = ref<InstanceType<typeof MonacoSqlEditor> | null>(null)
 const containerRef = ref<HTMLElement | null>(null)
@@ -106,6 +108,9 @@ const activeResult = computed(() => {
           ref="editorRef"
           v-model="st.sqlText"
           :theme="connStore.settings.theme"
+          :tab-id="tabId"
+          :profile-key="prog.profileKeyForTab(tabId)"
+          :connected="tabObj?.session?.status === 'connected'"
           @cursor-change="(pos) => { st.cursorLine = pos.line; st.cursorCol = pos.col }"
           @execute="runExecute"
           @break="runBreak"

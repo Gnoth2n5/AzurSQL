@@ -1,0 +1,527 @@
+package services
+
+import (
+	"context"
+	"database/sql"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"sync"
+	"time"
+
+	"azursql/internal/oracle"
+	"azursql/internal/storage"
+)
+
+type SchemaObjectHint struct {
+	Owner string `json:"owner"`
+	Name  string `json:"name"`
+	Type  string `json:"type"` // TABLE | VIEW | SYNONYM | PACKAGE | PROCEDURE | FUNCTION | SEQUENCE
+}
+
+type ColumnHint struct {
+	Name     string `json:"name"`
+	DataType string `json:"dataType"`
+	Nullable bool   `json:"nullable"`
+	IsPK     bool   `json:"isPk"`
+}
+
+type PackageMemberHint struct {
+	PackageName string `json:"packageName"`
+	MemberName  string `json:"memberName"`
+	Kind        string `json:"kind"`      // PROCEDURE | FUNCTION
+	Signature   string `json:"signature"` // e.g. "(P_ID IN NUMBER, P_OUT OUT VARCHAR2) RETURN NUMBER"
+}
+
+type SchemaCatalogSummary struct {
+	ProfileKey  string `json:"profileKey"`
+	ObjectCount int    `json:"objectCount"`
+	UpdatedAt   string `json:"updatedAt"`
+}
+
+type metadataObjectCachePayload struct {
+	Objects   []SchemaObjectHint `json:"objects"`
+	UpdatedAt string             `json:"updatedAt"`
+}
+
+// MetadataService maintains a lightweight async/cached catalog of Oracle tables, views,
+// synonyms, columns, and package member signatures for Monaco Code Assistant.
+type MetadataService struct {
+	sessions *oracle.SessionManager
+	repo     *storage.MetadataRepo
+
+	mu      sync.RWMutex
+	objects map[string][]SchemaObjectHint  // profileKey -> objects
+	updated map[string]string              // profileKey -> RFC3339 timestamp
+	columns map[string][]ColumnHint        // profileKey:OWNER.TABLE -> cols
+	members map[string][]PackageMemberHint // profileKey:OWNER.PKG -> members
+}
+
+func NewMetadataService(sessions *oracle.SessionManager, repo *storage.MetadataRepo) *MetadataService {
+	return &MetadataService{
+		sessions: sessions,
+		repo:     repo,
+		objects:  make(map[string][]SchemaObjectHint),
+		updated:  make(map[string]string),
+		columns:  make(map[string][]ColumnHint),
+		members:  make(map[string][]PackageMemberHint),
+	}
+}
+
+func normProfileKey(k string) string {
+	k = strings.TrimSpace(k)
+	if k == "" {
+		return "default"
+	}
+	return k
+}
+
+func (m *MetadataService) RefreshSchemaMetadata(ctx context.Context, tabID, profileKey string) (SchemaCatalogSummary, error) {
+	if tabID == "" {
+		return SchemaCatalogSummary{}, errors.New("tabId is required")
+	}
+	sess, err := m.sessions.GetSession(tabID)
+	if err != nil {
+		return SchemaCatalogSummary{}, err
+	}
+	pk := normProfileKey(profileKey)
+
+	items := make([]SchemaObjectHint, 0, 512)
+	seen := make(map[string]bool, 512)
+
+	// 1. Always load all objects owned by current schema first.
+	userRows, err := sess.QueryContext(ctx, `
+		SELECT USER AS owner, object_name, object_type
+		  FROM user_objects
+		 WHERE object_type IN ('TABLE', 'VIEW', 'SYNONYM', 'PACKAGE', 'PROCEDURE', 'FUNCTION', 'SEQUENCE')
+		   AND object_name NOT LIKE 'BIN$%'
+		 ORDER BY object_name ASC`)
+	if err != nil {
+		m.sessions.HandleError(tabID, err)
+		return SchemaCatalogSummary{}, err
+	}
+	for userRows.Next() {
+		var h SchemaObjectHint
+		if scanErr := userRows.Scan(&h.Owner, &h.Name, &h.Type); scanErr != nil {
+			_ = userRows.Close()
+			return SchemaCatalogSummary{}, scanErr
+		}
+		key := h.Owner + "." + h.Name + ":" + h.Type
+		if !seen[key] {
+			seen[key] = true
+			items = append(items, h)
+		}
+	}
+	_ = userRows.Close()
+
+	// 2. Load accessible objects from non-system schemas (bounded to keep refresh crisp).
+	allRows, allErr := sess.QueryContext(ctx, `
+		SELECT owner, object_name, object_type
+		  FROM all_objects
+		 WHERE object_type IN ('TABLE', 'VIEW', 'SYNONYM', 'PACKAGE', 'PROCEDURE', 'FUNCTION', 'SEQUENCE')
+		   AND owner NOT IN ('SYS','SYSTEM','XDB','MDSYS','CTXSYS','WMSYS','ORDSYS','ORDDATA','OUTLN','DBSNMP','AUDSYS','APPQOSSYS','OJVMSYS','GSMADMIN_INTERNAL')
+		   AND owner <> USER
+		   AND object_name NOT LIKE 'BIN$%'
+		   AND ROWNUM <= 2500
+		 ORDER BY owner ASC, object_name ASC`)
+	if allErr == nil {
+		for allRows.Next() {
+			var h SchemaObjectHint
+			if scanErr := allRows.Scan(&h.Owner, &h.Name, &h.Type); scanErr != nil {
+				break
+			}
+			key := h.Owner + "." + h.Name + ":" + h.Type
+			if !seen[key] {
+				seen[key] = true
+				items = append(items, h)
+			}
+		}
+		_ = allRows.Close()
+	}
+
+	now := time.Now().UTC().Format(time.RFC3339)
+
+	m.mu.Lock()
+	m.objects[pk] = items
+	m.updated[pk] = now
+	// Clear per-table and per-package subcaches for this profile so refreshed schema takes effect.
+	subPrefix := pk + ":"
+	for k := range m.columns {
+		if strings.HasPrefix(k, subPrefix) {
+			delete(m.columns, k)
+		}
+	}
+	for k := range m.members {
+		if strings.HasPrefix(k, subPrefix) {
+			delete(m.members, k)
+		}
+	}
+	m.mu.Unlock()
+
+	if m.repo != nil {
+		_ = m.repo.DeletePrefix(subPrefix)
+		if raw, merr := json.Marshal(metadataObjectCachePayload{Objects: items, UpdatedAt: now}); merr == nil {
+			_ = m.repo.Put(pk+":objects", string(raw))
+		}
+	}
+
+	return SchemaCatalogSummary{
+		ProfileKey:  pk,
+		ObjectCount: len(items),
+		UpdatedAt:   now,
+	}, nil
+}
+
+func (m *MetadataService) GetSchemaObjects(ctx context.Context, tabID, profileKey, prefix string, limit int) ([]SchemaObjectHint, error) {
+	pk := normProfileKey(profileKey)
+	if limit <= 0 {
+		limit = 200
+	}
+
+	m.mu.RLock()
+	cached, ok := m.objects[pk]
+	m.mu.RUnlock()
+
+	if !ok && m.repo != nil {
+		if raw, _, found, err := m.repo.Get(pk + ":objects"); err == nil && found {
+			var p metadataObjectCachePayload
+			if json.Unmarshal([]byte(raw), &p) == nil && len(p.Objects) > 0 {
+				m.mu.Lock()
+				m.objects[pk] = p.Objects
+				m.updated[pk] = p.UpdatedAt
+				m.mu.Unlock()
+				cached = p.Objects
+				ok = true
+			}
+		}
+	}
+
+	if !ok && tabID != "" {
+		if _, err := m.RefreshSchemaMetadata(ctx, tabID, pk); err == nil {
+			m.mu.RLock()
+			cached = m.objects[pk]
+			m.mu.RUnlock()
+		}
+	}
+
+	filt := strings.ToUpper(strings.TrimSpace(prefix))
+	out := make([]SchemaObjectHint, 0, minInt(limit, len(cached)))
+	for _, it := range cached {
+		if filt != "" && !strings.Contains(strings.ToUpper(it.Name), filt) && !strings.Contains(strings.ToUpper(it.Owner+"."+it.Name), filt) {
+			continue
+		}
+		out = append(out, it)
+		if len(out) >= limit {
+			break
+		}
+	}
+	return out, nil
+}
+
+func (m *MetadataService) GetTableColumns(ctx context.Context, tabID, profileKey, owner, tableName string) ([]ColumnHint, error) {
+	if tabID == "" {
+		return nil, errors.New("tabId is required")
+	}
+	pk := normProfileKey(profileKey)
+	own := strings.ToUpper(strings.TrimSpace(owner))
+	tbl := strings.ToUpper(strings.TrimSpace(tableName))
+	if tbl == "" {
+		return nil, nil
+	}
+
+	cacheKey := fmt.Sprintf("%s:%s.%s", pk, own, tbl)
+	m.mu.RLock()
+	if cols, ok := m.columns[cacheKey]; ok {
+		m.mu.RUnlock()
+		return cols, nil
+	}
+	m.mu.RUnlock()
+
+	if m.repo != nil {
+		if raw, _, found, err := m.repo.Get("cols:" + cacheKey); err == nil && found {
+			var cols []ColumnHint
+			if json.Unmarshal([]byte(raw), &cols) == nil {
+				m.mu.Lock()
+				m.columns[cacheKey] = cols
+				m.mu.Unlock()
+				return cols, nil
+			}
+		}
+	}
+
+	sess, err := m.sessions.GetSession(tabID)
+	if err != nil {
+		return nil, err
+	}
+
+	cols, err := queryTableColumnsForAssist(ctx, sess, own, tbl)
+	if err != nil {
+		m.sessions.HandleError(tabID, err)
+		return nil, err
+	}
+
+	// If unqualified and not in USER_TAB_COLUMNS, try resolving local/PUBLIC synonym.
+	if len(cols) == 0 && own == "" {
+		synOwner, synTable := resolveSynonymTarget(ctx, sess, tbl)
+		if synTable != "" {
+			if c2, err2 := queryTableColumnsForAssist(ctx, sess, synOwner, synTable); err2 == nil {
+				cols = c2
+			}
+		}
+	}
+
+	m.mu.Lock()
+	m.columns[cacheKey] = cols
+	m.mu.Unlock()
+
+	if len(cols) > 0 && m.repo != nil {
+		if raw, merr := json.Marshal(cols); merr == nil {
+			_ = m.repo.Put("cols:"+cacheKey, string(raw))
+		}
+	}
+	return cols, nil
+}
+
+func (m *MetadataService) GetPackageMembers(ctx context.Context, tabID, profileKey, owner, pkgName string) ([]PackageMemberHint, error) {
+	if tabID == "" {
+		return nil, errors.New("tabId is required")
+	}
+	pk := normProfileKey(profileKey)
+	own := strings.ToUpper(strings.TrimSpace(owner))
+	pkg := strings.ToUpper(strings.TrimSpace(pkgName))
+	if pkg == "" {
+		return nil, nil
+	}
+
+	cacheKey := fmt.Sprintf("%s:%s.%s", pk, own, pkg)
+	m.mu.RLock()
+	if mems, ok := m.members[cacheKey]; ok {
+		m.mu.RUnlock()
+		return mems, nil
+	}
+	m.mu.RUnlock()
+
+	if m.repo != nil {
+		if raw, _, found, err := m.repo.Get("pkg:" + cacheKey); err == nil && found {
+			var mems []PackageMemberHint
+			if json.Unmarshal([]byte(raw), &mems) == nil {
+				m.mu.Lock()
+				m.members[cacheKey] = mems
+				m.mu.Unlock()
+				return mems, nil
+			}
+		}
+	}
+
+	sess, err := m.sessions.GetSession(tabID)
+	if err != nil {
+		return nil, err
+	}
+
+	targetOwner := own
+	targetPkg := pkg
+	if targetOwner == "" {
+		// Try current user first, else synonym
+		u, uErr := queryCurrentUser(ctx, sess)
+		if uErr == nil {
+			targetOwner = u
+		}
+	}
+
+	mems, err := queryPackageMembersForAssist(ctx, sess, targetOwner, targetPkg)
+	if err != nil {
+		m.sessions.HandleError(tabID, err)
+		return nil, err
+	}
+	if len(mems) == 0 && own == "" {
+		synOwner, synObj := resolveSynonymTarget(ctx, sess, targetPkg)
+		if synObj != "" {
+			if m2, err2 := queryPackageMembersForAssist(ctx, sess, synOwner, synObj); err2 == nil {
+				mems = m2
+			}
+		}
+	}
+
+	m.mu.Lock()
+	m.members[cacheKey] = mems
+	m.mu.Unlock()
+
+	if len(mems) > 0 && m.repo != nil {
+		if raw, merr := json.Marshal(mems); merr == nil {
+			_ = m.repo.Put("pkg:"+cacheKey, string(raw))
+		}
+	}
+	return mems, nil
+}
+
+func queryTableColumnsForAssist(ctx context.Context, sess oracle.RawSession, owner, tableName string) ([]ColumnHint, error) {
+	var query string
+	var args []any
+	if owner == "" {
+		query = `
+			SELECT c.column_name,
+			       c.data_type ||
+			       CASE
+			         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR','RAW') THEN '(' || c.char_length || ')'
+			         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
+			         ELSE ''
+			       END AS fmt_type,
+			       CASE WHEN c.nullable = 'Y' THEN 1 ELSE 0 END AS is_nullable,
+			       CASE WHEN EXISTS (
+			         SELECT 1 FROM user_constraints uc
+			         JOIN user_cons_columns ucc ON uc.constraint_name = ucc.constraint_name
+			         WHERE uc.table_name = c.table_name AND uc.constraint_type = 'P' AND ucc.column_name = c.column_name
+			       ) THEN 1 ELSE 0 END AS is_pk
+			  FROM user_tab_columns c
+			 WHERE c.table_name = :1
+			 ORDER BY c.column_id ASC`
+		args = []any{tableName}
+	} else {
+		query = `
+			SELECT c.column_name,
+			       c.data_type ||
+			       CASE
+			         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR','RAW') THEN '(' || c.char_length || ')'
+			         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
+			         ELSE ''
+			       END AS fmt_type,
+			       CASE WHEN c.nullable = 'Y' THEN 1 ELSE 0 END AS is_nullable,
+			       CASE WHEN EXISTS (
+			         SELECT 1 FROM all_constraints ac
+			         JOIN all_cons_columns acc ON ac.owner = acc.owner AND ac.constraint_name = acc.constraint_name
+			         WHERE ac.owner = c.owner AND ac.table_name = c.table_name AND ac.constraint_type = 'P' AND acc.column_name = c.column_name
+			       ) THEN 1 ELSE 0 END AS is_pk
+			  FROM all_tab_columns c
+			 WHERE c.owner = :1 AND c.table_name = :2
+			 ORDER BY c.column_id ASC`
+		args = []any{owner, tableName}
+	}
+
+	rows, err := sess.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	cols := make([]ColumnHint, 0, 16)
+	for rows.Next() {
+		var c ColumnHint
+		var nulInt, pkInt int
+		if err := rows.Scan(&c.Name, &c.DataType, &nulInt, &pkInt); err != nil {
+			return nil, err
+		}
+		c.Nullable = nulInt != 0
+		c.IsPK = pkInt != 0
+		cols = append(cols, c)
+	}
+	return cols, rows.Err()
+}
+
+func resolveSynonymTarget(ctx context.Context, sess oracle.RawSession, synName string) (owner, tableName string) {
+	rows, err := sess.QueryContext(ctx, `
+		SELECT table_owner, table_name
+		  FROM all_synonyms
+		 WHERE synonym_name = :1
+		   AND (owner = USER OR owner = 'PUBLIC')
+		 ORDER BY CASE WHEN owner = USER THEN 0 ELSE 1 END`, synName)
+	if err != nil {
+		return "", ""
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var o, t sql.NullString
+		if rows.Scan(&o, &t) == nil {
+			return strings.ToUpper(o.String), strings.ToUpper(t.String)
+		}
+	}
+	return "", ""
+}
+
+func queryPackageMembersForAssist(ctx context.Context, sess oracle.RawSession, owner, pkgName string) ([]PackageMemberHint, error) {
+	rows, err := sess.QueryContext(ctx, `
+		SELECT p.procedure_name,
+		       NVL(a.overload, 0),
+		       a.position,
+		       a.argument_name,
+		       a.in_out,
+		       a.data_type
+		  FROM all_procedures p
+		  LEFT JOIN all_arguments a
+		    ON a.owner = p.owner
+		   AND a.package_name = p.object_name
+		   AND a.object_name = p.procedure_name
+		   AND NVL(a.data_level, 0) = 0
+		 WHERE p.owner = :1
+		   AND p.object_name = :2
+		   AND p.procedure_name IS NOT NULL
+		 ORDER BY p.procedure_name ASC, NVL(a.overload, 0) ASC, a.position ASC`, owner, pkgName)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+
+	type memberAccum struct {
+		name      string
+		retType   string
+		params    []string
+	}
+	order := make([]string, 0, 16)
+	byKey := make(map[string]*memberAccum)
+
+	for rows.Next() {
+		var procName string
+		var overload int
+		var pos sql.NullInt64
+		var argName, inOut, dataType sql.NullString
+		if err := rows.Scan(&procName, &overload, &pos, &argName, &inOut, &dataType); err != nil {
+			return nil, err
+		}
+		key := fmt.Sprintf("%s#%d", procName, overload)
+		acc, ok := byKey[key]
+		if !ok {
+			acc = &memberAccum{name: procName}
+			byKey[key] = acc
+			order = append(order, key)
+		}
+		if !pos.Valid {
+			continue
+		}
+		dt := strings.TrimSpace(dataType.String)
+		if pos.Int64 == 0 && !argName.Valid {
+			// Position 0 without argument_name is the FUNCTION return type.
+			acc.retType = dt
+			continue
+		}
+		an := strings.TrimSpace(argName.String)
+		io := strings.TrimSpace(inOut.String)
+		if an != "" {
+			if io != "" && io != "IN" {
+				acc.params = append(acc.params, fmt.Sprintf("%s %s %s", an, io, dt))
+			} else {
+				acc.params = append(acc.params, fmt.Sprintf("%s %s", an, dt))
+			}
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	out := make([]PackageMemberHint, 0, len(order))
+	for _, k := range order {
+		acc := byKey[k]
+		kind := "PROCEDURE"
+		sig := "(" + strings.Join(acc.params, ", ") + ")"
+		if acc.retType != "" {
+			kind = "FUNCTION"
+			sig += " RETURN " + acc.retType
+		}
+		out = append(out, PackageMemberHint{
+			PackageName: pkgName,
+			MemberName:  acc.name,
+			Kind:        kind,
+			Signature:   sig,
+		})
+	}
+	return out, nil
+}

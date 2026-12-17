@@ -176,19 +176,19 @@ Mỗi **Goal** có đầu ra chạy thật (`AzurSQL.exe`) và tiêu chí nghi�
 ### GOAL 3: Program Window, Compiler (`ALL_ERRORS`), Diff & Code Assistant
 **Đầu ra độc lập (Definition of Done):** Lập trình PL/SQL hoàn chỉnh (Package Spec/Body, Procedure, Function, Trigger, View) với biên dịch, nhảy dòng lỗi trực tiếp, so sánh Diff giữa 2 môi trường và gợi ý code theo ngữ cảnh.
 
-- [ ] **Milestone 3.1: Program Window & Outline Navigator**
-  - [ ] **Phase 3.1.1 — Multi-Section Program Editor:** Tự động tách **2 tab con `Spec` và `Body`** khi mở Package từ DB (`ALL_SOURCE`) hoặc file `.pck`, hỗ trợ mở/lưu `.spc`, `.bdy`, `.prc`, `.fnc`, `.trg`, `.vw` và quản lý dirty state độc lập.
-  - [ ] **Phase 3.1.2 — Code Outline Panel:** Quét danh sách `PROCEDURE`, `FUNCTION`, `TYPE`, `CURSOR` trong file hiện tại lên cây Outline bên trái để click nhảy nhanh tới định nghĩa.
-- [ ] **Milestone 3.2: Compiler Engine & `ALL_ERRORS` Integration**
-  - [ ] **Phase 3.2.1 — Compile & Error Mapping:** Thực thi `CREATE OR REPLACE ...` (`F8`), ngay sau đó đọc `ALL_ERRORS` theo `(owner, name, type)` lấy danh sách lỗi/cảnh báo `(line, position, text, attribute)`.
-  - [ ] **Phase 3.2.2 — Monaco Error Squiggles & Jump-to-Error:** Gắn marker đỏ/vàng lên đúng dòng/cột trong Monaco + danh sách lỗi ở đáy (click nhảy đúng dòng/cột và tự chuyển đúng tab Spec hoặc Body).
-  - [ ] **Phase 3.2.3 — Compile Invalid Objects Tool:** Quét `ALL_OBJECTS WHERE STATUS = 'INVALID'` theo schema và compile lại hàng loạt với tiến trình real-time.
-- [ ] **Milestone 3.3: Diff / Compare Viewer**
-  - [ ] **Phase 3.3.1 — Side-by-Side Diff (`Monaco DiffEditor`):** So sánh trực tiếp giữa: (a) 2 file local, (b) bản đang sửa vs bản hiện tại trên DB (`ALL_SOURCE`), (c) cùng 1 Package/Procedure giữa **2 kết nối khác nhau** (ví dụ `QAS` vs `PRD`).
-  - [ ] **Phase 3.3.2 — Diff Controls:** Tùy chọn Ignore Whitespace / Ignore Case và điều hướng nhanh đến khác biệt kế tiếp/trước đó.
-- [ ] **Milestone 3.4: Oracle Code Assistant (IntelliSense)**
-  - [ ] **Phase 3.4.1 — Async Schema Metadata Cache:** Nạp nền bảng, view, synonym, cột (theo bảng đang chạm tới) và thành viên package (`ALL_PROCEDURES`, `ALL_ARGUMENTS`) vào cache RAM/SQLite theo connection, có nút Refresh nhẹ không khóa UI.
-  - [ ] **Phase 3.4.2 — Context-Aware Monaco Completion Provider:** Gợi ý từ khóa SQL/PLSQL, tên bảng sau `FROM`/`JOIN`, cột theo alias (`FROM ppsfcdata t` → gõ `t.` gợi ý cột kèm data type), và danh sách thủ tục/hàm + signature tham số sau `pkg_name.`.
+- [x] **Milestone 3.1: Program Window & Outline Navigator**
+  - [x] **Phase 3.1.1 — Multi-Section Program Editor:** Tự động tách **2 tab con `Spec` và `Body`** khi mở Package từ DB (`ALL_SOURCE`) hoặc file `.pck`, hỗ trợ mở/lưu `.spc`, `.bdy`, `.prc`, `.fnc`, `.trg`, `.vw` và quản lý dirty state độc lập.
+  - [x] **Phase 3.1.2 — Code Outline Panel:** Quét danh sách `PROCEDURE`, `FUNCTION`, `TYPE`, `CURSOR` trong file hiện tại lên cây Outline bên trái để click nhảy nhanh tới định nghĩa.
+- [x] **Milestone 3.2: Compiler Engine & `ALL_ERRORS` Integration**
+  - [x] **Phase 3.2.1 — Compile & Error Mapping:** Thực thi `CREATE OR REPLACE ...` (`F8`), ngay sau đó đọc `ALL_ERRORS` theo `(owner, name, type)` lấy danh sách lỗi/cảnh báo `(line, position, text, attribute)`.
+  - [x] **Phase 3.2.2 — Monaco Error Squiggles & Jump-to-Error:** Gắn marker đỏ/vàng lên đúng dòng/cột trong Monaco + danh sách lỗi ở đáy (click nhảy đúng dòng/cột và tự chuyển đúng tab Spec hoặc Body).
+  - [x] **Phase 3.2.3 — Compile Invalid Objects Tool:** Quét `ALL_OBJECTS WHERE STATUS = 'INVALID'` theo schema và compile lại hàng loạt với tiến trình real-time.
+- [x] **Milestone 3.3: Diff / Compare Viewer**
+  - [x] **Phase 3.3.1 — Side-by-Side Diff (`Monaco DiffEditor`):** So sánh trực tiếp giữa: (a) 2 file local, (b) bản đang sửa vs bản hiện tại trên DB (`ALL_SOURCE`), (c) cùng 1 Package/Procedure giữa **2 kết nối khác nhau** (ví dụ `QAS` vs `PRD`).
+  - [x] **Phase 3.3.2 — Diff Controls:** Tùy chọn Ignore Whitespace / Ignore Case và điều hướng nhanh đến khác biệt kế tiếp/trước đó.
+- [x] **Milestone 3.4: Oracle Code Assistant (IntelliSense)**
+  - [x] **Phase 3.4.1 — Async Schema Metadata Cache:** Nạp nền bảng, view, synonym, cột (theo bảng đang chạm tới) và thành viên package (`ALL_PROCEDURES`, `ALL_ARGUMENTS`) vào cache RAM/SQLite theo connection, có nút Refresh nhẹ không khóa UI.
+  - [x] **Phase 3.4.2 — Context-Aware Monaco Completion Provider:** Gợi ý từ khóa SQL/PLSQL, tên bảng sau `FROM`/`JOIN`, cột theo alias (`FROM ppsfcdata t` → gõ `t.` gợi ý cột kèm data type), và danh sách thủ tục/hàm + signature tham số sau `pkg_name.`.
 
 ---
 
@@ -275,7 +275,7 @@ make build-win && file build/bin/AzurSQL.exe
 |---|---|---|---|
 | **Goal 1** | Portable Scaffold, `go-ora/v2`, TNS Parser, SessionManager, Connection UI | `Done` | Đã pass `go test -race`, `make build-win` (`AzurSQL.exe`) & 6/6 live smoke checks trên `WVN_LMS_QAS` |
 | **Goal 2** | IDE Shell Compact, `F8` Splitter, Streaming Grid, `ROWID` Edit, Export, Browser | `Done` | Đã pass `go test -race`, `make build-win` (`35M`) & 3/3 live read-only checks trên `WVN_LMS_QAS` |
-| **Goal 3** | Program Window (Spec/Body), `ALL_ERRORS`, Diff QAS/PRD, Code Assistant | `Pending` | Compile Invalid Objects & Context IntelliSense |
+| **Goal 3** | Program Window (Spec/Body), `ALL_ERRORS`, Diff QAS/PRD, Code Assistant | `Done` | Đã pass `go test -race`, `pnpm typecheck/build`, `make build-win` & live G01-G03 suite trên `dev-oracle` |
 | **Goal 4** | Test Window, Bind Grid, `SYS_REFCURSOR`, `DBMS_OUTPUT`, Explain Plan `F5` | `Pending` | Tree Table + Cảnh báo Full Scan |
 | **Goal 5** | Parallel Quick Search, Session Monitor/Locks, Auto-Recovery, FTS5 History | `Pending` | Worker Pool + Recovery 20s |
 | **Goal 6** | Themes, Soak/Network-Drop Test, `pprof` Memory Check, Portable Release | `Pending` | `AzurSQL-win64-portable/` chạy độc lập trên Windows |

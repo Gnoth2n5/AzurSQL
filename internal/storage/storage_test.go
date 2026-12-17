@@ -162,3 +162,36 @@ func TestBrowserFavoritesAndFilters(t *testing.T) {
 		t.Fatalf("DeleteFilter failed: %v", err)
 	}
 }
+
+func TestMetadataRepoCRUD(t *testing.T) {
+	repo, cleanup := newTestRepo(t)
+	defer cleanup()
+	mrepo := NewMetadataRepo(repo.db)
+
+	if _, _, ok, err := mrepo.Get("prof1:objects"); err != nil || ok {
+		t.Fatalf("expected cache miss, got ok=%v err=%v", ok, err)
+	}
+	if err := mrepo.Put("prof1:objects", `[{"name":"ORDERS"}]`); err != nil {
+		t.Fatalf("Put failed: %v", err)
+	}
+	if err := mrepo.Put("prof1:cols:ORDERS", `[{"name":"ID"}]`); err != nil {
+		t.Fatalf("Put cols failed: %v", err)
+	}
+	payload, upd, ok, err := mrepo.Get("prof1:objects")
+	if err != nil || !ok || payload != `[{"name":"ORDERS"}]` || upd == "" {
+		t.Fatalf("Get mismatch: ok=%v payload=%q upd=%q err=%v", ok, payload, upd, err)
+	}
+	if err := mrepo.Put("prof1:objects", `[{"name":"ITEMS"}]`); err != nil {
+		t.Fatalf("Put upsert failed: %v", err)
+	}
+	payload2, _, ok, err := mrepo.Get("prof1:objects")
+	if err != nil || !ok || payload2 != `[{"name":"ITEMS"}]` {
+		t.Fatalf("Get after upsert mismatch: ok=%v payload=%q err=%v", ok, payload2, err)
+	}
+	if err := mrepo.DeletePrefix("prof1:"); err != nil {
+		t.Fatalf("DeletePrefix failed: %v", err)
+	}
+	if _, _, ok, _ := mrepo.Get("prof1:cols:ORDERS"); ok {
+		t.Fatalf("expected deleted prefix entry to be gone")
+	}
+}

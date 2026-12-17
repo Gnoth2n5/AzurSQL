@@ -15,7 +15,7 @@ import {
 export interface WorkspaceTab {
   tabId: string
   title: string
-  kind: 'sql' | 'welcome'
+  kind: 'sql' | 'program' | 'diff' | 'welcome'
   session: TabSessionInfo | null
 }
 
@@ -119,6 +119,34 @@ export const useConnectionStore = defineStore('connection', () => {
     if (openLogonAfter) {
       openLogonModal(null, id)
     }
+    return tab
+  }
+
+  function createProgramTab(title = ''): WorkspaceTab {
+    tabCounter++
+    const id = `prog-${tabCounter}`
+    const tab: WorkspaceTab = {
+      tabId: id,
+      title: title || `Program ${tabCounter}`,
+      kind: 'program',
+      session: null
+    }
+    tabs.value.push(tab)
+    activeTabId.value = id
+    return tab
+  }
+
+  function createDiffTab(title = ''): WorkspaceTab {
+    tabCounter++
+    const id = `diff-${tabCounter}`
+    const tab: WorkspaceTab = {
+      tabId: id,
+      title: title || `Compare ${tabCounter}`,
+      kind: 'diff',
+      session: null
+    }
+    tabs.value.push(tab)
+    activeTabId.value = id
     return tab
   }
 
@@ -230,6 +258,8 @@ export const useConnectionStore = defineStore('connection', () => {
     lastBannerError,
     init,
     createSqlTab,
+    createProgramTab,
+    createDiffTab,
     closeTab,
     openLogonModal,
     refreshCatalog,

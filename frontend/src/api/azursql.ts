@@ -255,6 +255,99 @@ export interface BrowserFilter {
   whereClause: string
 }
 
+export interface CompileError {
+  section: 'spec' | 'body'
+  owner: string
+  objectName: string
+  objectType: string
+  line: number
+  position: number
+  text: string
+  attribute: 'ERROR' | 'WARNING'
+}
+
+export interface ProgramSource {
+  owner: string
+  objectName: string
+  objectType: string
+  specSource: string
+  bodySource: string
+  hasBody: boolean
+  filePath: string
+  specStatus: string
+  bodyStatus: string
+  errors: CompileError[]
+}
+
+export interface CompileRequest {
+  owner: string
+  objectName: string
+  objectType: string
+  section: 'spec' | 'body' | 'both'
+  specSource: string
+  bodySource: string
+}
+
+export interface CompileResult {
+  ok: boolean
+  owner: string
+  objectName: string
+  objectType: string
+  specStatus: string
+  bodyStatus: string
+  message: string
+  elapsedMs: number
+  errors: CompileError[]
+}
+
+export interface InvalidObject {
+  owner: string
+  objectName: string
+  objectType: string
+  status: string
+}
+
+export interface InvalidCompileOutcome {
+  owner: string
+  objectName: string
+  objectType: string
+  status: string
+  errorCount: number
+  message: string
+}
+
+export interface LocalTextFile {
+  filePath: string
+  name: string
+  content: string
+}
+
+export interface SchemaObjectHint {
+  owner: string
+  name: string
+  type: string
+}
+
+export interface ColumnHint {
+  name: string
+  dataType: string
+  nullable: boolean
+  isPk: boolean
+}
+
+export interface PackageMemberHint {
+  packageName: string
+  memberName: string
+  kind: 'PROCEDURE' | 'FUNCTION'
+  signature: string
+}
+
+export interface SchemaCatalogSummary {
+  profileKey: string
+  objectCount: number
+  updatedAt: string
+}
+
 interface QueryAPIBindings {
   ExecuteSQL(req: ExecuteRequest): Promise<ExecuteBatchResponse>
   FetchNextPage(resultId: string, pageSize: number): Promise<FetchPageResponse>
@@ -285,6 +378,29 @@ interface BrowserAPIBindings {
   DeleteFilter(id: number): Promise<void>
 }
 
+interface ProgramAPIBindings {
+  LoadProgramSource(tabId: string, owner: string, objectType: string, objectName: string): Promise<ProgramSource>
+  CompileProgram(tabId: string, req: CompileRequest): Promise<CompileResult>
+  ListInvalidObjects(tabId: string, ownerScope: string): Promise<InvalidObject[]>
+  CompileInvalidObjects(tabId: string, items: InvalidObject[]): Promise<InvalidCompileOutcome[]>
+  CancelInvalidCompile(tabId: string): Promise<void>
+  OpenProgramFile(): Promise<ProgramSource>
+  OpenTextFile(): Promise<LocalTextFile>
+  SaveProgramFile(src: ProgramSource, saveAs: boolean): Promise<string>
+  LoadObjectSourceFromProfile(
+    profileId: number,
+    passwordOverride: string,
+    owner: string,
+    objectType: string,
+    objectName: string,
+    section: string
+  ): Promise<string>
+  RefreshSchemaMetadata(tabId: string, profileKey: string): Promise<SchemaCatalogSummary>
+  GetSchemaObjects(tabId: string, profileKey: string, prefix: string, limit: number): Promise<SchemaObjectHint[]>
+  GetTableColumns(tabId: string, profileKey: string, owner: string, tableName: string): Promise<ColumnHint[]>
+  GetPackageMembers(tabId: string, profileKey: string, owner: string, pkgName: string): Promise<PackageMemberHint[]>
+}
+
 declare global {
   interface Window {
     go?: {
@@ -292,6 +408,7 @@ declare global {
         ConnectionAPI?: ConnectionAPIBindings
         QueryAPI?: QueryAPIBindings
         BrowserAPI?: BrowserAPIBindings
+        ProgramAPI?: ProgramAPIBindings
       }
     }
     runtime?: {
@@ -320,6 +437,14 @@ function getBrowserAPI(): BrowserAPIBindings {
   const api = window.go?.app?.BrowserAPI
   if (!api) {
     throw new Error('BrowserAPI unavailable outside Wails runtime.')
+  }
+  return api
+}
+
+function getProgramAPI(): ProgramAPIBindings {
+  const api = window.go?.app?.ProgramAPI
+  if (!api) {
+    throw new Error('ProgramAPI unavailable outside Wails runtime.')
   }
   return api
 }
@@ -391,6 +516,38 @@ export const azurApi = {
   listFilters: (): Promise<BrowserFilter[]> => getBrowserAPI().ListFilters(),
   saveFilter: (f: BrowserFilter): Promise<BrowserFilter> => getBrowserAPI().SaveFilter(f),
   deleteFilter: (id: number): Promise<void> => getBrowserAPI().DeleteFilter(id),
+
+  // ProgramAPI & Code Assistant
+  loadProgramSource: (tabId: string, owner: string, objectType: string, objectName: string): Promise<ProgramSource> =>
+    getProgramAPI().LoadProgramSource(tabId, owner, objectType, objectName),
+  compileProgram: (tabId: string, req: CompileRequest): Promise<CompileResult> =>
+    getProgramAPI().CompileProgram(tabId, req),
+  listInvalidObjects: (tabId: string, ownerScope: string): Promise<InvalidObject[]> =>
+    getProgramAPI().ListInvalidObjects(tabId, ownerScope),
+  compileInvalidObjects: (tabId: string, items: InvalidObject[]): Promise<InvalidCompileOutcome[]> =>
+    getProgramAPI().CompileInvalidObjects(tabId, items),
+  cancelInvalidCompile: (tabId: string): Promise<void> => getProgramAPI().CancelInvalidCompile(tabId),
+  openProgramFile: (): Promise<ProgramSource> => getProgramAPI().OpenProgramFile(),
+  openTextFile: (): Promise<LocalTextFile> => getProgramAPI().OpenTextFile(),
+  saveProgramFile: (src: ProgramSource, saveAs: boolean): Promise<string> =>
+    getProgramAPI().SaveProgramFile(src, saveAs),
+  loadObjectSourceFromProfile: (
+    profileId: number,
+    passwordOverride: string,
+    owner: string,
+    objectType: string,
+    objectName: string,
+    section: string
+  ): Promise<string> =>
+    getProgramAPI().LoadObjectSourceFromProfile(profileId, passwordOverride, owner, objectType, objectName, section),
+  refreshSchemaMetadata: (tabId: string, profileKey: string): Promise<SchemaCatalogSummary> =>
+    getProgramAPI().RefreshSchemaMetadata(tabId, profileKey),
+  getSchemaObjects: (tabId: string, profileKey: string, prefix: string, limit = 150): Promise<SchemaObjectHint[]> =>
+    getProgramAPI().GetSchemaObjects(tabId, profileKey, prefix, limit),
+  getTableColumns: (tabId: string, profileKey: string, owner: string, tableName: string): Promise<ColumnHint[]> =>
+    getProgramAPI().GetTableColumns(tabId, profileKey, owner, tableName),
+  getPackageMembers: (tabId: string, profileKey: string, owner: string, pkgName: string): Promise<PackageMemberHint[]> =>
+    getProgramAPI().GetPackageMembers(tabId, profileKey, owner, pkgName),
 
   onEvent: (name: string, cb: (...args: unknown[]) => void): (() => void) => {
     if (window.runtime?.EventsOn) {

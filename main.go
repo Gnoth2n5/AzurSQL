@@ -40,6 +40,7 @@ func main() {
 
 	repo := storage.NewConnectionRepo(db, prot)
 	browserRepo := storage.NewBrowserRepo(db)
+	metadataRepo := storage.NewMetadataRepo(db)
 	settings, err := repo.GetSettings()
 	if err != nil {
 		settings = config.DefaultSettings()
@@ -53,14 +54,18 @@ func main() {
 
 	querySvc := services.NewQueryService(sessMgr, emitter)
 	browserSvc := services.NewBrowserService(sessMgr)
+	programSvc := services.NewProgramService(sessMgr, emitter)
+	metadataSvc := services.NewMetadataService(sessMgr, metadataRepo)
 
 	connAPI := app.NewConnectionAPI(paths, repo, drv, sessMgr)
 	connAPI.SetOnTabDisconnect(func(tabID string) {
 		querySvc.CancelTab(tabID)
 		querySvc.CloseTabCursors(tabID)
+		programSvc.CancelInvalidCompile(tabID)
 	})
 	queryAPI := app.NewQueryAPI(querySvc)
 	browserAPI := app.NewBrowserAPI(browserSvc, browserRepo)
+	programAPI := app.NewProgramAPI(paths, repo, drv, programSvc, metadataSvc)
 
 	if err := wails.Run(&options.App{
 		Title:     "AzurSQL",
@@ -76,6 +81,7 @@ func main() {
 			connAPI.SetContext(ctx)
 			queryAPI.SetContext(ctx)
 			browserAPI.SetContext(ctx)
+			programAPI.SetContext(ctx)
 			sessMgr.Start()
 		},
 		OnShutdown: func(ctx context.Context) {
@@ -85,6 +91,7 @@ func main() {
 			connAPI,
 			queryAPI,
 			browserAPI,
+			programAPI,
 		},
 	}); err != nil {
 		log.Fatalf("wails run error: %v", err)

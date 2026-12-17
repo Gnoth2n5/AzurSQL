@@ -4,10 +4,12 @@ import { azurApi, type ObjectItem } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { OBJECT_GROUPS, useBrowserStore } from '../../stores/browserStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { useProgramStore } from '../../stores/programStore'
 
 const connStore = useConnectionStore()
 const browser = useBrowserStore()
 const workspace = useWorkspaceStore()
+const prog = useProgramStore()
 
 const activeSession = computed(() => connStore.activeTab?.session ?? null)
 const tabId = computed(() => connStore.activeTabId)
@@ -140,6 +142,28 @@ async function ctxToggleFavorite(item: ObjectItem) {
   browser.favorites = await azurApi.listFavorites(profId)
 }
 
+function isProgramObject(objType: string) {
+  return ['VIEW', 'PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE', 'TYPE BODY'].includes(
+    objType.toUpperCase()
+  )
+}
+
+function onDblClickObject(item: ObjectItem) {
+  if (isProgramObject(item.objectType)) {
+    prog.openDbObject(item.owner, item.objectType, item.objectName)
+  } else if (item.objectType === 'TABLE') {
+    ctxQueryData(item)
+  }
+}
+
+function ctxEditProgram(item: ObjectItem) {
+  prog.openDbObject(item.owner, item.objectType, item.objectName)
+}
+
+function ctxDiffProgram(item: ObjectItem) {
+  prog.openDiffForBrowserObject(item.owner, item.objectType, item.objectName)
+}
+
 async function ctxDrop(item: ObjectItem) {
   if (!window.confirm(`DROP ${item.objectType} ${qualified(item)}? This cannot be undone!`)) return
   try {
@@ -220,6 +244,7 @@ async function ctxDrop(item: ObjectItem) {
                 :class="{ invalid: it.status && it.status !== 'VALID' && it.status !== 'SCHEDULED' && it.status !== 'DISABLED' }"
                 draggable="true"
                 @dragstart="onDragStart(qualified(it), $event)"
+                @dblclick="onDblClickObject(it)"
                 @contextmenu="openContextMenu(it, $event)"
               >
                 <span
@@ -333,6 +358,20 @@ async function ctxDrop(item: ObjectItem) {
         Describe Columns
       </div>
       <div class="ctx-item" @click="ctxViewDDL(ctxMenu.item)">View DDL</div>
+      <div
+        v-if="isProgramObject(ctxMenu.item.objectType)"
+        class="ctx-item"
+        @click="ctxEditProgram(ctxMenu.item)"
+      >
+        Edit Source (Program Window)
+      </div>
+      <div
+        v-if="isProgramObject(ctxMenu.item.objectType)"
+        class="ctx-item"
+        @click="ctxDiffProgram(ctxMenu.item)"
+      >
+        Compare (Diff)...
+      </div>
       <div
         v-if="['VIEW', 'PACKAGE', 'PACKAGE BODY', 'PROCEDURE', 'FUNCTION', 'TRIGGER', 'TYPE'].includes(ctxMenu.item.objectType)"
         class="ctx-item"

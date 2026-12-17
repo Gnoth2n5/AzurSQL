@@ -66,7 +66,7 @@ func (a *ConnectionAPI) SetContext(ctx context.Context) {
 func (a *ConnectionAPI) GetAppInfo() AppInfo {
 	return AppInfo{
 		Name:    "AzurSQL",
-		Version: "0.1.0-g01",
+		Version: "0.3.0-g03",
 		DataDir: a.paths.DataDir,
 		DBPath:  a.paths.DBPath,
 		ExeDir:  a.paths.ExeDir,
@@ -152,8 +152,17 @@ func (a *ConnectionAPI) DeleteConnection(id int64) error {
 }
 
 func (a *ConnectionAPI) resolveConnConfig(p storage.ConnectionProfile, passwordOverride string) (oracle.ConnConfig, storage.ConnectionProfile, error) {
+	return resolveStoredConnConfig(a.paths, a.repo, p, passwordOverride)
+}
+
+func resolveStoredConnConfig(
+	paths config.Paths,
+	repo *storage.ConnectionRepo,
+	p storage.ConnectionProfile,
+	passwordOverride string,
+) (oracle.ConnConfig, storage.ConnectionProfile, error) {
 	if p.ID > 0 && (passwordOverride == "" || p.Username == "") {
-		stored, err := a.repo.GetConnection(p.ID)
+		stored, err := repo.GetConnection(p.ID)
 		if err == nil {
 			if passwordOverride == "" {
 				passwordOverride = stored.Password
@@ -185,12 +194,18 @@ func (a *ConnectionAPI) resolveConnConfig(p storage.ConnectionProfile, passwordO
 
 	// If profile references a TNS alias without an inline descriptor, look it up from discovered TNS files.
 	if strings.ToLower(cfg.ConnType) == "tns" && strings.TrimSpace(cfg.TNSDescriptor) == "" && strings.TrimSpace(cfg.TNSAlias) != "" {
-		disc, err := a.DiscoverTNS("")
-		if err == nil {
-			for _, e := range disc.Entries {
-				if strings.EqualFold(e.Alias, cfg.TNSAlias) {
-					cfg.TNSDescriptor = e.RawDescriptor
-					break
+		customPath := ""
+		if st, err := repo.GetSettings(); err == nil {
+			customPath = st.TNSAdminPath
+		}
+		files := tns.DiscoverFiles(customPath, paths.ExeDir, paths.DataDir)
+		if len(files) > 0 {
+			if entries, err := tns.ParseFile(files[0]); err == nil {
+				for _, e := range entries {
+					if strings.EqualFold(e.Alias, cfg.TNSAlias) {
+						cfg.TNSDescriptor = e.RawDescriptor
+						break
+					}
 				}
 			}
 		}

@@ -1,20 +1,24 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
-import * as monaco from 'monaco-editor/editor/editor.api.js'
-import editorWorker from 'monaco-editor/editor/editor.worker.js?worker'
-import { ensurePlsqlLanguageAndThemes } from './plsqlLanguage'
+import { initMonaco, type monaco as MonacoType } from './monacoSetup'
+import { setCodeAssistantContext } from './codeAssistant'
 
-const w = window as unknown as { MonacoEnvironment?: { getWorker: () => Worker } }
-if (!w.MonacoEnvironment) {
-  w.MonacoEnvironment = {
-    getWorker: () => new editorWorker()
-  }
+export interface EditorMarker {
+  line: number
+  col: number
+  endCol?: number
+  message: string
+  severity: 'error' | 'warning'
 }
 
 const props = defineProps<{
   modelValue: string
   theme: 'classic' | 'night'
   readOnly?: boolean
+  markers?: EditorMarker[]
+  tabId?: string
+  profileKey?: string
+  connected?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -22,11 +26,19 @@ const emit = defineEmits<{
   (e: 'cursorChange', pos: { line: number; col: number }): void
   (e: 'execute'): void
   (e: 'break'): void
+  (e: 'save'): void
 }>()
 
 const hostRef = ref<HTMLElement | null>(null)
-let editor: monaco.editor.IStandaloneCodeEditor | null = null
+let monacoApi: typeof MonacoType | null = null
+let editor: MonacoType.editor.IStandaloneCodeEditor | null = null
 let syncingFromModel = false
+
+function syncAssistCtx() {
+  if (props.tabId) {
+    setCodeAssistantContext(props.tabId, props.profileKey ?? '', Boolean(props.connected))
+  }
+}
 
 function getSelectedText(): string {
   if (!editor) return ''
@@ -43,13 +55,45 @@ function insertAtCursor(text: string) {
   editor.focus()
 }
 
-defineExpose({ getSelectedText, insertAtCursor, focus: () => editor?.focus() })
+function revealLocation(line: number, col = 1) {
+  if (!editor) return
+  const safeLine = Math.max(1, line)
+  const safeCol = Math.max(1, col)
+  editor.revealLineInCenter(safeLine)
+  editor.setPosition({ lineNumber: safeLine, column: safeCol })
+  editor.focus()
+}
+
+function triggerSuggest() {
+  editor?.trigger('azursql', 'editor.action.triggerSuggest', {})
+}
+
+defineExpose({ getSelectedText, insertAtCursor, revealLocation, triggerSuggest, focus: () => editor?.focus() })
+
+function applyMarkers() {
+  if (!editor || !monacoApi) return
+  const model = editor.getModel()
+  if (!model) return
+  const list = props.markers ?? []
+  const mapped: MonacoType.editor.IMarkerData[] = list.map((m) => ({
+    startLineNumber: Math.max(1, m.line),
+    startColumn: Math.max(1, m.col),
+    endLineNumber: Math.max(1, m.line),
+    endColumn: Math.max(Math.max(1, m.col) + 1, m.endCol ?? m.col + 8),
+    message: m.message,
+    severity:
+      m.severity === 'warning'
+        ? monacoApi!.MarkerSeverity.Warning
+        : monacoApi!.MarkerSeverity.Error
+  }))
+  monacoApi.editor.setModelMarkers(model, 'oracle-compiler', mapped)
+}
 
 onMounted(() => {
-  ensurePlsqlLanguageAndThemes()
+  monacoApi = initMonaco()
   if (!hostRef.value) return
 
-  editor = monaco.editor.create(hostRef.value, {
+  editor = monacoApi.editor.create(hostRef.value, {
     value: props.modelValue,
     language: 'plsql',
     theme: props.theme === 'night' ? 'azursql-night' : 'azursql-classic',
@@ -65,7 +109,13 @@ onMounted(() => {
     insertSpaces: true,
     wordWrap: 'off',
     lineNumbersMinChars: 4,
-    folding: true
+    folding: true,
+    quickSuggestions: { other: true, comments: false, strings: false },
+    suggestOnTriggerCharacters: true
+  })
+
+  editor.onDidFocusEditorWidget(() => {
+    syncAssistCtx()
   })
 
   editor.onDidChangeModelContent(() => {
@@ -74,15 +124,21 @@ onMounted(() => {
   })
 
   editor.onDidChangeCursorPosition((ev) => {
+    syncAssistCtx()
     emit('cursorChange', { line: ev.position.lineNumber, col: ev.position.column })
   })
 
-  editor.addCommand(monaco.KeyCode.F8, () => {
+  editor.addCommand(monacoApi.KeyCode.F8, () => {
     emit('execute')
   })
-  editor.addCommand(monaco.KeyMod.Shift | monaco.KeyCode.Escape, () => {
+  editor.addCommand(monacoApi.KeyMod.Shift | monacoApi.KeyCode.Escape, () => {
     emit('break')
   })
+  editor.addCommand(monacoApi.KeyMod.CtrlCmd | monacoApi.KeyCode.KeyS, () => {
+    emit('save')
+  })
+
+  applyMarkers()
 })
 
 watch(
@@ -100,7 +156,24 @@ watch(
 watch(
   () => props.theme,
   (t) => {
-    monaco.editor.setTheme(t === 'night' ? 'azursql-night' : 'azursql-classic')
+    monacoApi?.editor.setTheme(t === 'night' ? 'azursql-night' : 'azursql-classic')
+  }
+)
+
+watch(
+  () => props.markers,
+  () => {
+    applyMarkers()
+  },
+  { deep: true }
+)
+
+watch(
+  () => [props.tabId, props.profileKey, props.connected],
+  () => {
+    if (editor?.hasWidgetFocus()) {
+      syncAssistCtx()
+    }
   }
 )
 
@@ -116,6 +189,10 @@ function onDrop(e: DragEvent) {
 }
 
 onUnmounted(() => {
+  const model = editor?.getModel()
+  if (model && monacoApi) {
+    monacoApi.editor.setModelMarkers(model, 'oracle-compiler', [])
+  }
   editor?.dispose()
   editor = null
 })

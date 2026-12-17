@@ -1,15 +1,20 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useConnectionStore } from './stores/connectionStore'
 import { useWorkspaceStore } from './stores/workspaceStore'
+import { useProgramStore } from './stores/programStore'
 import ConnectionTree from './components/connection/ConnectionTree.vue'
 import LogonModal from './components/connection/LogonModal.vue'
 import ObjectBrowser from './components/shell/ObjectBrowser.vue'
 import WindowList from './components/shell/WindowList.vue'
 import SqlWindow from './components/windows/SqlWindow.vue'
+import ProgramWindow from './components/windows/ProgramWindow.vue'
+import DiffWindow from './components/windows/DiffWindow.vue'
+import CompileInvalidModal from './components/windows/CompileInvalidModal.vue'
 
 const store = useConnectionStore()
 const workspace = useWorkspaceStore()
+const prog = useProgramStore()
 
 const leftPanel = ref<'objects' | 'connections' | 'windows'>('objects')
 const sidebarWidth = ref(250)
@@ -40,19 +45,32 @@ function handleNewTab() {
 
 function handleCloseTab(tabId: string) {
   workspace.removeTabState(tabId)
+  prog.removeTabState(tabId)
   store.closeTab(tabId)
+}
+
+function handleF8Action() {
+  if (!store.activeTab) return
+  if (store.activeTab.kind === 'program') {
+    prog.compileProgram(store.activeTab.tabId)
+  } else if (store.activeTab.kind === 'sql') {
+    workspace.executeTab(store.activeTab.tabId)
+  }
 }
 
 function onKeyDown(e: KeyboardEvent) {
   if (e.key === 'F8') {
     e.preventDefault()
-    if (store.activeTabId) {
-      workspace.executeTab(store.activeTabId)
-    }
+    handleF8Action()
   } else if (e.key === 'Escape' && e.shiftKey) {
     e.preventDefault()
     if (store.activeTabId) {
       workspace.cancelTab(store.activeTabId)
+    }
+  } else if (e.ctrlKey && e.key.toLowerCase() === 's') {
+    if (store.activeTab?.kind === 'program') {
+      e.preventDefault()
+      prog.saveProgramFile(store.activeTab.tabId, e.shiftKey)
     }
   } else if (e.key === 'F10' && !e.shiftKey) {
     e.preventDefault()
@@ -82,6 +100,15 @@ onMounted(() => {
   window.addEventListener('keydown', onKeyDown)
 })
 
+watch(
+  () => [store.activeTab?.tabId, store.activeTab?.session?.status, store.activeTab?.session?.profileId] as const,
+  ([tId, status]) => {
+    if (tId && status === 'connected') {
+      prog.refreshAssistCache(tId).catch(() => {})
+    }
+  }
+)
+
 onUnmounted(() => {
   window.removeEventListener('keydown', onKeyDown)
 })
@@ -98,7 +125,13 @@ function onPinConnection(ev: Event) {
   }
 }
 
-const activeWs = computed(() => (store.activeTabId ? workspace.ensureTabState(store.activeTabId) : null))
+const activeWs = computed(() =>
+  store.activeTabId && store.activeTab?.kind === 'sql' ? workspace.ensureTabState(store.activeTabId) : null
+)
+const activeProg = computed(() =>
+  store.activeTabId && store.activeTab?.kind === 'program' ? prog.ensureProgramState(store.activeTabId) : null
+)
+const isConnected = computed(() => store.activeTab?.session?.status === 'connected')
 const activeGridRowCount = computed(() => {
   const ws = activeWs.value
   if (!ws || ws.activeResultIdx < 0) return null
@@ -115,15 +148,31 @@ const activeGridRowCount = computed(() => {
       <div class="brand mono">AzurSQL</div>
       <button class="primary" @click="store.openLogonModal(null)">Logon...</button>
       <button @click="handleNewTab">New SQL (Ctrl+N)</button>
+      <button @click="prog.createBlankProgram('PACKAGE')">New Program</button>
+      <button @click="prog.openProgramFromFile()">Open...</button>
+      <button @click="prog.openDiffTab()">Diff</button>
+      <button :disabled="!isConnected" @click="prog.openInvalidModal()">Invalid Objects</button>
+      <button
+        :disabled="!isConnected || prog.assistRefreshing"
+        title="Refresh Code Assistant schema metadata cache"
+        @click="prog.refreshAssistCache()"
+      >
+        {{ prog.assistRefreshing ? 'Assist...' : '↻ Assist' }}
+      </button>
 
       <div class="divider"></div>
 
       <button
-        :disabled="!activeWs || activeWs.running || store.activeTab?.session?.status !== 'connected'"
-        @click="store.activeTabId && workspace.executeTab(store.activeTabId)"
-        title="Execute statement at cursor (F8)"
+        :disabled="
+          !isConnected ||
+          (store.activeTab?.kind === 'sql' && Boolean(activeWs?.running)) ||
+          (store.activeTab?.kind === 'program' && Boolean(activeProg?.compiling)) ||
+          store.activeTab?.kind === 'diff'
+        "
+        @click="handleF8Action"
+        title="SQL Execute / Program Compile (F8)"
       >
-        Execute (F8)
+        {{ store.activeTab?.kind === 'program' ? 'Compile (F8)' : 'Execute (F8)' }}
       </button>
       <button
         class="danger"
@@ -237,14 +286,25 @@ const activeGridRowCount = computed(() => {
           <button @click="store.lastBannerError = ''">Dismiss</button>
         </div>
 
-        <!-- SQL Window Body -->
+        <!-- Window Body (SQL | Program | Diff) -->
         <div class="tab-content">
-          <SqlWindow
-            v-for="tab in store.tabs"
-            v-show="tab.tabId === store.activeTabId"
-            :key="tab.tabId"
-            :tab-id="tab.tabId"
-          />
+          <template v-for="tab in store.tabs" :key="tab.tabId">
+            <ProgramWindow
+              v-if="tab.kind === 'program'"
+              v-show="tab.tabId === store.activeTabId"
+              :tab-id="tab.tabId"
+            />
+            <DiffWindow
+              v-else-if="tab.kind === 'diff'"
+              v-show="tab.tabId === store.activeTabId"
+              :tab-id="tab.tabId"
+            />
+            <SqlWindow
+              v-else
+              v-show="tab.tabId === store.activeTabId"
+              :tab-id="tab.tabId"
+            />
+          </template>
         </div>
       </section>
     </div>
@@ -275,14 +335,21 @@ const activeGridRowCount = computed(() => {
         <div class="spacer"></div>
         <span class="mono">Ln {{ activeWs.cursorLine }}, Col {{ activeWs.cursorCol }}</span>
       </template>
+      <template v-else-if="activeProg">
+        <span class="sb-sep">|</span>
+        <span class="mono">{{ activeProg.elapsedMs }} ms</span>
+        <div class="spacer"></div>
+        <span class="mono">Ln {{ activeProg.cursorLine }}, Col {{ activeProg.cursorCol }}</span>
+      </template>
       <template v-else>
         <div class="spacer"></div>
       </template>
       <span class="sb-sep">|</span>
-      <span class="mono">{{ store.appInfo?.version || '0.2.0-g02' }}</span>
+      <span class="mono">{{ store.appInfo?.version || '0.3.0-g03' }}</span>
     </footer>
 
     <LogonModal />
+    <CompileInvalidModal />
   </div>
 </template>
 

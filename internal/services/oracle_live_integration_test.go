@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -1052,6 +1053,262 @@ END;`, trg, tbl),
 	rem, err := bs.ListObjects(ctx, "__browser__", "MY", "Tables", tbl)
 	if err != nil || len(rem) != 0 {
 		t.Fatalf("expected dropped table %s gone, got err=%v rem=%+v", tbl, err, rem)
+	}
+}
+
+type liveEventCollector struct {
+	mu     sync.Mutex
+	events []string
+}
+
+func (c *liveEventCollector) Emit(eventName string, _ ...any) {
+	c.mu.Lock()
+	c.events = append(c.events, eventName)
+	c.mu.Unlock()
+}
+
+func TestLiveOracle_G03_ProgramCompileErrorsAndInvalidObjects(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	suf := uniqueSuffix()
+	pkg := "AZUR_TEST_PKG_" + suf
+	tbl := "AZUR_TEST_BASE_" + suf
+	vw := "AZUR_TEST_VWDEP_" + suf
+
+	cleanupOracleObjects(t, cfg,
+		fmt.Sprintf("DROP VIEW %s", vw),
+		fmt.Sprintf("DROP TABLE %s PURGE", tbl),
+		fmt.Sprintf("DROP PACKAGE BODY %s", pkg),
+		fmt.Sprintf("DROP PACKAGE %s", pkg),
+	)
+
+	em := &liveEventCollector{}
+	sm := oracle.NewSessionManager(oracle.NewGoOraDriver(), oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	if _, err := sm.ConnectTab(ctx, "prog-live", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect prog-live: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	ps := services.NewProgramService(sm, em)
+	ownerUpper := strings.ToUpper(cfg.Username)
+
+	specValid := fmt.Sprintf(`CREATE OR REPLACE PACKAGE %s AS
+  PROCEDURE do_step(p_id IN NUMBER, p_msg OUT VARCHAR2);
+  FUNCTION calc_val(p_x IN NUMBER) RETURN NUMBER;
+END %s;`, pkg, pkg)
+
+	bodyValid := fmt.Sprintf(`CREATE OR REPLACE PACKAGE BODY %s AS
+  PROCEDURE do_step(p_id IN NUMBER, p_msg OUT VARCHAR2) IS
+  BEGIN
+    p_msg := 'OK_' || p_id;
+  END do_step;
+
+  FUNCTION calc_val(p_x IN NUMBER) RETURN NUMBER IS
+  BEGIN
+    RETURN p_x * 2;
+  END calc_val;
+END %s;`, pkg, pkg)
+
+	// 1. Compile valid Package Spec & Body
+	compOK, err := ps.CompileProgram(ctx, "prog-live", services.CompileRequest{
+		Owner:      ownerUpper,
+		ObjectName: pkg,
+		ObjectType: "PACKAGE",
+		Section:    "both",
+		SpecSource: specValid,
+		BodySource: bodyValid,
+	})
+	if err != nil || !compOK.OK || compOK.SpecStatus != "VALID" || compOK.BodyStatus != "VALID" || len(compOK.Errors) != 0 {
+		t.Fatalf("CompileProgram valid failed: err=%v res=%+v", err, compOK)
+	}
+
+	// 2. LoadProgramSource returns both Spec and Body
+	loaded, err := ps.LoadProgramSource(ctx, "prog-live", ownerUpper, "PACKAGE", pkg)
+	if err != nil || !loaded.HasBody || !strings.Contains(loaded.SpecSource, "DO_STEP") && !strings.Contains(strings.ToUpper(loaded.SpecSource), "DO_STEP") {
+		t.Fatalf("LoadProgramSource failed: err=%v loaded=%+v", err, loaded)
+	}
+
+	// 3. Compile Body with intentional syntax error -> ORA-24344 + ALL_ERRORS mapped
+	bodyBroken := fmt.Sprintf(`CREATE OR REPLACE PACKAGE BODY %s AS
+  PROCEDURE do_step(p_id IN NUMBER, p_msg OUT VARCHAR2) IS
+  BEGIN
+    undefined_var := p_id;
+  END do_step;
+
+  FUNCTION calc_val(p_x IN NUMBER) RETURN NUMBER IS
+  BEGIN
+    RETURN p_x * 2;
+  END calc_val;
+END %s;`, pkg, pkg)
+
+	compErr, err := ps.CompileProgram(ctx, "prog-live", services.CompileRequest{
+		Owner:      ownerUpper,
+		ObjectName: pkg,
+		ObjectType: "PACKAGE",
+		Section:    "body",
+		BodySource: bodyBroken,
+	})
+	if err != nil {
+		t.Fatalf("CompileProgram broken returned top-level error instead of CompileResult: %v", err)
+	}
+	if compErr.OK || compErr.BodyStatus != "INVALID" || len(compErr.Errors) == 0 {
+		t.Fatalf("expected INVALID with ALL_ERRORS on broken body, got %+v", compErr)
+	}
+	if compErr.Errors[0].Section != "body" || compErr.Errors[0].Line < 1 || compErr.Errors[0].Text == "" {
+		t.Fatalf("unexpected ALL_ERRORS mapping: %+v", compErr.Errors[0])
+	}
+
+	// 4. ListInvalidObjects detects broken PACKAGE BODY
+	invs, err := ps.ListInvalidObjects(ctx, "prog-live", "MY")
+	if err != nil {
+		t.Fatalf("ListInvalidObjects failed: %v", err)
+	}
+	foundBroken := false
+	for _, iv := range invs {
+		if iv.ObjectName == pkg && iv.ObjectType == "PACKAGE BODY" {
+			foundBroken = true
+		}
+	}
+	if !foundBroken {
+		t.Fatalf("expected %s PACKAGE BODY in ListInvalidObjects, got %+v", pkg, invs)
+	}
+
+	// 5. Fix body, and create a dependent View that gets invalidated by ALTER TABLE -> CompileInvalidObjects fixes it!
+	fixedRes, err := ps.CompileProgram(ctx, "prog-live", services.CompileRequest{
+		Owner:      ownerUpper,
+		ObjectName: pkg,
+		ObjectType: "PACKAGE",
+		Section:    "body",
+		BodySource: bodyValid,
+	})
+	if err != nil || !fixedRes.OK {
+		t.Fatalf("fix body compile failed: err=%v res=%+v", err, fixedRes)
+	}
+
+	for _, sqlStmt := range []string{
+		fmt.Sprintf("CREATE TABLE %s (ID NUMBER PRIMARY KEY, CODE VARCHAR2(20))", tbl),
+		fmt.Sprintf("CREATE VIEW %s AS SELECT ID, CODE FROM %s", vw, tbl),
+		fmt.Sprintf("ALTER TABLE %s MODIFY CODE VARCHAR2(40)", tbl), // invalidates view in Oracle
+	} {
+		if r, e := qs.Execute(ctx, services.ExecuteRequest{TabID: "prog-live", SQL: sqlStmt}); e != nil || r.Results[0].Error != "" {
+			t.Fatalf("setup invalid view stmt (%s) failed: e=%v r=%+v", sqlStmt, e, r.Results)
+		}
+	}
+
+	outcomes, err := ps.CompileInvalidObjects(ctx, "prog-live", []services.InvalidObject{
+		{Owner: ownerUpper, ObjectName: vw, ObjectType: "VIEW", Status: "INVALID"},
+	})
+	if err != nil || len(outcomes) != 1 || outcomes[0].Status != "VALID" {
+		t.Fatalf("CompileInvalidObjects failed to revalidate view %s: err=%v outcomes=%+v", vw, err, outcomes)
+	}
+
+	// Also verify LoadProgramSource on VIEW works cleanly
+	vwSrc, err := ps.LoadProgramSource(ctx, "prog-live", ownerUpper, "VIEW", vw)
+	if err != nil || !strings.Contains(strings.ToUpper(vwSrc.SpecSource), tbl) {
+		t.Fatalf("LoadProgramSource(VIEW) failed: err=%v src=%+v", err, vwSrc)
+	}
+
+	em.mu.Lock()
+	evCount := len(em.events)
+	em.mu.Unlock()
+	if evCount == 0 {
+		t.Fatalf("expected compiler:invalid-progress event to be emitted")
+	}
+}
+
+func TestLiveOracle_G03_MetadataCacheAndCodeAssistant(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	suf := uniqueSuffix()
+	tbl := "AZUR_TEST_META_" + suf
+	pkg := "AZUR_TEST_MPKG_" + suf
+
+	cleanupOracleObjects(t, cfg,
+		fmt.Sprintf("DROP TABLE %s PURGE", tbl),
+		fmt.Sprintf("DROP PACKAGE BODY %s", pkg),
+		fmt.Sprintf("DROP PACKAGE %s", pkg),
+	)
+
+	tmpDir := t.TempDir()
+	db, err := storage.Open(filepath.Join(tmpDir, "meta.db"))
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	defer db.Close()
+	mrepo := storage.NewMetadataRepo(db)
+
+	sm := oracle.NewSessionManager(oracle.NewGoOraDriver(), oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	if _, err := sm.ConnectTab(ctx, "meta-live", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect meta-live: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	ps := services.NewProgramService(sm, oracle.NoopEmitter{})
+	ms := services.NewMetadataService(sm, mrepo)
+	ownerUpper := strings.ToUpper(cfg.Username)
+
+	if r, e := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "meta-live",
+		SQL:   fmt.Sprintf("CREATE TABLE %s (ORDER_ID NUMBER PRIMARY KEY, CUST_NAME VARCHAR2(80) NOT NULL)", tbl),
+	}); e != nil || r.Results[0].Error != "" {
+		t.Fatalf("create meta table failed: e=%v r=%+v", e, r.Results)
+	}
+
+	compPkg, err := ps.CompileProgram(ctx, "meta-live", services.CompileRequest{
+		Owner:      ownerUpper,
+		ObjectName: pkg,
+		ObjectType: "PACKAGE",
+		Section:    "spec",
+		SpecSource: fmt.Sprintf(`CREATE OR REPLACE PACKAGE %s AS
+  PROCEDURE sync_order(p_id IN NUMBER, p_note OUT VARCHAR2);
+  FUNCTION get_status(p_id IN NUMBER) RETURN VARCHAR2;
+END %s;`, pkg, pkg),
+	})
+	if err != nil || !compPkg.OK {
+		t.Fatalf("compile meta pkg failed: err=%v res=%+v", err, compPkg)
+	}
+
+	// 1. RefreshSchemaMetadata + SQLite persistence
+	sum, err := ms.RefreshSchemaMetadata(ctx, "meta-live", "prof_live")
+	if err != nil || sum.ObjectCount < 2 {
+		t.Fatalf("RefreshSchemaMetadata failed: err=%v sum=%+v", err, sum)
+	}
+
+	// 2. GetSchemaObjects filtered
+	objs, err := ms.GetSchemaObjects(ctx, "meta-live", "prof_live", tbl, 20)
+	if err != nil || len(objs) != 1 || objs[0].Name != tbl {
+		t.Fatalf("GetSchemaObjects expected %s, got err=%v objs=%+v", tbl, err, objs)
+	}
+
+	// 3. GetTableColumns (PK + types)
+	cols, err := ms.GetTableColumns(ctx, "meta-live", "prof_live", "", tbl)
+	if err != nil || len(cols) != 2 {
+		t.Fatalf("GetTableColumns failed: err=%v cols=%+v", err, cols)
+	}
+	if cols[0].Name != "ORDER_ID" || !cols[0].IsPK || cols[1].Name != "CUST_NAME" || cols[1].Nullable {
+		t.Fatalf("unexpected ColumnHints: %+v", cols)
+	}
+
+	// 4. GetPackageMembers from ALL_PROCEDURES + ALL_ARGUMENTS
+	members, err := ms.GetPackageMembers(ctx, "meta-live", "prof_live", "", pkg)
+	if err != nil || len(members) != 2 {
+		t.Fatalf("GetPackageMembers failed: err=%v members=%+v", err, members)
+	}
+	byMember := map[string]services.PackageMemberHint{}
+	for _, m := range members {
+		byMember[m.MemberName] = m
+	}
+	if byMember["SYNC_ORDER"].Kind != "PROCEDURE" || !strings.Contains(byMember["SYNC_ORDER"].Signature, "P_OUT") && !strings.Contains(byMember["SYNC_ORDER"].Signature, "P_NOTE OUT") {
+		t.Fatalf("unexpected SYNC_ORDER signature: %+v", byMember["SYNC_ORDER"])
+	}
+	if byMember["GET_STATUS"].Kind != "FUNCTION" || !strings.Contains(byMember["GET_STATUS"].Signature, "RETURN VARCHAR2") {
+		t.Fatalf("unexpected GET_STATUS signature: %+v", byMember["GET_STATUS"])
 	}
 }
 

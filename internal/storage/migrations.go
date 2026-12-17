@@ -78,6 +78,16 @@ CREATE TABLE IF NOT EXISTS browser_filters (
 );
 `,
 	},
+	{
+		version: 3,
+		sql: `
+CREATE TABLE IF NOT EXISTS schema_metadata_cache (
+	cache_key  TEXT PRIMARY KEY,
+	payload    TEXT NOT NULL,
+	updated_at TEXT NOT NULL
+);
+`,
+	},
 }
 
 // ApplyMigrations executes pending SQLite schema migrations atomically.
