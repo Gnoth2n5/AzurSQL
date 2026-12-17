@@ -67,11 +67,11 @@ Lệnh: `go test -tags=oracle_integration -timeout 120s -race -count=1 -v ./inte
 - Kiểm tra kiến trúc tách GUI khỏi `internal/`: không có import `github.com/wailsapp/wails` trong `internal/{oracle,storage,crypto,config,sqlparse,services}` (`NO_WAILS_IN_CORE`) và không còn dialog trình duyệt native (`NO_NATIVE_DIALOGS`).
 
 ### 2.3 Frontend & Cross-Compile Release Packaging (`v1.5.0`)
-- `cd frontend && pnpm typecheck && pnpm build`: **PASS** (`vue-tsc --noEmit` 0 lỗi; Vite build 1000 modules, `5.98s`).
+- `cd frontend && pnpm typecheck && pnpm build`: **PASS** (`vue-tsc --noEmit` 0 lỗi; Vite build 1000 modules, `6.70s`).
 - `make package-win`: **PASS** (`CGO_ENABLED=0 GOOS=windows GOARCH=amd64`, `-tags desktop,production -ldflags="-H windowsgui -s -w"` + `rsrc_windows_amd64.syso`).
 - Thư mục phát hành: [AzurSQL-win64-portable/](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/AzurSQL-win64-portable)
-  - `AzurSQL.exe`: `39,573,504` bytes (`PE32+ executable for MS Windows 6.01 (GUI), x86-64, 9 sections`), nhúng trực tiếp bộ icon mới từ [icon/AzurSQL.ico](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/icon/AzurSQL.ico) (6 độ phân giải `16..256px` qua resource ID `#3` cho cả Explorer & Taskbar/Alt+Tab/Dialog, đồng bộ trong Menu Bar gộp Title Bar `#1F3033`, Modal kéo tự do & Favicon), hiển thị cụm **RAM (App + WebView2)** ở Status Bar đáy, Manifest `PerMonitorV2` High-DPI, Version Info `1.5.0.0`.
-  - `SHA256`: `0a9fdee5d47c303092c1cb44beadba4a83f3a8b1afb3687b23efbf14786e98ca`
+  - `AzurSQL.exe`: `39,570,944` bytes (`PE32+ executable for MS Windows 6.01 (GUI), x86-64, 9 sections`), nhúng trực tiếp bộ icon mới từ [icon/AzurSQL.ico](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/icon/AzurSQL.ico) (6 độ phân giải `16..256px` qua resource ID `#3` cho cả Explorer & Taskbar/Alt+Tab/Dialog, đồng bộ trong Menu Bar gộp Title Bar `#1F3033`, Modal kéo tự do & Favicon), hiển thị cụm **RAM (App + WebView2)** ở Status Bar đáy, Manifest `PerMonitorV2` High-DPI, Version Info `1.5.0.0`.
+  - `SHA256`: `7b3d5fb255754a58a8fb18b9d63d4ba658a865a927a555acc64114277dbacd32`
   - `README.txt`: hướng dẫn chạy portable (`888` bytes) và bảng phím tắt.
   - Không chứa sẵn `data/azursql.db` hay thông tin đăng nhập DB mẫu.
 

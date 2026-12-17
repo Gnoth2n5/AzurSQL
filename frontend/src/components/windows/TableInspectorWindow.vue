@@ -31,11 +31,7 @@ type SubTab = 'columns' | 'indexes' | 'constraints' | 'triggers' | 'ddl'
 
 interface EditableColumnRow {
   isNew: boolean
-  origName: string
-  origDataType: string
-  origNullable: boolean
-  origDataDefault: string
-  origComments: string
+  orig?: ColumnDetail
   columnName: string
   dataType: string
   nullable: boolean
@@ -87,11 +83,7 @@ function sqlLiteral(val: string): string {
 function mapColumns(cols: ColumnDetail[]): EditableColumnRow[] {
   return cols.map((c) => ({
     isNew: false,
-    origName: c.columnName,
-    origDataType: c.dataType,
-    origNullable: c.nullable,
-    origDataDefault: c.dataDefault || '',
-    origComments: c.comments || '',
+    orig: c,
     columnName: c.columnName,
     dataType: c.dataType,
     nullable: c.nullable,
@@ -144,11 +136,6 @@ function addNewColumn() {
   if (!isTableEditable.value) return
   colRows.value.push({
     isNew: true,
-    origName: '',
-    origDataType: '',
-    origNullable: true,
-    origDataDefault: '',
-    origComments: '',
     columnName: `NEW_COL_${colRows.value.length + 1}`,
     dataType: 'VARCHAR2(100)',
     nullable: true,
@@ -192,20 +179,23 @@ const pendingDDLStatements = computed<string[]>(() => {
       continue
     }
 
+    const orig = r.orig
+    if (!orig) continue
+
     if (r.dropped) {
-      stmts.push(`ALTER TABLE ${tbl} DROP COLUMN ${quoteId(r.origName)}`)
+      stmts.push(`ALTER TABLE ${tbl} DROP COLUMN ${quoteId(orig.columnName)}`)
       continue
     }
 
-    if (colName !== r.origName) {
-      stmts.push(`ALTER TABLE ${tbl} RENAME COLUMN ${quoteId(r.origName)} TO ${quoteId(colName)}`)
+    if (colName !== orig.columnName) {
+      stmts.push(`ALTER TABLE ${tbl} RENAME COLUMN ${quoteId(orig.columnName)} TO ${quoteId(colName)}`)
     }
 
-    const typeChanged = r.dataType.trim().toUpperCase() !== r.origDataType.trim().toUpperCase()
-    const defChanged = r.dataDefault.trim() !== r.origDataDefault.trim()
-    const nullChanged = r.nullable !== r.origNullable
+    const typeChanged = r.dataType.trim().toUpperCase() !== orig.dataType.trim().toUpperCase()
+    const defChanged = r.dataDefault.trim() !== (orig.dataDefault || '').trim()
+    const nullChanged = r.nullable !== orig.nullable
     if (typeChanged || defChanged || nullChanged) {
-      const parts: string[] = [quoteId(colName), r.dataType.trim() || r.origDataType]
+      const parts: string[] = [quoteId(colName), r.dataType.trim() || orig.dataType]
       if (defChanged) {
         parts.push(r.dataDefault.trim() ? `DEFAULT ${r.dataDefault.trim()}` : 'DEFAULT NULL')
       }
@@ -215,7 +205,7 @@ const pendingDDLStatements = computed<string[]>(() => {
       stmts.push(`ALTER TABLE ${tbl} MODIFY (${parts.join(' ')})`)
     }
 
-    if (r.comments.trim() !== r.origComments.trim()) {
+    if (r.comments.trim() !== (orig.comments || '').trim()) {
       stmts.push(`COMMENT ON COLUMN ${tbl}.${quoteId(colName)} IS ${sqlLiteral(r.comments.trim())}`)
     }
   }

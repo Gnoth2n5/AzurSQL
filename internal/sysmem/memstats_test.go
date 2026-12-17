@@ -45,9 +45,6 @@ func TestSampleProcessTreeMemory(t *testing.T) {
 	if u.AppBytes == 0 {
 		t.Fatalf("expected AppBytes > 0, got %+v", u)
 	}
-	if u.ProcessCount < 1 {
-		t.Fatalf("expected ProcessCount >= 1, got %+v", u)
-	}
 	if u.TotalBytes != u.AppBytes+u.WebViewBytes {
 		t.Fatalf("expected TotalBytes == AppBytes + WebViewBytes, got %+v", u)
 	}

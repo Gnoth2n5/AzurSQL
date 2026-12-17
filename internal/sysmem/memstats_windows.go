@@ -47,23 +47,18 @@ func SampleProcessTreeMemory() MemoryUsage {
 		mem := readProcessMemoryBytes(pid)
 		if idx == 0 {
 			usage.AppBytes = mem
-			usage.ProcessCount++
 			continue
 		}
 		if mem > 0 {
 			usage.WebViewBytes += mem
 		}
 		usage.WebViewProcesses++
-		usage.ProcessCount++
 	}
 
 	if usage.AppBytes == 0 {
 		var ms runtime.MemStats
 		runtime.ReadMemStats(&ms)
 		usage.AppBytes = ms.Sys
-	}
-	if usage.ProcessCount == 0 {
-		usage.ProcessCount = 1
 	}
 	usage.TotalBytes = usage.AppBytes + usage.WebViewBytes
 	return usage

@@ -145,7 +145,6 @@ export interface MemoryUsage {
   totalBytes: number
   appBytes: number
   webViewBytes: number
-  processCount: number
   webViewProcesses: number
 }
 
@@ -974,29 +973,6 @@ export const azurApi = {
   listWorkspaces: (): Promise<WorkspaceRecord[]> => getToolsAPI().ListWorkspaces(),
   saveWorkspace: (w: WorkspaceRecord): Promise<WorkspaceRecord> => getToolsAPI().SaveWorkspace(w),
   deleteWorkspace: (id: number): Promise<void> => getToolsAPI().DeleteWorkspace(id),
-
-  windowMinimise: (): void => {
-    window.runtime?.WindowMinimise?.()
-  },
-
-  windowToggleMaximise: (): void => {
-    window.runtime?.WindowToggleMaximise?.()
-  },
-
-  windowIsMaximised: async (): Promise<boolean> => {
-    if (window.runtime?.WindowIsMaximised) {
-      return Boolean(await window.runtime.WindowIsMaximised())
-    }
-    return false
-  },
-
-  windowSetTitle: (title: string): void => {
-    window.runtime?.WindowSetTitle?.(title)
-  },
-
-  quitApp: (): void => {
-    window.runtime?.Quit?.()
-  },
 
   onEvent: (name: string, cb: (...args: unknown[]) => void): (() => void) => {
     if (window.runtime?.EventsOn) {

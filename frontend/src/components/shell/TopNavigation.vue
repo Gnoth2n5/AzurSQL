@@ -5,7 +5,6 @@ import { useProgramStore } from '../../stores/programStore'
 import { useTestStore } from '../../stores/testStore'
 import { useToolsStore } from '../../stores/toolsStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
-import { azurApi } from '../../api/azursql'
 import { formatShortcutBadge } from '../../utils/shortcuts'
 import appIcon from '../../assets/app-icon.png'
 
@@ -63,14 +62,16 @@ const windowTitle = computed(() => {
 watch(
   windowTitle,
   (val) => {
-    azurApi.windowSetTitle(val)
+    window.runtime?.WindowSetTitle?.(val)
   },
   { immediate: true }
 )
 
 async function syncMaximised() {
   try {
-    isMaximised.value = await azurApi.windowIsMaximised()
+    if (window.runtime?.WindowIsMaximised) {
+      isMaximised.value = Boolean(await window.runtime.WindowIsMaximised())
+    }
   } catch {
     // Non-Wails browser preview fallback
   }
@@ -88,20 +89,17 @@ function onWindowResize() {
 
 function handleMinimise() {
   openMenu.value = null
-  azurApi.windowMinimise()
+  window.runtime?.WindowMinimise?.()
 }
 
 function handleToggleMaximise() {
   openMenu.value = null
-  azurApi.windowToggleMaximise()
-  window.setTimeout(() => {
-    void syncMaximised()
-  }, 80)
+  window.runtime?.WindowToggleMaximise?.()
 }
 
 function handleClose() {
   openMenu.value = null
-  azurApi.quitApp()
+  window.runtime?.Quit?.()
 }
 
 function toggleMenu(m: Exclude<MenuName, null>) {

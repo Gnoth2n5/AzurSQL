@@ -358,59 +358,30 @@ func (m *MetadataService) GetPackageMembers(ctx context.Context, tabID, profileK
 }
 
 func queryTableColumnsForAssist(ctx context.Context, sess oracle.RawSession, owner, tableName string) ([]ColumnHint, error) {
-	var query string
-	var args []any
-	if owner == "" {
-		query = `
-			SELECT c.column_name,
-			       c.data_type ||
-			       CASE
-			         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR') THEN
-			           CASE WHEN c.char_used = 'C' THEN '(' || c.char_length || ' CHAR)' ELSE '(' || c.char_length || ')' END
-			         WHEN c.data_type = 'RAW' THEN '(' || c.data_length || ')'
-			         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
-			         ELSE ''
-			       END AS fmt_type,
-			       CASE WHEN c.nullable = 'Y' THEN 1 ELSE 0 END AS is_nullable,
-			       CASE WHEN EXISTS (
-			         SELECT 1 FROM user_constraints uc
-			         JOIN user_cons_columns ucc ON uc.constraint_name = ucc.constraint_name
-			         WHERE uc.table_name = c.table_name AND uc.constraint_type = 'P' AND ucc.column_name = c.column_name
-			       ) THEN 1 ELSE 0 END AS is_pk,
-			       c.data_default,
-			       cm.comments
-			  FROM user_tab_columns c
-			  LEFT JOIN user_col_comments cm ON cm.table_name = c.table_name AND cm.column_name = c.column_name
-			 WHERE c.table_name = :1
-			 ORDER BY c.column_id ASC`
-		args = []any{tableName}
-	} else {
-		query = `
-			SELECT c.column_name,
-			       c.data_type ||
-			       CASE
-			         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR') THEN
-			           CASE WHEN c.char_used = 'C' THEN '(' || c.char_length || ' CHAR)' ELSE '(' || c.char_length || ')' END
-			         WHEN c.data_type = 'RAW' THEN '(' || c.data_length || ')'
-			         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
-			         ELSE ''
-			       END AS fmt_type,
-			       CASE WHEN c.nullable = 'Y' THEN 1 ELSE 0 END AS is_nullable,
-			       CASE WHEN EXISTS (
-			         SELECT 1 FROM all_constraints ac
-			         JOIN all_cons_columns acc ON ac.owner = acc.owner AND ac.constraint_name = acc.constraint_name
-			         WHERE ac.owner = c.owner AND ac.table_name = c.table_name AND ac.constraint_type = 'P' AND acc.column_name = c.column_name
-			       ) THEN 1 ELSE 0 END AS is_pk,
-			       c.data_default,
-			       cm.comments
-			  FROM all_tab_columns c
-			  LEFT JOIN all_col_comments cm ON cm.owner = c.owner AND cm.table_name = c.table_name AND cm.column_name = c.column_name
-			 WHERE c.owner = :1 AND c.table_name = :2
-			 ORDER BY c.column_id ASC`
-		args = []any{owner, tableName}
-	}
+	const query = `
+		SELECT c.column_name,
+		       c.data_type ||
+		       CASE
+		         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR') THEN
+		           CASE WHEN c.char_used = 'C' THEN '(' || c.char_length || ' CHAR)' ELSE '(' || c.char_length || ')' END
+		         WHEN c.data_type = 'RAW' THEN '(' || c.data_length || ')'
+		         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
+		         ELSE ''
+		       END AS fmt_type,
+		       CASE WHEN c.nullable = 'Y' THEN 1 ELSE 0 END AS is_nullable,
+		       CASE WHEN EXISTS (
+		         SELECT 1 FROM all_constraints ac
+		         JOIN all_cons_columns acc ON ac.owner = acc.owner AND ac.constraint_name = acc.constraint_name
+		         WHERE ac.owner = c.owner AND ac.table_name = c.table_name AND ac.constraint_type = 'P' AND acc.column_name = c.column_name
+		       ) THEN 1 ELSE 0 END AS is_pk,
+		       c.data_default,
+		       cm.comments
+		  FROM all_tab_columns c
+		  LEFT JOIN all_col_comments cm ON cm.owner = c.owner AND cm.table_name = c.table_name AND cm.column_name = c.column_name
+		 WHERE c.owner = NVL(:1, USER) AND c.table_name = :2
+		 ORDER BY c.column_id ASC`
 
-	rows, err := sess.QueryContext(ctx, query, args...)
+	rows, err := sess.QueryContext(ctx, query, sql.NullString{String: owner, Valid: owner != ""}, tableName)
 	if err != nil {
 		return nil, err
 	}

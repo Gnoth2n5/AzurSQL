@@ -5,7 +5,6 @@ type MemoryUsage struct {
 	TotalBytes       uint64 `json:"totalBytes"`
 	AppBytes         uint64 `json:"appBytes"`
 	WebViewBytes     uint64 `json:"webViewBytes"`
-	ProcessCount     int    `json:"processCount"`
 	WebViewProcesses int    `json:"webViewProcesses"`
 }
 

@@ -153,10 +153,8 @@ func main() {
 			Theme:                           windows.Dark,
 			DisableFramelessWindowDecorations: false,
 			CustomTheme: &windows.ThemeSettings{
-				DarkModeBorder:          windows.RGB(0x17, 0x24, 0x27),
-				DarkModeBorderInactive:  windows.RGB(0x13, 0x1E, 0x20),
-				LightModeBorder:         windows.RGB(0x17, 0x24, 0x27),
-				LightModeBorderInactive: windows.RGB(0x13, 0x1E, 0x20),
+				DarkModeBorder:         windows.RGB(0x17, 0x24, 0x27),
+				DarkModeBorderInactive: windows.RGB(0x13, 0x1E, 0x20),
 			},
 		},
 		AssetServer: &assetserver.Options{

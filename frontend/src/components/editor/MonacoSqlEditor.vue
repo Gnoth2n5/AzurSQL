@@ -42,7 +42,6 @@ let monacoApi: typeof MonacoType | null = null
 let editor: MonacoType.editor.IStandaloneCodeEditor | null = null
 let syncingFromModel = false
 let linkDecorations: string[] = []
-let lastHoverPos: MonacoType.IPosition | null = null
 
 function syncAssistCtx() {
   if (props.tabId) {
@@ -257,18 +256,11 @@ onMounted(() => {
     const raw = line.slice(start, end).replace(/^\.+|\.+$/g, '')
     if (!raw) return null
     const parts = raw.split('.').filter(Boolean)
-    if (parts.length === 1) {
-      const nm = parts[0].replace(/"/g, '')
-      if (!nm || /^\d+$/.test(nm) || KEYWORD_SET.has(nm.toUpperCase())) return null
-      return { owner: '', name: nm, startCol: start + 1, endCol: end + 1 }
-    }
-    if (parts.length >= 2) {
-      const own = parts[parts.length - 2].replace(/"/g, '')
-      const nm = parts[parts.length - 1].replace(/"/g, '')
-      if (!nm || KEYWORD_SET.has(nm.toUpperCase())) return null
-      return { owner: own, name: nm, startCol: start + 1, endCol: end + 1 }
-    }
-    return null
+    if (parts.length === 0) return null
+    const nm = parts[parts.length - 1].replace(/"/g, '')
+    const own = parts.length >= 2 ? parts[parts.length - 2].replace(/"/g, '') : ''
+    if (!nm || /^\d+$/.test(nm) || KEYWORD_SET.has(nm.toUpperCase())) return null
+    return { owner: own, name: nm, startCol: start + 1, endCol: end + 1 }
   }
 
   function clearLinkDecoration() {
@@ -296,13 +288,10 @@ onMounted(() => {
   }
 
   editor.onMouseMove((ev) => {
-    lastHoverPos = ev.target.position
-    const ctrlHeld = ev.event.ctrlKey || ev.event.metaKey
-    updateLinkDecoration(ctrlHeld, lastHoverPos)
+    updateLinkDecoration(ev.event.ctrlKey || ev.event.metaKey, ev.target.position)
   })
 
   editor.onMouseLeave(() => {
-    lastHoverPos = null
     clearLinkDecoration()
   })
 

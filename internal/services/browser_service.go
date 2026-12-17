@@ -620,31 +620,20 @@ func (b *BrowserService) ResolveObject(ctx context.Context, tabID, owner, name s
 	}
 
 	lookup := func(o, n string) (ObjectItem, bool) {
-		var q string
-		var args []any
-		if o == "" {
-			q = `SELECT owner, object_name, object_type, status
-			       FROM all_objects
-			      WHERE object_name = :1
-			        AND object_type IN ('TABLE','VIEW','MATERIALIZED VIEW','PACKAGE','PACKAGE BODY','PROCEDURE','FUNCTION','TRIGGER','TYPE','TYPE BODY','SEQUENCE','SYNONYM')
-			      ORDER BY
-			        CASE WHEN owner = USER THEN 0 WHEN owner NOT IN ('SYS','SYSTEM','PUBLIC') THEN 1 ELSE 2 END,
-			        CASE object_type
-			          WHEN 'TABLE' THEN 0 WHEN 'VIEW' THEN 1 WHEN 'PACKAGE' THEN 2
-			          WHEN 'PROCEDURE' THEN 3 WHEN 'FUNCTION' THEN 4 WHEN 'TRIGGER' THEN 5
-			          WHEN 'TYPE' THEN 6 WHEN 'SEQUENCE' THEN 7 WHEN 'SYNONYM' THEN 9 ELSE 8
-			        END,
-			        owner ASC`
-			args = []any{n}
-		} else {
-			q = `SELECT owner, object_name, object_type, status
-			       FROM all_objects
-			      WHERE owner = :1 AND object_name = :2
-			        AND object_type IN ('TABLE','VIEW','MATERIALIZED VIEW','PACKAGE','PACKAGE BODY','PROCEDURE','FUNCTION','TRIGGER','TYPE','TYPE BODY','SEQUENCE','SYNONYM')
-			      ORDER BY CASE object_type WHEN 'PACKAGE' THEN 0 WHEN 'TYPE' THEN 1 WHEN 'SYNONYM' THEN 9 ELSE 5 END`
-			args = []any{o, n}
-		}
-		rows, qErr := sess.QueryContext(ctx, q, args...)
+		const q = `SELECT owner, object_name, object_type, status
+		       FROM all_objects
+		      WHERE object_name = :1
+		        AND owner = NVL(:2, owner)
+		        AND object_type IN ('TABLE','VIEW','MATERIALIZED VIEW','PACKAGE','PACKAGE BODY','PROCEDURE','FUNCTION','TRIGGER','TYPE','TYPE BODY','SEQUENCE','SYNONYM')
+		      ORDER BY
+		        CASE WHEN owner = USER THEN 0 WHEN owner NOT IN ('SYS','SYSTEM','PUBLIC') THEN 1 ELSE 2 END,
+		        CASE object_type
+		          WHEN 'TABLE' THEN 0 WHEN 'VIEW' THEN 1 WHEN 'PACKAGE' THEN 2
+		          WHEN 'PROCEDURE' THEN 3 WHEN 'FUNCTION' THEN 4 WHEN 'TRIGGER' THEN 5
+		          WHEN 'TYPE' THEN 6 WHEN 'SEQUENCE' THEN 7 WHEN 'SYNONYM' THEN 9 ELSE 8
+		        END,
+		        owner ASC`
+		rows, qErr := sess.QueryContext(ctx, q, n, sql.NullString{String: o, Valid: o != ""})
 		if qErr != nil {
 			return ObjectItem{}, false
 		}
@@ -666,19 +655,15 @@ func (b *BrowserService) ResolveObject(ctx context.Context, tabID, owner, name s
 				return item, nil
 			}
 		}
-		var synRows *sql.Rows
-		if curOwner == "" {
-			synRows, _ = sess.QueryContext(ctx, `
-				SELECT table_owner, table_name
-				  FROM all_synonyms
-				 WHERE synonym_name = :1 AND (owner = USER OR owner = 'PUBLIC')
-				 ORDER BY CASE WHEN owner = USER THEN 0 ELSE 1 END`, curName)
-		} else {
-			synRows, _ = sess.QueryContext(ctx, `
-				SELECT table_owner, table_name
-				  FROM all_synonyms
-				 WHERE owner = :1 AND synonym_name = :2`, curOwner, curName)
-		}
+		ownerBind := sql.NullString{String: curOwner, Valid: curOwner != ""}
+		synRows, _ := sess.QueryContext(ctx, `
+			SELECT table_owner, table_name
+			  FROM all_synonyms
+			 WHERE synonym_name = :1
+			   AND (owner = :2 OR (:3 IS NULL AND owner IN (USER, 'PUBLIC')))
+			 ORDER BY CASE WHEN owner = USER THEN 0 ELSE 1 END`,
+			curName, ownerBind, ownerBind,
+		)
 		if synRows == nil {
 			break
 		}
