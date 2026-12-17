@@ -28,6 +28,7 @@ export const useConnectionStore = defineStore('connection', () => {
   const settings = ref<AppSettings>({
     sessionMode: 'multi',
     keepAliveSeconds: 60,
+    forUpdateLockMode: 'optimistic',
     tnsAdminPath: '',
     theme: 'classic',
     editorFontFamily: 'Consolas, "Cascadia Mono", "Courier New", monospace',

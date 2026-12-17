@@ -95,15 +95,16 @@ func TestSettingsPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings default: %v", err)
 	}
-	if def.SessionMode != "multi" || def.Theme != "classic" || def.KeepAliveSeconds != 60 {
+	if def.SessionMode != "multi" || def.Theme != "classic" || def.KeepAliveSeconds != 60 || def.ForUpdateLockMode != "optimistic" {
 		t.Fatalf("unexpected default settings: %+v", def)
 	}
 
 	_, err = repo.SaveSettings(config.AppSettings{
-		SessionMode:      "dual",
-		KeepAliveSeconds: 30,
-		TNSAdminPath:     "/custom/tnsnames.ora",
-		Theme:            "night",
+		SessionMode:       "dual",
+		KeepAliveSeconds:  30,
+		ForUpdateLockMode: "eager",
+		TNSAdminPath:      "/custom/tnsnames.ora",
+		Theme:             "night",
 	})
 	if err != nil {
 		t.Fatalf("SaveSettings: %v", err)
@@ -112,8 +113,19 @@ func TestSettingsPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings loaded: %v", err)
 	}
-	if loaded.SessionMode != "dual" || loaded.Theme != "night" || loaded.KeepAliveSeconds != 30 {
+	if loaded.SessionMode != "dual" || loaded.Theme != "night" || loaded.KeepAliveSeconds != 30 || loaded.ForUpdateLockMode != "eager" {
 		t.Fatalf("settings mismatch: %+v", loaded)
+	}
+
+	// Invalid ForUpdateLockMode must normalize back to optimistic.
+	norm, err := repo.SaveSettings(config.AppSettings{
+		ForUpdateLockMode: "invalid-mode",
+	})
+	if err != nil {
+		t.Fatalf("SaveSettings invalid mode: %v", err)
+	}
+	if norm.ForUpdateLockMode != "optimistic" {
+		t.Fatalf("expected invalid ForUpdateLockMode to normalize to optimistic, got %q", norm.ForUpdateLockMode)
 	}
 }
 

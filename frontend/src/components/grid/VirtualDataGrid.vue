@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
   azurApi,
   type CellValue,
@@ -55,6 +55,7 @@ const editedCells = reactive<Record<string, { text: string; isNull: boolean }>>(
 const newRows = ref<{ values: Record<string, string>; nulls: Record<string, boolean> }[]>([])
 const activeEditCell = ref<{ rowIdx: number; colIdx: number } | null>(null)
 const activeEditInput = ref('')
+const cellEditorRef = ref<HTMLInputElement | null>(null)
 const editBusy = ref(false)
 const exportMenuOpen = ref(false)
 
@@ -513,9 +514,27 @@ function formatDisplayCell(rawText: string, col: ColumnMeta | undefined): string
 
 // Inline Editing (ROWID)
 const canEdit = computed(() => Boolean(props.result.editable) && props.result.rowIdColIndex >= 0)
-const pendingChangeCount = computed(
-  () => Object.keys(editedCells).length + deletedRowIndices.size + newRows.value.length
-)
+
+function isValueUnchanged(orig: CellValue | undefined, text: string, isNull: boolean): boolean {
+  if (!orig) return false
+  if (isNull) return orig.isNull
+  if (orig.isNull) return text === ''
+  return text === orig.text
+}
+
+const pendingChangeCount = computed(() => {
+  let count = Object.keys(editedCells).length
+  if (activeEditCell.value) {
+    const { rowIdx, colIdx } = activeEditCell.value
+    const key = `${rowIdx}:${colIdx}`
+    const orig = props.result.rows[rowIdx]?.[colIdx]
+    const unchanged = isValueUnchanged(orig, activeEditInput.value, false)
+    const alreadyTracked = Boolean(editedCells[key])
+    if (!alreadyTracked && !unchanged) count += 1
+    else if (alreadyTracked && unchanged) count = Math.max(0, count - 1)
+  }
+  return count + deletedRowIndices.size + newRows.value.length
+})
 
 function toggleEditLock() {
   if (!canEdit.value) {
@@ -578,6 +597,10 @@ function openInlineEditor(origRowIdx: number, origColIdx: number) {
   activeEditCell.value = { rowIdx: origRowIdx, colIdx: origColIdx }
   const disp = getCellDisplay(origRowIdx, origColIdx)
   activeEditInput.value = disp.isNull ? '' : disp.text
+  nextTick(() => {
+    cellEditorRef.value?.focus()
+    cellEditorRef.value?.select()
+  })
 }
 
 function handleCellDblClick(origRowIdx: number, origColIdx: number) {
@@ -600,9 +623,13 @@ function handleCellDblClick(origRowIdx: number, origColIdx: number) {
 function commitCellInput(setNull = false) {
   if (!activeEditCell.value) return
   const { rowIdx, colIdx } = activeEditCell.value
-  editedCells[`${rowIdx}:${colIdx}`] = {
-    text: setNull ? '' : activeEditInput.value,
-    isNull: setNull
+  const key = `${rowIdx}:${colIdx}`
+  const text = setNull ? '' : activeEditInput.value
+  const orig = props.result.rows[rowIdx]?.[colIdx]
+  if (isValueUnchanged(orig, text, setNull)) {
+    delete editedCells[key]
+  } else {
+    editedCells[key] = { text, isNull: setNull }
   }
   activeEditCell.value = null
 }
@@ -633,6 +660,7 @@ function onLobSave(newText: string, isNull: boolean) {
 }
 
 async function postInlineEdits() {
+  if (activeEditCell.value) commitCellInput(false)
   if (!props.result.editable || pendingChangeCount.value === 0 || editBusy.value) return
   editBusy.value = true
   try {
@@ -1122,6 +1150,7 @@ function onGridKeyDown(e: KeyboardEvent) {
           :class="{ pending: pendingChangeCount > 0 }"
           :disabled="pendingChangeCount === 0 || editBusy"
           title="Post Changes to Oracle (then F10 to Commit)"
+          @mousedown.prevent
           @click="postInlineEdits"
         >
           <svg viewBox="0 0 16 16" width="14" height="14">
@@ -1374,6 +1403,7 @@ function onGridKeyDown(e: KeyboardEvent) {
             >
               <template v-if="activeEditCell?.rowIdx === item.origIdx && activeEditCell?.colIdx === vcItem.origIdx">
                 <input
+                  :ref="(el) => { cellEditorRef = el as HTMLInputElement | null }"
                   v-model="activeEditInput"
                   class="cell-editor mono"
                   autofocus

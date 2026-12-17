@@ -72,6 +72,7 @@ func main() {
 	sessMgr.SetKeepAlive(time.Duration(settings.KeepAliveSeconds) * time.Second)
 
 	querySvc := services.NewQueryService(sessMgr, emitter)
+	querySvc.SetForUpdateLockMode(settings.ForUpdateLockMode)
 	querySvc.SetHistoryRecorder(func(profileID int64, profileName, username, dbName, sqlText string, elapsedMs int64, status, errMsg, rowsInfo string) {
 		_, _ = toolsRepo.AddHistoryEntry(storage.QueryHistoryEntry{
 			ProfileID:    profileID,
@@ -93,7 +94,7 @@ func main() {
 	searchSvc := services.NewSearchService(drv, sessMgr, emitter)
 	monitorSvc := services.NewMonitorService(sessMgr)
 
-	connAPI := app.NewConnectionAPI(paths, repo, drv, sessMgr)
+	connAPI := app.NewConnectionAPI(paths, repo, drv, sessMgr, querySvc)
 	connAPI.SetOnTabDisconnect(func(tabID string) {
 		querySvc.CancelTab(tabID)
 		querySvc.CloseTabCursors(tabID)

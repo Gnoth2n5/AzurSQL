@@ -170,7 +170,7 @@ func TestLiveOracle_G01_DirectAndTNSConnection(t *testing.T) {
 	sm := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
 	defer sm.Stop()
 
-	connAPI := app.NewConnectionAPI(config.Paths{DataDir: tmpDir, DBPath: dbPath, ExeDir: tmpDir}, repo, drv, sm)
+	connAPI := app.NewConnectionAPI(config.Paths{DataDir: tmpDir, DBPath: dbPath, ExeDir: tmpDir}, repo, drv, sm, nil)
 
 	saved, err := connAPI.SaveConnection(storage.ConnectionProfile{
 		Name:         "Local Dev Oracle",
@@ -1879,6 +1879,177 @@ func TestLiveOracle_G09_ForUpdateAutoRowIDAndInlineDML(t *testing.T) {
 	}
 	if !strings.Contains(csvStr, "AlphaUpdated") || !strings.Contains(csvStr, "2026-05-20 15:40:56") || !strings.Contains(csvStr, "Gamma") {
 		t.Fatalf("committed changes missing in CSV:\n%s", csvStr)
+	}
+}
+
+func TestLiveOracle_G09_ForUpdateLockModes(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	tbl := "AZUR_TEST_LOCK_" + uniqueSuffix()
+	cleanupOracleObjects(t, cfg, fmt.Sprintf("DROP TABLE %s PURGE", tbl))
+
+	sm := oracle.NewSessionManager(oracle.NewGoOraDriver(), oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+
+	if _, err := sm.ConnectTab(ctx, "tab-lock-a", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect tab-lock-a: %v", err)
+	}
+	if _, err := sm.ConnectTab(ctx, "tab-lock-b", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect tab-lock-b: %v", err)
+	}
+
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+
+	// Setup table with 10 rows
+	ddl := fmt.Sprintf("CREATE TABLE %s (ID NUMBER PRIMARY KEY, NAME VARCHAR2(50))", tbl)
+	if r, err := qs.Execute(ctx, services.ExecuteRequest{TabID: "tab-lock-a", SQL: ddl}); err != nil || r.Results[0].Error != "" {
+		t.Fatalf("create table failed: err=%v res=%+v", err, r)
+	}
+	seedSQL := fmt.Sprintf(`
+BEGIN
+  FOR i IN 1 .. 10 LOOP
+    INSERT INTO %s (ID, NAME) VALUES (i, 'Item ' || i);
+  END LOOP;
+  COMMIT;
+END;`, tbl)
+	if r, err := qs.Execute(ctx, services.ExecuteRequest{TabID: "tab-lock-a", SQL: seedSQL}); err != nil || r.Results[0].Error != "" {
+		t.Fatalf("seed failed: err=%v res=%+v", err, r)
+	}
+	_, _ = sm.CommitTab("tab-lock-a")
+
+	// Case 1: Eager mode + pagination (PageSize: 5) + real Oracle row lock contention
+	qs.SetForUpdateLockMode(services.ForUpdateModeEager)
+	r1, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID:    "tab-lock-a",
+		SQL:      fmt.Sprintf("SELECT * FROM %s ORDER BY id FOR UPDATE", tbl),
+		PageSize: 5,
+	})
+	if err != nil || len(r1.Results) != 1 || r1.Results[0].Error != "" {
+		t.Fatalf("eager FOR UPDATE execute failed: err=%v res=%+v", err, r1)
+	}
+	rs1 := r1.Results[0]
+	if !r1.DirtyTx {
+		t.Fatalf("expected DirtyTx=true in eager FOR UPDATE mode")
+	}
+	if len(rs1.Rows) != 5 || !rs1.HasMore || rs1.Editable == nil || rs1.RowIDColIndex < 0 {
+		t.Fatalf("unexpected result metadata: len=%d hasMore=%v editable=%+v rowIdIdx=%d", len(rs1.Rows), rs1.HasMore, rs1.Editable, rs1.RowIDColIndex)
+	}
+	if !rs1.Columns[rs1.RowIDColIndex].Hidden {
+		t.Fatalf("expected synthetic __AZUR_ROWID__ column to be hidden")
+	}
+
+	// Tab B tries FOR UPDATE NOWAIT on locked row 1 -> must fail with ORA-00054 and leave DirtyTx=false
+	rLockErr, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-lock-b",
+		SQL:   fmt.Sprintf("SELECT * FROM %s WHERE id = 1 FOR UPDATE NOWAIT", tbl),
+	})
+	if err != nil || len(rLockErr.Results) != 1 {
+		t.Fatalf("tab-lock-b execute unexpected top-level err=%v res=%+v", err, rLockErr)
+	}
+	if !strings.Contains(strings.ToUpper(rLockErr.Results[0].Error), "ORA-00054") {
+		t.Fatalf("expected ORA-00054 resource busy on locked row, got err=%q", rLockErr.Results[0].Error)
+	}
+	if rLockErr.DirtyTx {
+		t.Fatalf("expected DirtyTx=false after failed FOR UPDATE NOWAIT")
+	}
+
+	// Tab A edits row 1 via ApplyInlineEdits while cursor is open
+	rid1 := rs1.Rows[0][rs1.RowIDColIndex].Text
+	ed1, err := qs.ApplyInlineEdits(ctx, "tab-lock-a", services.InlineEditRequest{
+		Owner:     rs1.Editable.Owner,
+		TableName: rs1.Editable.TableName,
+		Updates: []services.RowUpdate{
+			{RowID: rid1, Values: map[string]string{"NAME": "Item 1 EagerUpdated"}},
+		},
+	})
+	if err != nil || ed1.Updated != 1 || !ed1.DirtyTx {
+		t.Fatalf("ApplyInlineEdits while eager FOR UPDATE failed: err=%v res=%+v", err, ed1)
+	}
+	qs.CloseTabCursors("tab-lock-a")
+	infoA, err := sm.CommitTab("tab-lock-a")
+	if err != nil || infoA.DirtyTx {
+		t.Fatalf("CommitTab tab-lock-a failed: err=%v info=%+v", err, infoA)
+	}
+
+	// Tab B should now acquire NOWAIT lock and see updated value
+	rB2, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-lock-b",
+		SQL:   fmt.Sprintf("SELECT * FROM %s WHERE id = 1 FOR UPDATE NOWAIT", tbl),
+	})
+	if err != nil || rB2.Results[0].Error != "" || !rB2.DirtyTx || len(rB2.Results[0].Rows) != 1 {
+		t.Fatalf("tab-lock-b FOR UPDATE NOWAIT after commit failed: err=%v res=%+v", err, rB2)
+	}
+	if rB2.Results[0].Rows[0][2].Text != "Item 1 EagerUpdated" {
+		t.Fatalf("expected updated name on tab-lock-b, got %+v", rB2.Results[0].Rows[0])
+	}
+	qs.CloseTabCursors("tab-lock-b")
+	_, _ = sm.RollbackTab("tab-lock-b")
+
+	// Eager FOR UPDATE matching 0 rows must not stay dirty
+	rEmpty, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-lock-a",
+		SQL:   fmt.Sprintf("SELECT * FROM %s WHERE id = -999 FOR UPDATE", tbl),
+	})
+	if err != nil || rEmpty.Results[0].Error != "" || len(rEmpty.Results[0].Rows) != 0 {
+		t.Fatalf("empty FOR UPDATE failed: err=%v res=%+v", err, rEmpty)
+	}
+	if rEmpty.DirtyTx {
+		t.Fatalf("expected DirtyTx=false when eager FOR UPDATE returns 0 rows")
+	}
+
+	// Case 2: Optimistic mode -> no lock until Post
+	qs.SetForUpdateLockMode(services.ForUpdateModeOptimistic)
+	rOpt, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-lock-a",
+		SQL:   fmt.Sprintf("SELECT * FROM %s WHERE id = 2 FOR UPDATE", tbl),
+	})
+	if err != nil || rOpt.Results[0].Error != "" || rOpt.Results[0].Editable == nil {
+		t.Fatalf("optimistic FOR UPDATE failed: err=%v res=%+v", err, rOpt)
+	}
+	if rOpt.DirtyTx {
+		t.Fatalf("expected DirtyTx=false in optimistic mode before Post")
+	}
+
+	// Tab B in eager mode can lock id = 2 with NOWAIT because Tab A didn't lock it prematurely
+	qsEagerB := services.NewQueryService(sm, oracle.NoopEmitter{})
+	qsEagerB.SetForUpdateLockMode(services.ForUpdateModeEager)
+	rBCheck, err := qsEagerB.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-lock-b",
+		SQL:   fmt.Sprintf("SELECT * FROM %s WHERE id = 2 FOR UPDATE NOWAIT", tbl),
+	})
+	if err != nil || rBCheck.Results[0].Error != "" || !rBCheck.DirtyTx {
+		t.Fatalf("expected tab-lock-b NOWAIT to succeed while tab-lock-a is in optimistic mode: err=%v res=%+v", err, rBCheck)
+	}
+	qsEagerB.CloseTabCursors("tab-lock-b")
+	_, _ = sm.RollbackTab("tab-lock-b")
+
+	// Tab A edits row 2 via ApplyInlineEdits -> DirtyTx becomes true -> Commit
+	rsOpt := rOpt.Results[0]
+	rid2 := rsOpt.Rows[0][rsOpt.RowIDColIndex].Text
+	ed2, err := qs.ApplyInlineEdits(ctx, "tab-lock-a", services.InlineEditRequest{
+		Owner:     rsOpt.Editable.Owner,
+		TableName: rsOpt.Editable.TableName,
+		Updates: []services.RowUpdate{
+			{RowID: rid2, Values: map[string]string{"NAME": "Item 2 OptUpdated"}},
+		},
+	})
+	if err != nil || ed2.Updated != 1 || !ed2.DirtyTx {
+		t.Fatalf("optimistic ApplyInlineEdits failed: err=%v res=%+v", err, ed2)
+	}
+	if _, err := sm.CommitTab("tab-lock-a"); err != nil {
+		t.Fatalf("CommitTab optimistic failed: %v", err)
+	}
+
+	// Verify persisted value for id = 2
+	rVer, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-lock-a",
+		SQL:   fmt.Sprintf("SELECT name FROM %s WHERE id = 2", tbl),
+	})
+	if err != nil || rVer.Results[0].Error != "" || rVer.Results[0].Rows[0][0].Text != "Item 2 OptUpdated" {
+		t.Fatalf("verify optimistic update failed: err=%v res=%+v", err, rVer)
 	}
 }
 

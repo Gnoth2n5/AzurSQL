@@ -74,6 +74,24 @@ async function handleAutoTNS() {
         </div>
 
         <div class="fld">
+          <label>FOR UPDATE Locking:</label>
+          <select v-model="form.forUpdateLockMode">
+            <option value="optimistic">Lock on Post (Safe, default)</option>
+            <option value="eager">Lock on Execute (PL/SQL Dev style)</option>
+          </select>
+        </div>
+        <div class="fld">
+          <span></span>
+          <span class="fld-hint">
+            {{
+              form.forUpdateLockMode === 'eager'
+                ? 'Sends FOR UPDATE to Oracle on F8; locks returned rows and enables Commit/Rollback immediately.'
+                : 'SELECT with hidden ROWID; opens transaction and enables Commit only after Post (✓).'
+            }}
+          </span>
+        </div>
+
+        <div class="fld">
           <label>tnsnames.ora File:</label>
           <div class="tns-pick">
             <span class="tns-val mono" :title="form.tnsAdminPath || connStore.tnsDiscovery.activeFile">
@@ -164,6 +182,11 @@ async function handleAutoTNS() {
   grid-template-columns: 155px 1fr;
   align-items: center;
   gap: 8px;
+}
+.fld-hint {
+  font-size: 11px;
+  line-height: 1.35;
+  color: var(--text-muted);
 }
 .sep {
   border: none;

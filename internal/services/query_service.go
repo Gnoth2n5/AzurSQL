@@ -20,6 +20,9 @@ const (
 	DefaultPageSize   = 100
 	DefaultMaxFetch   = 100000
 	DefaultMaxCellLen = 32768
+
+	ForUpdateModeOptimistic = "optimistic"
+	ForUpdateModeEager      = "eager"
 )
 
 type ColumnMeta struct {
@@ -150,10 +153,11 @@ type QueryService struct {
 
 	nextID atomic.Int64
 
-	mu      sync.Mutex
-	cursors map[string]*activeCursor      // resultID -> cursor
-	tabCur  map[string][]string           // tabID -> []resultID
-	cancels map[string]context.CancelFunc // tabID -> active cancel func
+	mu             sync.Mutex
+	eagerForUpdate atomic.Bool
+	cursors        map[string]*activeCursor      // resultID -> cursor
+	tabCur         map[string][]string           // tabID -> []resultID
+	cancels        map[string]context.CancelFunc // tabID -> active cancel func
 }
 
 func NewQueryService(sessions *oracle.SessionManager, emitter oracle.EventEmitter) *QueryService {
@@ -167,6 +171,10 @@ func NewQueryService(sessions *oracle.SessionManager, emitter oracle.EventEmitte
 		tabCur:   make(map[string][]string),
 		cancels:  make(map[string]context.CancelFunc),
 	}
+}
+
+func (q *QueryService) SetForUpdateLockMode(mode string) {
+	q.eagerForUpdate.Store(mode == ForUpdateModeEager)
 }
 
 func (q *QueryService) SetHistoryRecorder(fn HistoryRecorder) {
@@ -422,8 +430,26 @@ func (q *QueryService) execSingle(
 	case sqlparse.KindQuery:
 		execSQL := st.Trimmed
 		injectedRowID := false
+		isForUpdateStmt := (st.EditableTarget != nil && st.EditableTarget.IsForUpdate) || sqlparse.HasForUpdateClause(st.Trimmed)
+		eagerLock := isForUpdateStmt && q.eagerForUpdate.Load()
+		wasInTx := sess.InTx()
+		rollbackIfFreshTx := func() {
+			if eagerLock && !wasInTx && sess.InTx() {
+				_, _ = q.sessions.RollbackTab(tabID)
+			}
+		}
+
+		if eagerLock {
+			// Begin an explicit non-autocommit transaction before FOR UPDATE so row locks
+			// survive statement execution and Commit/Rollback stays active like PL/SQL Developer.
+			if err := q.sessions.MarkDirty(context.Background(), tabID); err != nil {
+				rs.Error = err.Error()
+				rs.ElapsedMs = time.Since(t0).Milliseconds()
+				return rs
+			}
+		}
 		if st.EditableTarget != nil && st.EditableTarget.IsForUpdate {
-			execSQL, injectedRowID = sqlparse.RewriteForUpdate(st.Trimmed, st.EditableTarget)
+			execSQL, injectedRowID = sqlparse.RewriteForUpdate(st.Trimmed, st.EditableTarget, eagerLock)
 		}
 
 		rows, err := sess.QueryContext(ctx, execSQL)
@@ -434,6 +460,7 @@ func (q *QueryService) execSingle(
 		}
 		if err != nil {
 			q.sessions.HandleError(tabID, err)
+			rollbackIfFreshTx()
 			rs.Error = err.Error()
 			rs.ElapsedMs = time.Since(t0).Milliseconds()
 			return rs
@@ -442,6 +469,7 @@ func (q *QueryService) execSingle(
 		cols, rowIDIdx, err := inspectColumns(rows)
 		if err != nil {
 			_ = rows.Close()
+			rollbackIfFreshTx()
 			rs.Error = err.Error()
 			rs.ElapsedMs = time.Since(t0).Milliseconds()
 			return rs
@@ -465,6 +493,7 @@ func (q *QueryService) execSingle(
 			q.sessions.HandleError(tabID, scanErr)
 			_ = rows.Close()
 			ac.rows = nil
+			rollbackIfFreshTx()
 			rs.Error = scanErr.Error()
 			rs.ElapsedMs = time.Since(t0).Milliseconds()
 			return rs
@@ -477,6 +506,9 @@ func (q *QueryService) execSingle(
 			rs.Message = fmt.Sprintf("Fetched first %d rows (more available)", len(fetched))
 			q.registerCursor(tabID, ac)
 		} else {
+			if len(fetched) == 0 {
+				rollbackIfFreshTx()
+			}
 			rs.Message = fmt.Sprintf("%d rows selected", len(fetched))
 			_ = rows.Close()
 			ac.rows = nil

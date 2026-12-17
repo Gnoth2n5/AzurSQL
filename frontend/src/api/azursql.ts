@@ -9,6 +9,7 @@ export interface AppInfo {
 export interface AppSettings {
   sessionMode: 'multi' | 'dual' | 'single'
   keepAliveSeconds: number
+  forUpdateLockMode: 'optimistic' | 'eager'
   tnsAdminPath: string
   theme: 'classic' | 'night'
   editorFontFamily: string

@@ -155,7 +155,85 @@ func TestRewriteForUpdate(t *testing.T) {
 			if !ok || !et.IsForUpdate {
 				t.Fatalf("expected FOR UPDATE editable target, got ok=%v et=%+v", ok, et)
 			}
-			got, injected := RewriteForUpdate(tc.sql, et)
+			got, injected := RewriteForUpdate(tc.sql, et, false)
+			if injected != tc.wantInjected {
+				t.Fatalf("injected mismatch: got %v want %v (sql=%s)", injected, tc.wantInjected, got)
+			}
+			for _, sub := range tc.wantContain {
+				if !strings.Contains(got, sub) {
+					t.Fatalf("expected %q in rewritten SQL: %s", sub, got)
+				}
+			}
+			for _, bad := range tc.wantAbsent {
+				if strings.Contains(strings.ToUpper(got), strings.ToUpper(bad)) {
+					t.Fatalf("did not expect %q in rewritten SQL: %s", bad, got)
+				}
+			}
+		})
+	}
+}
+
+func TestHasForUpdateClause(t *testing.T) {
+	cases := []struct {
+		sql  string
+		want bool
+	}{
+		{"SELECT * FROM emp FOR UPDATE", true},
+		{"SELECT * FROM emp FOR UPDATE NOWAIT", true},
+		{"SELECT a.* FROM a JOIN b ON a.id = b.id FOR UPDATE OF a.id", true},
+		{"SELECT * FROM emp WHERE note = 'for update' -- for update", false},
+		{"SELECT * FROM (SELECT * FROM emp FOR UPDATE) t", false},
+	}
+	for _, tc := range cases {
+		if got := HasForUpdateClause(tc.sql); got != tc.want {
+			t.Errorf("HasForUpdateClause(%q) = %v, want %v", tc.sql, got, tc.want)
+		}
+	}
+}
+
+func TestRewriteForUpdateKeepClause(t *testing.T) {
+	cases := []struct {
+		name         string
+		sql          string
+		wantInjected bool
+		wantContain  []string
+		wantAbsent   []string
+	}{
+		{
+			name:         "alias_and_star_keep_for_update",
+			sql:          "SELECT * FROM lmitemmaster a WHERE a.pn = '93%' FOR UPDATE",
+			wantInjected: true,
+			wantContain:  []string{`ROWIDTOCHAR(a.ROWID) AS "__AZUR_ROWID__"`, `a.*`, `WHERE a.pn = '93%' FOR UPDATE`},
+		},
+		{
+			name:         "no_alias_nowait_kept",
+			sql:          "SELECT * FROM lmitemmaster WHERE pn = '123' FOR UPDATE NOWAIT",
+			wantInjected: true,
+			wantContain:  []string{`ROWIDTOCHAR(lmitemmaster.ROWID) AS "__AZUR_ROWID__"`, `lmitemmaster.*`, `FOR UPDATE NOWAIT`},
+		},
+		{
+			name:         "hint_and_skip_locked_kept",
+			sql:          "SELECT /*+ INDEX(a idx) */ a.* FROM lmitemmaster a FOR UPDATE SKIP LOCKED",
+			wantInjected: true,
+			wantContain:  []string{`SELECT /*+ INDEX(a idx) */ ROWIDTOCHAR(a.ROWID) AS "__AZUR_ROWID__", a.* FROM lmitemmaster a FOR UPDATE SKIP LOCKED`},
+			wantAbsent:   []string{"a.a.*"},
+		},
+		{
+			name:         "explicit_rowid_keeps_wait_5",
+			sql:          "SELECT a.rowid, a.* FROM lmitemmaster a FOR UPDATE WAIT 5",
+			wantInjected: false,
+			wantContain:  []string{"SELECT a.rowid, a.* FROM lmitemmaster a FOR UPDATE WAIT 5"},
+			wantAbsent:   []string{"__AZUR_ROWID__"},
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			et, ok := DetectEditableTable(tc.sql)
+			if !ok || !et.IsForUpdate {
+				t.Fatalf("expected FOR UPDATE editable target, got ok=%v et=%+v", ok, et)
+			}
+			got, injected := RewriteForUpdate(tc.sql, et, true)
 			if injected != tc.wantInjected {
 				t.Fatalf("injected mismatch: got %v want %v (sql=%s)", injected, tc.wantInjected, got)
 			}

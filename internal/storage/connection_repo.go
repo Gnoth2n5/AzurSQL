@@ -302,6 +302,11 @@ func normalizeAppSettings(s config.AppSettings) config.AppSettings {
 	default:
 		s.Theme = def.Theme
 	}
+	switch s.ForUpdateLockMode {
+	case "optimistic", "eager":
+	default:
+		s.ForUpdateLockMode = def.ForUpdateLockMode
+	}
 	if s.KeepAliveSeconds < 0 {
 		s.KeepAliveSeconds = 0
 	}

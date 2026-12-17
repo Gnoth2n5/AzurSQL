@@ -678,13 +678,9 @@ func DetectEditableTable(stmt string) (*EditableTarget, bool) {
 	}, true
 }
 
-// RewriteForUpdate strips trailing FOR UPDATE [...] and, when needed, injects a hidden
-// ROWIDTOCHAR(<qual>.ROWID) AS "__AZUR_ROWID__" column plus table-qualifies bare '*'.
-func RewriteForUpdate(stmt string, target *EditableTarget) (string, bool) {
-	if target == nil || !target.IsForUpdate {
-		return stmt, false
-	}
-
+// forUpdateOffset returns the byte start offset of the last top-level FOR UPDATE clause
+// outside string literals, comments, and parenthesized subqueries, or -1 if absent.
+func forUpdateOffset(stmt string) int {
 	tokens := lex(stmt)
 	depth := 0
 	forStart := -1
@@ -705,10 +701,27 @@ func RewriteForUpdate(stmt string, target *EditableTarget) (string, bool) {
 			}
 		}
 	}
+	return forStart
+}
+
+// HasForUpdateClause reports whether a query contains a top-level FOR UPDATE clause
+// outside string literals, comments, and parenthesized subqueries.
+func HasForUpdateClause(stmt string) bool {
+	return forUpdateOffset(stmt) >= 0
+}
+
+// RewriteForUpdate optionally strips trailing FOR UPDATE [...] and, when needed, injects a hidden
+// ROWIDTOCHAR(<qual>.ROWID) AS "__AZUR_ROWID__" column plus table-qualifies bare '*'.
+func RewriteForUpdate(stmt string, target *EditableTarget, keepForUpdate bool) (string, bool) {
+	if target == nil || !target.IsForUpdate {
+		return stmt, false
+	}
 
 	baseSQL := strings.TrimSpace(stmt)
-	if forStart >= 0 {
-		baseSQL = strings.TrimSpace(stmt[:forStart])
+	if !keepForUpdate {
+		if off := forUpdateOffset(stmt); off >= 0 {
+			baseSQL = strings.TrimSpace(stmt[:off])
+		}
 	}
 	if target.HasRowID {
 		return baseSQL, false
@@ -749,7 +762,7 @@ func RewriteForUpdate(stmt string, target *EditableTarget) (string, bool) {
 	}
 
 	fromIdx := -1
-	depth = 0
+	depth := 0
 	for i := 1; i < len(baseTokens); i++ {
 		if baseTokens[i].text == "(" {
 			depth++

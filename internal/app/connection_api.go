@@ -11,6 +11,7 @@ import (
 	"azursql/internal/config"
 	"azursql/internal/oracle"
 	"azursql/internal/oracle/tns"
+	"azursql/internal/services"
 	"azursql/internal/storage"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
@@ -45,6 +46,7 @@ type ConnectionAPI struct {
 	repo            *storage.ConnectionRepo
 	driver          oracle.Driver
 	sessions        *oracle.SessionManager
+	query           *services.QueryService
 	onTabDisconnect func(tabID string)
 	dirtyEditors    atomic.Int32
 }
@@ -54,12 +56,14 @@ func NewConnectionAPI(
 	repo *storage.ConnectionRepo,
 	driver oracle.Driver,
 	sessions *oracle.SessionManager,
+	query *services.QueryService,
 ) *ConnectionAPI {
 	return &ConnectionAPI{
 		paths:    paths,
 		repo:     repo,
 		driver:   driver,
 		sessions: sessions,
+		query:    query,
 	}
 }
 
@@ -70,7 +74,7 @@ func (a *ConnectionAPI) SetContext(ctx context.Context) {
 func (a *ConnectionAPI) GetAppInfo() AppInfo {
 	return AppInfo{
 		Name:    "AzurSQL",
-		Version: "1.3.3",
+		Version: "1.3.5",
 		DataDir: a.paths.DataDir,
 		DBPath:  a.paths.DBPath,
 		ExeDir:  a.paths.ExeDir,
@@ -134,6 +138,9 @@ func (a *ConnectionAPI) SaveSettings(s config.AppSettings) (config.AppSettings, 
 	}
 	a.sessions.SetMode(oracle.SessionMode(saved.SessionMode))
 	a.sessions.SetKeepAlive(time.Duration(saved.KeepAliveSeconds) * time.Second)
+	if a.query != nil {
+		a.query.SetForUpdateLockMode(saved.ForUpdateLockMode)
+	}
 	return saved, nil
 }
 
@@ -380,10 +387,16 @@ func (a *ConnectionAPI) ReconnectTab(tabID string) (oracle.TabSessionInfo, error
 }
 
 func (a *ConnectionAPI) CommitTab(tabID string) (oracle.TabSessionInfo, error) {
+	if a.query != nil {
+		a.query.CloseTabCursors(tabID)
+	}
 	return a.sessions.CommitTab(tabID)
 }
 
 func (a *ConnectionAPI) RollbackTab(tabID string) (oracle.TabSessionInfo, error) {
+	if a.query != nil {
+		a.query.CloseTabCursors(tabID)
+	}
 	return a.sessions.RollbackTab(tabID)
 }
 

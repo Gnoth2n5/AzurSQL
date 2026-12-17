@@ -145,8 +145,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
           if ((rs?.rows?.length ?? 0) === 0) {
             toast.info(`Query returned 0 rows (${resp.totalElapsedMs} ms)`)
           } else {
+            const lockNote = rs.editable?.isForUpdate && resp.dirtyTx ? ' — locked for update' : ''
             toast.success(
-              `Returned ${rs.rows.length}${rs.hasMore ? '+' : ''} rows (${resp.totalElapsedMs} ms)`
+              `Returned ${rs.rows.length}${rs.hasMore ? '+' : ''} rows${lockNote} (${resp.totalElapsedMs} ms)`
             )
           }
         }

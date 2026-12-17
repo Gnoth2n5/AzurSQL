@@ -609,7 +609,7 @@ const activeGridRowCount = computed(() => {
         <div class="spacer"></div>
       </template>
       <span class="sb-sep">|</span>
-      <span class="mono">{{ store.appInfo?.version || '1.3.3' }}</span>
+      <span class="mono">{{ store.appInfo?.version || '1.3.5' }}</span>
     </footer>
 
     <LogonModal />
