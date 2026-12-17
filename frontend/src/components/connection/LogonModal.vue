@@ -3,6 +3,7 @@ import { reactive, ref, watch, computed } from 'vue'
 import { azurApi, type ConnectionProfile } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useToastStore } from '../../stores/toastStore'
+import appIcon from '../../assets/app-icon.png'
 
 const store = useConnectionStore()
 const toast = useToastStore()
@@ -141,7 +142,7 @@ async function handleConnect() {
   <div v-if="store.logonOpen" class="modal-backdrop" @mousedown.self="store.logonOpen = false">
     <div class="modal-box">
       <div class="modal-hdr">
-        <span>{{ form.id ? 'Edit & Connect Oracle Session' : 'Oracle Logon (AzurSQL)' }}</span>
+        <span class="hdr-title"><img :src="appIcon" alt="" class="hdr-icon" />{{ form.id ? 'Edit & Connect Oracle Session' : 'Oracle Logon (AzurSQL)' }}</span>
         <button @click="store.logonOpen = false">×</button>
       </div>
 
@@ -303,6 +304,18 @@ async function handleConnect() {
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border-color);
   font-weight: 600;
+}
+.hdr-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.hdr-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  display: block;
 }
 .modal-hdr button {
   height: 18px;

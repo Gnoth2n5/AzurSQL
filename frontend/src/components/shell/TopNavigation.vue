@@ -6,6 +6,7 @@ import { useTestStore } from '../../stores/testStore'
 import { useToolsStore } from '../../stores/toolsStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { formatShortcutBadge } from '../../utils/shortcuts'
+import appIcon from '../../assets/app-icon.png'
 
 defineProps<{
   isConnected: boolean
@@ -88,11 +89,7 @@ function setMode(m: 'multi' | 'dual' | 'single') {
     <!-- Tier 1: Dark Slate Teal Menu Bar (#1F3033) -->
     <div class="menu-bar">
       <div class="brand mono" title="AzurSQL Portable Oracle IDE">
-        <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-          <rect x="1.5" y="1.5" width="13" height="13" rx="2.5" fill="#11769C" />
-          <path d="M4 5.2h6.5M4 8h5.5M4 10.8h4.5" stroke="#FFFFFF" stroke-width="1.4" stroke-linecap="round" />
-          <path d="M11 7.5l-1.5 2.7h2L10.3 13" stroke="#8CC63E" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
+        <img :src="appIcon" alt="AzurSQL" class="brand-icon" />
         <span>AzurSQL</span>
       </div>
 
@@ -463,6 +460,13 @@ function setMode(m: 'multi' | 'dual' | 'single') {
   color: #FFFFFF;
   margin-right: 10px;
   white-space: nowrap;
+}
+.brand-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  display: block;
 }
 .menu-wrap {
   position: relative;

@@ -64,11 +64,11 @@ Lệnh: `go test -tags=oracle_integration -timeout 120s -race -count=1 -v ./inte
 - Kiểm tra kiến trúc tách GUI khỏi `internal/`: không có import `github.com/wailsapp/wails` trong `internal/{oracle,storage,crypto,config,sqlparse,services}` (`NO_WAILS_IN_CORE`) và không còn dialog trình duyệt native (`NO_NATIVE_DIALOGS`).
 
 ### 2.3 Frontend & Cross-Compile Release Packaging (`v1.4.0`)
-- `cd frontend && pnpm typecheck && pnpm build`: **PASS** (`vue-tsc --noEmit` 0 lỗi; Vite build 995 modules, `6.74s`).
+- `cd frontend && pnpm typecheck && pnpm build`: **PASS** (`vue-tsc --noEmit` 0 lỗi; Vite build 996 modules, `6.00s`).
 - `make package-win`: **PASS** (`CGO_ENABLED=0 GOOS=windows GOARCH=amd64`, `-tags desktop,production -ldflags="-H windowsgui -s -w"` + `rsrc_windows_amd64.syso`).
 - Thư mục phát hành: [AzurSQL-win64-portable/](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/AzurSQL-win64-portable)
-  - `AzurSQL.exe`: `39,261,184` bytes (`PE32+ executable for MS Windows 6.01 (GUI), x86-64, 9 sections`), nhúng Icon Azur Teal (`#11769C` / `#1F3033` / `#8CC63E`), Manifest `PerMonitorV2` High-DPI, Version Info `1.4.0.0`.
-  - `SHA256`: `08bbd3ab656ff6b0b05a33d783a4879fc063f5320f1c389cf64ed3faae89d775`
+  - `AzurSQL.exe`: `39,516,672` bytes (`PE32+ executable for MS Windows 6.01 (GUI), x86-64, 9 sections`), nhúng trực tiếp bộ icon mới từ [icon/AzurSQL.ico](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/icon/AzurSQL.ico) (6 độ phân giải `16..256px` qua resource ID `#3` cho cả Explorer & Wails Titlebar/Taskbar/Alt+Tab/Dialog, đồng bộ trong Menu Bar, Modal & Favicon), Manifest `PerMonitorV2` High-DPI, Version Info `1.4.0.0`.
+  - `SHA256`: `6789a6fae3ece916299cbef226e8019286536f057b9131c771d9c74664e71c40`
   - `README.txt`: hướng dẫn chạy portable (`888` bytes) và bảng phím tắt.
   - Không chứa sẵn `data/azursql.db` hay thông tin đăng nhập DB mẫu.
 

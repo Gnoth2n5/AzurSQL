@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useDialogStore } from '../../stores/dialogStore'
+import appIcon from '../../assets/app-icon.png'
 
 const dialog = useDialogStore()
 const inputRef = ref<HTMLInputElement | null>(null)
@@ -50,7 +51,7 @@ onUnmounted(() => {
   <div v-if="dialog.open" class="dlg-backdrop" @mousedown.self="dialog.cancel()">
     <div class="dlg-box" role="dialog" aria-modal="true" :aria-label="dialog.title">
       <div class="dlg-hdr">
-        <span class="dlg-title">{{ dialog.title }}</span>
+        <span class="dlg-title"><img :src="appIcon" alt="" class="dlg-hdr-icon" />{{ dialog.title }}</span>
         <button class="dlg-x" title="Close (Esc)" @click="dialog.cancel()">×</button>
       </div>
 
@@ -139,9 +140,19 @@ onUnmounted(() => {
   font-weight: 600;
 }
 .dlg-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.dlg-hdr-icon {
+  width: 14px;
+  height: 14px;
+  border-radius: 2px;
+  flex-shrink: 0;
+  display: block;
 }
 .dlg-x {
   height: 20px;

@@ -14,6 +14,7 @@ import {
   eventToShortcut,
   type ShortcutAction
 } from '../../utils/shortcuts'
+import appIcon from '../../assets/app-icon.png'
 
 type PrefCategory =
   | 'oracle'
@@ -167,7 +168,7 @@ function envColorReset() {
   <div v-if="connStore.settingsOpen" class="modal-bg" @click.self="connStore.settingsOpen = false">
     <div class="set-modal">
       <div class="modal-hdr">
-        <span>Preferences — AzurSQL</span>
+        <span class="hdr-title"><img :src="appIcon" alt="" class="hdr-icon" />Preferences — AzurSQL</span>
         <button @click="connStore.settingsOpen = false">×</button>
       </div>
 
@@ -633,6 +634,18 @@ function envColorReset() {
   color: var(--sb-text);
   border-bottom: 1px solid var(--sb-border);
   font-weight: 700;
+}
+.hdr-title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+.hdr-icon {
+  width: 16px;
+  height: 16px;
+  border-radius: 3px;
+  flex-shrink: 0;
+  display: block;
 }
 .modal-hdr button {
   background: transparent;
