@@ -1,0 +1,1057 @@
+//go:build oracle_integration
+
+package services_test
+
+import (
+	"context"
+	"encoding/base64"
+	"encoding/csv"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"azursql/internal/app"
+	"azursql/internal/config"
+	"azursql/internal/crypto"
+	"azursql/internal/oracle"
+	"azursql/internal/oracle/tns"
+	"azursql/internal/services"
+	"azursql/internal/storage"
+
+	"github.com/xuri/excelize/v2"
+)
+
+var testSeq atomic.Int64
+
+func uniqueSuffix() string {
+	n := testSeq.Add(1)
+	return fmt.Sprintf("%d_%d", time.Now().Unix()%100000, n)
+}
+
+func liveOracleConfig(t *testing.T) oracle.ConnConfig {
+	t.Helper()
+	host := strings.TrimSpace(os.Getenv("AZURSQL_ORACLE_HOST"))
+	if host == "" {
+		host = "127.0.0.1"
+	}
+	port := 1521
+	if pStr := strings.TrimSpace(os.Getenv("AZURSQL_ORACLE_PORT")); pStr != "" {
+		if p, err := strconv.Atoi(pStr); err == nil && p > 0 {
+			port = p
+		}
+	}
+	service := strings.TrimSpace(os.Getenv("AZURSQL_ORACLE_SERVICE"))
+	if service == "" {
+		service = "freepdb1"
+	}
+	user := strings.TrimSpace(os.Getenv("AZURSQL_ORACLE_USER"))
+	if user == "" {
+		user = "app"
+	}
+	pass := os.Getenv("AZURSQL_ORACLE_PASS")
+	if pass == "" {
+		pass = "app"
+	}
+	return oracle.ConnConfig{
+		ConnType:       "direct",
+		Host:           host,
+		Port:           port,
+		ServiceName:    service,
+		Username:       user,
+		Password:       pass,
+		ConnectAs:      "NORMAL",
+		TimeoutSeconds: 15,
+	}
+}
+
+func cleanupOracleObjects(t *testing.T, cfg oracle.ConnConfig, stmts ...string) {
+	t.Helper()
+	t.Cleanup(func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+		defer cancel()
+		sess, err := oracle.NewGoOraDriver().Open(ctx, cfg)
+		if err != nil {
+			t.Logf("cleanup open error: %v", err)
+			return
+		}
+		defer sess.Close()
+		for _, s := range stmts {
+			_, _ = sess.ExecContext(ctx, s)
+		}
+	})
+}
+
+func TestLiveOracle_G01_DirectAndTNSConnection(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	drv := oracle.NewGoOraDriver()
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	// 1. Direct connection + SID + UTF-8 Vietnamese
+	sess, err := drv.Open(ctx, cfg)
+	if err != nil {
+		t.Fatalf("Direct Open failed: %v", err)
+	}
+	sid, err := sess.SessionID(ctx)
+	if err != nil || sid == "" {
+		_ = sess.Close()
+		t.Fatalf("SessionID failed: sid=%q err=%v", sid, err)
+	}
+	var utfVal string
+	rows, err := sess.QueryContext(ctx, `SELECT 'Tiếng Việt ₫100' FROM DUAL`)
+	if err != nil {
+		_ = sess.Close()
+		t.Fatalf("UTF-8 query failed: %v", err)
+	}
+	if !rows.Next() || rows.Scan(&utfVal) != nil {
+		_ = rows.Close()
+		_ = sess.Close()
+		t.Fatalf("UTF-8 scan failed")
+	}
+	_ = rows.Close()
+	_ = sess.Close()
+	if utfVal != "Tiếng Việt ₫100" {
+		t.Fatalf("unexpected UTF-8 value: got %q", utfVal)
+	}
+
+	// 2. TNS descriptor parse + Open
+	tmpDir := t.TempDir()
+	tnsPath := filepath.Join(tmpDir, "tnsnames.ora")
+	tnsBody := fmt.Sprintf(
+		"DEV_ORACLE_LOCAL = (DESCRIPTION=(ADDRESS=(PROTOCOL=TCP)(HOST=%s)(PORT=%d))(CONNECT_DATA=(SERVICE_NAME=%s)))\n",
+		cfg.Host, cfg.Port, cfg.ServiceName,
+	)
+	if err := os.WriteFile(tnsPath, []byte(tnsBody), 0o600); err != nil {
+		t.Fatalf("write tnsnames.ora: %v", err)
+	}
+	entries, err := tns.ParseFile(tnsPath)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("tns.ParseFile failed: len=%d err=%v", len(entries), err)
+	}
+	tnsCfg := cfg
+	tnsCfg.ConnType = "tns"
+	tnsCfg.TNSAlias = entries[0].Alias
+	tnsCfg.TNSDescriptor = entries[0].RawDescriptor
+
+	tnsSess, err := drv.Open(ctx, tnsCfg)
+	if err != nil {
+		t.Fatalf("TNS Open failed: %v", err)
+	}
+	if err := tnsSess.Ping(ctx); err != nil {
+		_ = tnsSess.Close()
+		t.Fatalf("TNS Ping failed: %v", err)
+	}
+	tnsSID, err := tnsSess.SessionID(ctx)
+	_ = tnsSess.Close()
+	if err != nil || tnsSID == "" {
+		t.Fatalf("TNS SessionID failed: sid=%q err=%v", tnsSID, err)
+	}
+
+	// 3. Full G01 Stack: storage + crypto + SessionManager + ConnectionAPI
+	dbPath := filepath.Join(tmpDir, "azur.db")
+	db, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatalf("storage.Open: %v", err)
+	}
+	defer db.Close()
+
+	prot, err := crypto.NewProtector(tmpDir)
+	if err != nil {
+		t.Fatalf("crypto.NewProtector: %v", err)
+	}
+	repo := storage.NewConnectionRepo(db, prot)
+	sm := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+	defer sm.Stop()
+
+	connAPI := app.NewConnectionAPI(config.Paths{DataDir: tmpDir, DBPath: dbPath, ExeDir: tmpDir}, repo, drv, sm)
+
+	saved, err := connAPI.SaveConnection(storage.ConnectionProfile{
+		Name:         "Local Dev Oracle",
+		EnvTag:       "DEV",
+		ConnType:     "direct",
+		Host:         cfg.Host,
+		Port:         cfg.Port,
+		ServiceName:  cfg.ServiceName,
+		Username:     cfg.Username,
+		Password:     cfg.Password,
+		SavePassword: true,
+		ConnectAs:    "NORMAL",
+	})
+	if err != nil {
+		t.Fatalf("SaveConnection: %v", err)
+	}
+	if saved.Password != "" || !saved.HasPassword {
+		t.Fatalf("expected redacted Password in SaveConnection response, got hasPwd=%v len=%d", saved.HasPassword, len(saved.Password))
+	}
+
+	testRes := connAPI.TestConnection(saved, "")
+	if !testRes.OK || testRes.SID == "" {
+		t.Fatalf("TestConnection failed: %+v", testRes)
+	}
+
+	tabInfo, err := connAPI.ConnectTab("sql-tab-1", saved, "")
+	if err != nil {
+		t.Fatalf("ConnectTab failed: %v", err)
+	}
+	if tabInfo.Status != oracle.StatusConnected || tabInfo.SID == "" {
+		t.Fatalf("unexpected TabSessionInfo: %+v", tabInfo)
+	}
+	list := connAPI.ListTabSessions()
+	if len(list) != 1 || list[0].TabID != "sql-tab-1" {
+		t.Fatalf("ListTabSessions unexpected: %+v", list)
+	}
+	if err := connAPI.DisconnectTab("sql-tab-1"); err != nil {
+		t.Fatalf("DisconnectTab failed: %v", err)
+	}
+	if len(connAPI.ListTabSessions()) != 0 {
+		t.Fatalf("expected 0 sessions after DisconnectTab")
+	}
+}
+
+func TestLiveOracle_G01_SessionModesAndPinning(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	drv := oracle.NewGoOraDriver()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	// ModeMulti: distinct SIDs per tab
+	smMulti := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+	smMulti.SetMode(oracle.ModeMulti)
+	defer smMulti.Stop()
+
+	a, err := smMulti.ConnectTab(ctx, "tab-a", 1, "Dev1", "DEV", cfg)
+	if err != nil {
+		t.Fatalf("Multi connect tab-a: %v", err)
+	}
+	b, err := smMulti.ConnectTab(ctx, "tab-b", 1, "Dev1", "DEV", cfg)
+	if err != nil {
+		t.Fatalf("Multi connect tab-b: %v", err)
+	}
+	if a.SID == b.SID {
+		t.Fatalf("ModeMulti expected distinct SIDs, got both %q", a.SID)
+	}
+
+	// SwitchTabConnection (pin tab-a to profile 2)
+	pinned, err := smMulti.SwitchTabConnection(ctx, "tab-a", 2, "DevPinned", "QAS", cfg)
+	if err != nil {
+		t.Fatalf("SwitchTabConnection failed: %v", err)
+	}
+	if pinned.ProfileID != 2 || pinned.ProfileName != "DevPinned" || pinned.SID == "" {
+		t.Fatalf("SwitchTabConnection unexpected info: %+v", pinned)
+	}
+	smMulti.Stop()
+
+	// ModeDual: work tabs share SID, __browser__ gets distinct SID
+	smDual := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+	smDual.SetMode(oracle.ModeDual)
+	defer smDual.Stop()
+
+	t1, err := smDual.ConnectTab(ctx, "tab-1", 1, "Dev1", "DEV", cfg)
+	if err != nil {
+		t.Fatalf("Dual connect tab-1: %v", err)
+	}
+	t2, err := smDual.ConnectTab(ctx, "tab-2", 1, "Dev1", "DEV", cfg)
+	if err != nil {
+		t.Fatalf("Dual connect tab-2: %v", err)
+	}
+	br, err := smDual.ConnectTab(ctx, "__browser__", 1, "Dev1", "DEV", cfg)
+	if err != nil {
+		t.Fatalf("Dual connect __browser__: %v", err)
+	}
+	if t1.SID != t2.SID {
+		t.Fatalf("ModeDual expected shared work SID, got %s vs %s", t1.SID, t2.SID)
+	}
+	if br.SID == t1.SID {
+		t.Fatalf("ModeDual expected __browser__ distinct SID, got same %s", br.SID)
+	}
+	smDual.Stop()
+
+	// ModeSingle: all tabs + __browser__ share one SID
+	smSingle := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+	smSingle.SetMode(oracle.ModeSingle)
+	defer smSingle.Stop()
+
+	s1, err := smSingle.ConnectTab(ctx, "tab-x", 1, "Dev1", "DEV", cfg)
+	if err != nil {
+		t.Fatalf("Single connect tab-x: %v", err)
+	}
+	s2, err := smSingle.ConnectTab(ctx, "tab-y", 1, "Dev1", "DEV", cfg)
+	if err != nil {
+		t.Fatalf("Single connect tab-y: %v", err)
+	}
+	if s1.SID != s2.SID {
+		t.Fatalf("ModeSingle expected shared SID, got %s vs %s", s1.SID, s2.SID)
+	}
+}
+
+func TestLiveOracle_G01_TxIsolationCommitRollbackReconnect(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	tbl := "AZUR_TEST_TX_" + uniqueSuffix()
+	cleanupOracleObjects(t, cfg, fmt.Sprintf("DROP TABLE %s PURGE", tbl))
+
+	drv := oracle.NewGoOraDriver()
+	sm := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	if _, err := sm.ConnectTab(ctx, "writer", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect writer: %v", err)
+	}
+	if _, err := sm.ConnectTab(ctx, "reader", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect reader: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+
+	// Create table
+	ddlRes, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "writer",
+		SQL:   fmt.Sprintf("CREATE TABLE %s (id NUMBER PRIMARY KEY, val VARCHAR2(100))", tbl),
+	})
+	if err != nil || ddlRes.Results[0].Error != "" {
+		t.Fatalf("CREATE TABLE failed: err=%v rsErr=%v", err, ddlRes.Results)
+	}
+
+	countRows := func(tab string) int64 {
+		res, err := qs.Execute(ctx, services.ExecuteRequest{
+			TabID: tab,
+			SQL:   fmt.Sprintf("SELECT COUNT(*) FROM %s", tbl),
+		})
+		if err != nil || res.Results[0].Error != "" {
+			t.Fatalf("countRows(%s) failed: err=%v rs=%+v", tab, err, res.Results)
+		}
+		n, err := strconv.ParseInt(res.Results[0].Rows[0][0].Text, 10, 64)
+		if err != nil {
+			t.Fatalf("parse count %q: %v", res.Results[0].Rows[0][0].Text, err)
+		}
+		return n
+	}
+
+	// Uncommitted INSERT on writer -> DirtyTx=true, visible on writer, invisible on reader
+	insRes, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "writer",
+		SQL:   fmt.Sprintf("INSERT INTO %s VALUES (1, 'uncommitted')", tbl),
+	})
+	if err != nil || insRes.Results[0].Error != "" || !insRes.DirtyTx {
+		t.Fatalf("INSERT failed: err=%v res=%+v", err, insRes)
+	}
+	if c := countRows("writer"); c != 1 {
+		t.Fatalf("writer expected 1 row before rollback, got %d", c)
+	}
+	if c := countRows("reader"); c != 0 {
+		t.Fatalf("reader expected 0 rows before commit, got %d", c)
+	}
+
+	// RollbackTab -> clears DirtyTx and removes row on writer
+	rbInfo, err := sm.RollbackTab("writer")
+	if err != nil || rbInfo.DirtyTx {
+		t.Fatalf("RollbackTab failed: err=%v info=%+v", err, rbInfo)
+	}
+	if c := countRows("writer"); c != 0 {
+		t.Fatalf("writer expected 0 rows after rollback, got %d", c)
+	}
+
+	// Re-insert + CommitTab -> reader sees 1 row
+	insRes2, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "writer",
+		SQL:   fmt.Sprintf("INSERT INTO %s VALUES (2, 'committed')", tbl),
+	})
+	if err != nil || insRes2.Results[0].Error != "" || !insRes2.DirtyTx {
+		t.Fatalf("second INSERT failed: err=%v res=%+v", err, insRes2)
+	}
+	cmInfo, err := sm.CommitTab("writer")
+	if err != nil || cmInfo.DirtyTx {
+		t.Fatalf("CommitTab failed: err=%v info=%+v", err, cmInfo)
+	}
+	if c := countRows("reader"); c != 1 {
+		t.Fatalf("reader expected 1 row after commit, got %d", c)
+	}
+
+	// ReconnectTab
+	reInfo, err := sm.ReconnectTab(ctx, "writer")
+	if err != nil || reInfo.Status != oracle.StatusConnected || reInfo.SID == "" {
+		t.Fatalf("ReconnectTab failed: err=%v info=%+v", err, reInfo)
+	}
+	if c := countRows("writer"); c != 1 {
+		t.Fatalf("writer expected 1 row after reconnect, got %d", c)
+	}
+}
+
+func TestLiveOracle_G01_KeepAliveAndCancelQuery(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	drv := oracle.NewGoOraDriver()
+	sm := oracle.NewSessionManager(drv, oracle.NoopEmitter{})
+	sm.SetKeepAlive(500 * time.Millisecond)
+	sm.Start()
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+	defer cancel()
+
+	if _, err := sm.ConnectTab(ctx, "tab-cancel", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect tab-cancel: %v", err)
+	}
+
+	// Let keep-alive tick twice while idle
+	time.Sleep(1300 * time.Millisecond)
+
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	pingRes, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-cancel",
+		SQL:   "SELECT 1 FROM DUAL",
+	})
+	if err != nil || pingRes.Results[0].Error != "" {
+		t.Fatalf("post-keepalive query failed: err=%v res=%+v", err, pingRes)
+	}
+
+	// Cancel a long-running query mid-flight (Cartesian join avoids ORA-30009 memory limit)
+	doneCh := make(chan services.ExecuteBatchResponse, 1)
+	errCh := make(chan error, 1)
+	go func() {
+		r, e := qs.Execute(context.Background(), services.ExecuteRequest{
+			TabID: "tab-cancel",
+			SQL:   "SELECT COUNT(*) FROM (SELECT LEVEL n FROM DUAL CONNECT BY LEVEL <= 15000) a, (SELECT LEVEL m FROM DUAL CONNECT BY LEVEL <= 15000) b",
+		})
+		if e != nil {
+			errCh <- e
+			return
+		}
+		doneCh <- r
+	}()
+
+	time.Sleep(250 * time.Millisecond)
+	qs.CancelTab("tab-cancel")
+
+	select {
+	case e := <-errCh:
+		t.Fatalf("Execute returned unexpected top-level error instead of statement result: %v", e)
+	case r := <-doneCh:
+		if len(r.Results) == 0 || r.Results[0].Error == "" {
+			t.Fatalf("expected ORA-01013/cancel error on canceled query, got %+v", r)
+		}
+		errMsg := r.Results[0].Error
+		if !strings.Contains(errMsg, "ORA-01013") && !strings.Contains(strings.ToLower(errMsg), "cancel") {
+			t.Fatalf("expected true cancellation error (ORA-01013/cancel), got %q", errMsg)
+		}
+		t.Logf("canceled cleanly with error: %s", errMsg)
+	case <-time.After(8 * time.Second):
+		t.Fatalf("CancelTab did not abort running query within 8s")
+	}
+
+	// Session must remain usable after cancel
+	afterRes, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "tab-cancel",
+		SQL:   "SELECT 42 FROM DUAL",
+	})
+	if err != nil || afterRes.Results[0].Error != "" || afterRes.Results[0].Rows[0][0].Text != "42" {
+		t.Fatalf("session unusable after cancel: err=%v res=%+v", err, afterRes)
+	}
+}
+
+func createAndSeedDataTable(t *testing.T, qs *services.QueryService, sm *oracle.SessionManager, tabID, tbl string) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	ddl := fmt.Sprintf(`
+CREATE TABLE %s (
+  ID         NUMBER PRIMARY KEY,
+  NAME       VARCHAR2(200),
+  NOTE       CLOB,
+  BIN_DATA   BLOB,
+  CREATED_AT DATE,
+  AMOUNT     NUMBER(12,2) DEFAULT 0 CHECK (AMOUNT >= 0)
+)`, tbl)
+	r, err := qs.Execute(ctx, services.ExecuteRequest{TabID: tabID, SQL: ddl})
+	if err != nil || r.Results[0].Error != "" {
+		t.Fatalf("create data table %s failed: err=%v res=%+v", tbl, err, r.Results)
+	}
+
+	seedPLSQL := fmt.Sprintf(`
+BEGIN
+  FOR i IN 1 .. 25 LOOP
+    INSERT INTO %s (ID, NAME, NOTE, BIN_DATA, CREATED_AT, AMOUNT)
+    VALUES (
+      i,
+      'Dòng tiếng Việt số ' || i,
+      CASE WHEN i = 2 THEN NULL ELSE RPAD('CLOB_VN_' || i || '_', 320, 'X') END,
+      HEXTORAW('DEADBEEF0102'),
+      TO_DATE('2026-12-17 10:20:30', 'YYYY-MM-DD HH24:MI:SS'),
+      i * 10.5
+    );
+  END LOOP;
+  COMMIT;
+END;`, tbl)
+	sr, err := qs.Execute(ctx, services.ExecuteRequest{TabID: tabID, SQL: seedPLSQL})
+	if err != nil || sr.Results[0].Error != "" {
+		t.Fatalf("seed data table failed: err=%v res=%+v", err, sr.Results)
+	}
+	if sr.DirtyTx {
+		if _, err := sm.CommitTab(tabID); err != nil {
+			t.Fatalf("CommitTab after seed: %v", err)
+		}
+	}
+}
+
+func TestLiveOracle_G02_BatchParseTypesAndPagination(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	tbl := "AZUR_TEST_DATA_" + uniqueSuffix()
+	cleanupOracleObjects(t, cfg, fmt.Sprintf("DROP TABLE %s PURGE", tbl))
+
+	sm := oracle.NewSessionManager(oracle.NewGoOraDriver(), oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := sm.ConnectTab(ctx, "qtab", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect qtab: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	createAndSeedDataTable(t, qs, sm, "qtab", tbl)
+
+	// 1. AutoSelect (F8 statement-at-cursor)
+	multiBuf := "SELECT 111 FROM DUAL;\nSELECT 222 FROM DUAL;\nSELECT 333 FROM DUAL;"
+	autoRes, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID:      "qtab",
+		SQL:        multiBuf,
+		AutoSelect: true,
+		CursorLine: 2,
+		CursorCol:  5,
+	})
+	if err != nil || len(autoRes.Results) != 1 || autoRes.Results[0].Error != "" {
+		t.Fatalf("AutoSelect failed: err=%v res=%+v", err, autoRes)
+	}
+	if autoRes.Results[0].Rows[0][0].Text != "222" {
+		t.Fatalf("AutoSelect expected 222, got %q", autoRes.Results[0].Rows[0][0].Text)
+	}
+
+	// 2. Lazy streaming pagination + Oracle column types inspection
+	page1, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID:    "qtab",
+		SQL:      fmt.Sprintf("SELECT id, name, note, bin_data, created_at, amount FROM %s ORDER BY id", tbl),
+		PageSize: 7,
+	})
+	if err != nil || len(page1.Results) != 1 || page1.Results[0].Error != "" {
+		t.Fatalf("Page 1 query failed: err=%v res=%+v", err, page1)
+	}
+	rs := page1.Results[0]
+	if len(rs.Rows) != 7 || !rs.HasMore || rs.TotalFetched != 7 {
+		t.Fatalf("unexpected page1 metadata: len=%d hasMore=%v total=%d", len(rs.Rows), rs.HasMore, rs.TotalFetched)
+	}
+
+	// Validate row 1 cell formatting: ID, UTF-8 NAME, CLOB NOTE, BLOB BIN_DATA, DATE CREATED_AT, NUMBER AMOUNT
+	r0 := rs.Rows[0]
+	if r0[0].Text != "1" {
+		t.Fatalf("expected ID=1, got %+v", r0[0])
+	}
+	if r0[1].Text != "Dòng tiếng Việt số 1" {
+		t.Fatalf("expected UTF-8 name, got %+v", r0[1])
+	}
+	if !r0[2].IsLOB || len(r0[2].Text) < 300 {
+		t.Fatalf("expected CLOB IsLOB=true len>=300, got isLob=%v len=%d text=%q", r0[2].IsLOB, len(r0[2].Text), r0[2].Text)
+	}
+	if !r0[3].IsBinary || !r0[3].IsLOB || r0[3].ByteLen != 6 {
+		t.Fatalf("expected BLOB IsBinary=true ByteLen=6, got %+v (colMeta=%+v)", r0[3], rs.Columns[3])
+	}
+	rawBytes, err := base64.StdEncoding.DecodeString(r0[3].RawBase64)
+	if err != nil || fmt.Sprintf("%X", rawBytes) != "DEADBEEF0102" {
+		t.Fatalf("expected BLOB DEADBEEF0102, got %X err=%v", rawBytes, err)
+	}
+	if r0[4].Text != "2026-12-17 10:20:30" {
+		t.Fatalf("expected DATE 2026-12-17 10:20:30, got %+v", r0[4])
+	}
+	if r0[5].Text != "10.5" && r0[5].Text != "10.50" {
+		t.Fatalf("expected AMOUNT ~10.5, got %+v", r0[5])
+	}
+	// Row 2 has NULL NOTE
+	if !rs.Rows[1][2].IsNull {
+		t.Fatalf("expected row 2 NOTE IsNull=true, got %+v", rs.Rows[1][2])
+	}
+
+	// FetchNextPage(7) -> total 14, still HasMore
+	page2, err := qs.FetchNextPage(rs.ResultID, 7)
+	if err != nil {
+		t.Fatalf("FetchNextPage failed: %v", err)
+	}
+	if len(page2.Rows) != 7 || !page2.HasMore || page2.TotalFetched != 14 {
+		t.Fatalf("unexpected page2: len=%d hasMore=%v total=%d", len(page2.Rows), page2.HasMore, page2.TotalFetched)
+	}
+
+	// FetchAll -> remaining 11 rows, total 25, HasMore=false
+	rest, err := qs.FetchAll(ctx, rs.ResultID, 1000)
+	if err != nil {
+		t.Fatalf("FetchAll failed: %v", err)
+	}
+	if len(rest.Rows) != 11 || rest.HasMore || rest.TotalFetched != 25 {
+		t.Fatalf("unexpected FetchAll: len=%d hasMore=%v total=%d", len(rest.Rows), rest.HasMore, rest.TotalFetched)
+	}
+
+	// 3. Multi-statement batch where an earlier SELECT has > PageSize rows followed by another SELECT and DML
+	batchSQL := fmt.Sprintf(`
+SELECT id FROM %s ORDER BY id;
+INSERT INTO %s (ID, NAME, AMOUNT) VALUES (100, 'Batch Row', 55.5);
+SELECT id, name FROM %s WHERE id = 100;
+COMMIT;
+`, tbl, tbl, tbl)
+	batchRes, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID:    "qtab",
+		SQL:      batchSQL,
+		PageSize: 5,
+	})
+	if err != nil {
+		t.Fatalf("multi-statement batch failed: %v", err)
+	}
+	if len(batchRes.Results) != 4 {
+		t.Fatalf("expected 4 results in batch, got %d: %+v", len(batchRes.Results), batchRes.Results)
+	}
+	for i, r := range batchRes.Results {
+		if r.Error != "" {
+			t.Fatalf("batch statement #%d failed (%s): %s", i, r.Statement, r.Error)
+		}
+	}
+	if len(batchRes.Results[2].Rows) != 1 || batchRes.Results[2].Rows[0][1].Text != "Batch Row" {
+		t.Fatalf("expected inserted Batch Row in statement #3, got %+v", batchRes.Results[2].Rows)
+	}
+	if batchRes.DirtyTx {
+		t.Fatalf("expected DirtyTx=false after trailing COMMIT in batch")
+	}
+	if batchRes.Results[0].HasMore {
+		p2, p2Err := qs.FetchNextPage(batchRes.Results[0].ResultID, 5)
+		if p2Err != nil || len(p2.Rows) != 5 {
+			t.Fatalf("FetchNextPage on batch result #1 failed: err=%v p2=%+v", p2Err, p2)
+		}
+	}
+}
+
+func TestLiveOracle_G02_InlineEditingRealRowID(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	tbl := "AZUR_TEST_EDIT_" + uniqueSuffix()
+	cleanupOracleObjects(t, cfg, fmt.Sprintf("DROP TABLE %s PURGE", tbl))
+
+	sm := oracle.NewSessionManager(oracle.NewGoOraDriver(), oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := sm.ConnectTab(ctx, "editor", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect editor: %v", err)
+	}
+	if _, err := sm.ConnectTab(ctx, "observer", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect observer: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	createAndSeedDataTable(t, qs, sm, "editor", tbl)
+
+	// Fetch editable query with ROWID
+	selRes, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID:    "editor",
+		SQL:      fmt.Sprintf("SELECT t.*, t.rowid FROM %s t ORDER BY t.id", tbl),
+		PageSize: 50,
+	})
+	if err != nil || selRes.Results[0].Error != "" {
+		t.Fatalf("editable select failed: err=%v res=%+v", err, selRes.Results)
+	}
+	rs := selRes.Results[0]
+	if rs.Editable == nil {
+		t.Fatalf("expected rs.Editable != nil, got nil")
+	}
+	if rs.Editable.TableName != strings.ToUpper(tbl) {
+		t.Fatalf("expected Editable.TableName=%s, got %s", strings.ToUpper(tbl), rs.Editable.TableName)
+	}
+	if rs.RowIDColIndex < 0 || !rs.Columns[rs.RowIDColIndex].IsRowID {
+		t.Fatalf("expected valid RowIDColIndex, got %d (cols=%+v)", rs.RowIDColIndex, rs.Columns)
+	}
+	rid0 := rs.Rows[0][rs.RowIDColIndex].Text
+	rid1 := rs.Rows[1][rs.RowIDColIndex].Text
+	if rid0 == "" || rid1 == "" {
+		t.Fatalf("expected non-empty ROWIDs, got %q / %q", rid0, rid1)
+	}
+	t.Logf("scanned Oracle ROWIDs: row0=%s row1=%s", rid0, rid1)
+
+	editReq := services.InlineEditRequest{
+		Owner:     rs.Editable.Owner,
+		TableName: rs.Editable.TableName,
+		Updates: []services.RowUpdate{
+			{
+				RowID:  rid0,
+				Values: map[string]string{"NAME": "Đã sửa UTF-8"},
+				Nulls:  map[string]bool{"NOTE": true},
+			},
+		},
+		Inserts: []services.RowInsert{
+			{
+				Values: map[string]string{"ID": "999", "NAME": "Row Mới", "AMOUNT": "123.45"},
+			},
+		},
+		Deletes: []string{rid1},
+	}
+
+	// 1. ApplyInlineEdits + Rollback
+	editOut, err := qs.ApplyInlineEdits(ctx, "editor", editReq)
+	if err != nil {
+		t.Fatalf("ApplyInlineEdits failed: %v", err)
+	}
+	if !editOut.DirtyTx || editOut.Updated != 1 || editOut.Inserted != 1 || editOut.Deleted != 1 {
+		t.Fatalf("unexpected InlineEditResult: %+v", editOut)
+	}
+
+	// Writer sees edited state; observer does not
+	obsCheck, _ := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "observer",
+		SQL:   fmt.Sprintf("SELECT COUNT(*) FROM %s WHERE ID IN (2, 999)", tbl),
+	})
+	if obsCheck.Results[0].Rows[0][0].Text != "1" { // ID=2 exists, 999 does not
+		t.Fatalf("observer saw uncommitted edits! count=%s", obsCheck.Results[0].Rows[0][0].Text)
+	}
+
+	if _, err := sm.RollbackTab("editor"); err != nil {
+		t.Fatalf("RollbackTab failed: %v", err)
+	}
+	afterRB, _ := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "editor",
+		SQL:   fmt.Sprintf("SELECT name FROM %s WHERE id = 1", tbl),
+	})
+	if afterRB.Results[0].Rows[0][0].Text != "Dòng tiếng Việt số 1" {
+		t.Fatalf("expected rollback to restore ID=1 name, got %q", afterRB.Results[0].Rows[0][0].Text)
+	}
+
+	// 2. Re-apply + Commit -> persisted to observer
+	editOut2, err := qs.ApplyInlineEdits(ctx, "editor", editReq)
+	if err != nil || !editOut2.DirtyTx {
+		t.Fatalf("re-ApplyInlineEdits failed: err=%v out=%+v", err, editOut2)
+	}
+	cm, err := sm.CommitTab("editor")
+	if err != nil || cm.DirtyTx {
+		t.Fatalf("CommitTab after edits failed: err=%v info=%+v", err, cm)
+	}
+
+	verifyObs, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "observer",
+		SQL:   fmt.Sprintf("SELECT id, name, CASE WHEN note IS NULL THEN 'IS_NULL' ELSE 'NOT_NULL' END FROM %s WHERE id IN (1, 2, 999) ORDER BY id", tbl),
+	})
+	if err != nil || verifyObs.Results[0].Error != "" {
+		t.Fatalf("observer verify query failed: err=%v res=%+v", err, verifyObs.Results)
+	}
+	rows := verifyObs.Results[0].Rows
+	if len(rows) != 2 {
+		t.Fatalf("expected 2 rows (1 & 999, with 2 deleted), got %d: %+v", len(rows), rows)
+	}
+	if rows[0][0].Text != "1" || rows[0][1].Text != "Đã sửa UTF-8" || rows[0][2].Text != "IS_NULL" {
+		t.Fatalf("unexpected row 1 after commit: %+v", rows[0])
+	}
+	if rows[1][0].Text != "999" || rows[1][1].Text != "Row Mới" {
+		t.Fatalf("unexpected row 999 after commit: %+v", rows[1])
+	}
+}
+
+func TestLiveOracle_G02_ExportStreamingXlsxCsvSql(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	tbl := "AZUR_TEST_EXP_" + uniqueSuffix()
+	cleanupOracleObjects(t, cfg, fmt.Sprintf("DROP TABLE %s PURGE", tbl))
+
+	sm := oracle.NewSessionManager(oracle.NewGoOraDriver(), oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	if _, err := sm.ConnectTab(ctx, "exptab", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect exptab: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	createAndSeedDataTable(t, qs, sm, "exptab", tbl)
+
+	tmpDir := t.TempDir()
+	querySQL := fmt.Sprintf("SELECT id, name, amount, created_at FROM %s ORDER BY id", tbl)
+
+	runOpenPage5 := func() services.QueryResultSet {
+		res, err := qs.Execute(ctx, services.ExecuteRequest{TabID: "exptab", SQL: querySQL, PageSize: 5})
+		if err != nil || res.Results[0].Error != "" || !res.Results[0].HasMore {
+			t.Fatalf("open page5 query failed: err=%v res=%+v", err, res.Results)
+		}
+		return res.Results[0]
+	}
+
+	// 1. XLSX streaming export
+	rsX := runOpenPage5()
+	xlsxPath := filepath.Join(tmpDir, "export.xlsx")
+	sumX, err := qs.ExportResult(ctx, services.ExportRequest{
+		FilePath:  xlsxPath,
+		Format:    "xlsx",
+		ResultID:  rsX.ResultID,
+		StreamAll: true,
+		Columns:   rsX.Columns,
+		Rows:      rsX.Rows,
+	})
+	if err != nil || sumX.RowCount != 25 {
+		t.Fatalf("XLSX export failed: err=%v sum=%+v", err, sumX)
+	}
+	xf, err := excelize.OpenFile(xlsxPath)
+	if err != nil {
+		t.Fatalf("excelize.OpenFile failed: %v", err)
+	}
+	xRows, err := xf.GetRows(xf.GetSheetName(0))
+	_ = xf.Close()
+	if err != nil || len(xRows) != 26 || xRows[1][1] != "Dòng tiếng Việt số 1" || xRows[25][0] != "25" {
+		t.Fatalf("unexpected XLSX content: err=%v rows=%d first=%+v", err, len(xRows), xRows)
+	}
+
+	// 2. CSV streaming export (UTF-8 BOM)
+	rsC := runOpenPage5()
+	csvPath := filepath.Join(tmpDir, "export.csv")
+	sumC, err := qs.ExportResult(ctx, services.ExportRequest{
+		FilePath:  csvPath,
+		Format:    "csv",
+		ResultID:  rsC.ResultID,
+		StreamAll: true,
+		Columns:   rsC.Columns,
+		Rows:      rsC.Rows,
+	})
+	if err != nil || sumC.RowCount != 25 {
+		t.Fatalf("CSV export failed: err=%v sum=%+v", err, sumC)
+	}
+	csvRaw, err := os.ReadFile(csvPath)
+	if err != nil || len(csvRaw) < 3 || csvRaw[0] != 0xEF || csvRaw[1] != 0xBB || csvRaw[2] != 0xBF {
+		t.Fatalf("expected UTF-8 BOM in CSV, err=%v", err)
+	}
+	csvRecs, err := csv.NewReader(strings.NewReader(string(csvRaw[3:]))).ReadAll()
+	if err != nil || len(csvRecs) != 26 || csvRecs[1][1] != "Dòng tiếng Việt số 1" {
+		t.Fatalf("unexpected CSV records: err=%v len=%d", err, len(csvRecs))
+	}
+
+	// 3. SQL INSERT streaming export
+	rsS := runOpenPage5()
+	sqlPath := filepath.Join(tmpDir, "export.sql")
+	sumS, err := qs.ExportResult(ctx, services.ExportRequest{
+		FilePath:  sqlPath,
+		Format:    "sql",
+		TableName: tbl,
+		ResultID:  rsS.ResultID,
+		StreamAll: true,
+		Columns:   rsS.Columns,
+		Rows:      rsS.Rows,
+	})
+	if err != nil || sumS.RowCount != 25 {
+		t.Fatalf("SQL export failed: err=%v sum=%+v", err, sumS)
+	}
+	sqlBytes, err := os.ReadFile(sqlPath)
+	if err != nil {
+		t.Fatalf("read exported sql: %v", err)
+	}
+	sqlText := string(sqlBytes)
+	if strings.Count(sqlText, "INSERT INTO "+tbl) != 25 || !strings.Contains(sqlText, "TO_DATE('2026-12-17 10:20:30'") || !strings.HasSuffix(sqlText, "COMMIT;\n") {
+		t.Fatalf("unexpected exported SQL script:\n%s", sqlText)
+	}
+}
+
+func TestLiveOracle_G02_ObjectBrowserFullLifecycle(t *testing.T) {
+	cfg := liveOracleConfig(t)
+	suf := uniqueSuffix()
+	tbl := "AZUR_TEST_OBJ_" + suf
+	idx := "AZUR_TEST_IDX_" + suf
+	vw := "AZUR_TEST_VW_" + suf
+	proc := "AZUR_TEST_PROC_" + suf
+	trg := "AZUR_TEST_TRG_" + suf
+
+	cleanupOracleObjects(t, cfg,
+		fmt.Sprintf("DROP TRIGGER %s", trg),
+		fmt.Sprintf("DROP PROCEDURE %s", proc),
+		fmt.Sprintf("DROP VIEW %s", vw),
+		fmt.Sprintf("DROP TABLE %s PURGE", tbl),
+	)
+
+	sm := oracle.NewSessionManager(oracle.NewGoOraDriver(), oracle.NoopEmitter{})
+	sm.SetMode(oracle.ModeMulti)
+	defer sm.Stop()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 40*time.Second)
+	defer cancel()
+	if _, err := sm.ConnectTab(ctx, "__browser__", 1, "Dev", "DEV", cfg); err != nil {
+		t.Fatalf("connect __browser__: %v", err)
+	}
+	qs := services.NewQueryService(sm, oracle.NoopEmitter{})
+	bs := services.NewBrowserService(sm)
+
+	ddls := []string{
+		fmt.Sprintf(`CREATE TABLE %s (
+  ID         NUMBER PRIMARY KEY,
+  CODE       VARCHAR2(40) NOT NULL,
+  AMT        NUMBER(10,2) DEFAULT 99.5,
+  CONSTRAINT AZUR_TEST_CHK_%s CHECK (AMT >= 0)
+)`, tbl, suf),
+		fmt.Sprintf(`CREATE INDEX %s ON %s (CODE)`, idx, tbl),
+		fmt.Sprintf(`CREATE VIEW %s AS SELECT ID, CODE, AMT FROM %s`, vw, tbl),
+		fmt.Sprintf(`CREATE PROCEDURE %s AS
+  v_cnt NUMBER;
+BEGIN
+  SELECT COUNT(*) INTO v_cnt FROM %s;
+END;`, proc, tbl),
+		fmt.Sprintf(`CREATE TRIGGER %s
+BEFORE INSERT ON %s
+FOR EACH ROW
+BEGIN
+  IF :NEW.AMT IS NULL THEN
+    :NEW.AMT := 0;
+  END IF;
+END;`, trg, tbl),
+	}
+
+	for _, d := range ddls {
+		r, err := qs.Execute(ctx, services.ExecuteRequest{TabID: "__browser__", SQL: d})
+		if err != nil || len(r.Results) == 0 || r.Results[0].Error != "" {
+			t.Fatalf("setup DDL failed (%s): err=%v res=%+v", d, err, r.Results)
+		}
+	}
+
+	// 1. ListOwners contains APP
+	owners, err := bs.ListOwners(ctx, "__browser__")
+	if err != nil {
+		t.Fatalf("ListOwners failed: %v", err)
+	}
+	foundOwner := false
+	for _, o := range owners {
+		if strings.EqualFold(o, cfg.Username) {
+			foundOwner = true
+			break
+		}
+	}
+	if !foundOwner {
+		t.Fatalf("expected owner %s in ListOwners, got %+v", cfg.Username, owners)
+	}
+
+	// 2. ListObjects across Tables, Views, Procedures, Triggers, Indexes
+	assertHasObj := func(scope, objType, filter, wantName string) {
+		t.Helper()
+		items, err := bs.ListObjects(ctx, "__browser__", scope, objType, filter)
+		if err != nil {
+			t.Fatalf("ListObjects(%s, %s, %s) failed: %v", scope, objType, filter, err)
+		}
+		for _, it := range items {
+			if it.ObjectName == wantName {
+				return
+			}
+		}
+		t.Fatalf("ListObjects(%s, %s, %s) did not return %s; got %+v", scope, objType, filter, wantName, items)
+	}
+	assertHasObj("MY", "Tables", "AZUR_TEST_OBJ_"+suf, tbl)
+	assertHasObj(strings.ToUpper(cfg.Username), "Views", "AZUR_TEST_VW_"+suf, vw)
+	assertHasObj("MY", "Procedures", "AZUR_TEST_PROC_"+suf, proc)
+	assertHasObj("MY", "Triggers", "AZUR_TEST_TRG_"+suf, trg)
+	assertHasObj("MY", "Indexes", "AZUR_TEST_IDX_"+suf, idx)
+
+	ownerUpper := strings.ToUpper(cfg.Username)
+
+	// 3. ListTableColumns
+	cols, err := bs.ListTableColumns(ctx, "__browser__", ownerUpper, tbl)
+	if err != nil || len(cols) != 3 {
+		t.Fatalf("ListTableColumns failed: err=%v cols=%+v", err, cols)
+	}
+	if cols[0].ColumnName != "ID" || !cols[0].IsPK || cols[0].Nullable {
+		t.Fatalf("expected ID PK non-null, got %+v", cols[0])
+	}
+	if cols[1].ColumnName != "CODE" || cols[1].DataType != "VARCHAR2(40)" {
+		t.Fatalf("expected CODE VARCHAR2(40), got %+v", cols[1])
+	}
+	if cols[2].ColumnName != "AMT" || !strings.Contains(cols[2].DataDefault, "99.5") {
+		t.Fatalf("expected AMT DataDefault ~99.5, got %+v", cols[2])
+	}
+
+	// 4. ListTableIndexes
+	idxs, err := bs.ListTableIndexes(ctx, "__browser__", ownerUpper, tbl)
+	if err != nil || len(idxs) < 2 { // PK index + custom index
+		t.Fatalf("ListTableIndexes failed: err=%v idxs=%+v", err, idxs)
+	}
+	foundIdx := false
+	for _, ix := range idxs {
+		if ix.IndexName == idx && ix.Columns == "CODE" {
+			foundIdx = true
+		}
+	}
+	if !foundIdx {
+		t.Fatalf("expected index %s(CODE), got %+v", idx, idxs)
+	}
+
+	// 5. ListTableConstraints
+	cons, err := bs.ListTableConstraints(ctx, "__browser__", ownerUpper, tbl)
+	if err != nil || len(cons) < 2 {
+		t.Fatalf("ListTableConstraints failed: err=%v cons=%+v", err, cons)
+	}
+	var sawPK, sawCHK bool
+	for _, c := range cons {
+		if c.ConstraintType == "P" && c.Columns == "ID" {
+			sawPK = true
+		}
+		if c.ConstraintName == "AZUR_TEST_CHK_"+suf && strings.Contains(c.SearchCond, "AMT >= 0") {
+			sawCHK = true
+		}
+	}
+	if !sawPK || !sawCHK {
+		t.Fatalf("missing PK(%v) or CHECK(%v) in constraints: %+v", sawPK, sawCHK, cons)
+	}
+
+	// 6. ListTableTriggers
+	trgs, err := bs.ListTableTriggers(ctx, "__browser__", ownerUpper, tbl)
+	if err != nil || len(trgs) != 1 || trgs[0].ObjectName != trg {
+		t.Fatalf("ListTableTriggers failed: err=%v trgs=%+v", err, trgs)
+	}
+
+	// 7. ListReferences (Used By)
+	refs, err := bs.ListReferences(ctx, "__browser__", ownerUpper, tbl)
+	if err != nil {
+		t.Fatalf("ListReferences failed: %v", err)
+	}
+	refNames := map[string]bool{}
+	for _, r := range refs {
+		refNames[r.ObjectName] = true
+	}
+	if !refNames[vw] || !refNames[proc] {
+		t.Fatalf("expected view %s and proc %s in ListReferences, got %+v", vw, proc, refs)
+	}
+
+	// 8. GetObjectDDL for TABLE, VIEW, PROCEDURE, TRIGGER
+	for _, tc := range []struct{ typ, name string }{
+		{"TABLE", tbl},
+		{"VIEW", vw},
+		{"PROCEDURE", proc},
+		{"TRIGGER", trg},
+	} {
+		ddl, err := bs.GetObjectDDL(ctx, "__browser__", ownerUpper, tc.typ, tc.name)
+		if err != nil || !strings.Contains(strings.ToUpper(ddl), tc.name) {
+			t.Fatalf("GetObjectDDL(%s, %s) failed: err=%v ddl=%q", tc.typ, tc.name, err, ddl)
+		}
+	}
+
+	// 9. RecompileObject on VIEW and PROCEDURE
+	if msg, err := bs.RecompileObject(ctx, "__browser__", ownerUpper, "VIEW", vw); err != nil || msg == "" {
+		t.Fatalf("RecompileObject VIEW failed: err=%v msg=%q", err, msg)
+	}
+	if msg, err := bs.RecompileObject(ctx, "__browser__", ownerUpper, "PROCEDURE", proc); err != nil || msg == "" {
+		t.Fatalf("RecompileObject PROCEDURE failed: err=%v msg=%q", err, msg)
+	}
+
+	// 10. DropObject cleanup & verify removed
+	for _, d := range []struct{ typ, name string }{
+		{"TRIGGER", trg},
+		{"PROCEDURE", proc},
+		{"VIEW", vw},
+		{"TABLE", tbl},
+	} {
+		if err := bs.DropObject(ctx, "__browser__", ownerUpper, d.typ, d.name); err != nil {
+			t.Fatalf("DropObject(%s, %s) failed: %v", d.typ, d.name, err)
+		}
+	}
+	rem, err := bs.ListObjects(ctx, "__browser__", "MY", "Tables", tbl)
+	if err != nil || len(rem) != 0 {
+		t.Fatalf("expected dropped table %s gone, got err=%v rem=%+v", tbl, err, rem)
+	}
+}
+
