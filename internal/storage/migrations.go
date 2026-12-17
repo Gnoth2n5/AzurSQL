@@ -199,6 +199,18 @@ CREATE TABLE IF NOT EXISTS workspaces (
 );
 `,
 	},
+	{
+		version: 6,
+		sql: `
+ALTER TABLE connections ADD COLUMN sort_order INTEGER NOT NULL DEFAULT 0;
+UPDATE connections SET sort_order = (
+	SELECT COUNT(*) FROM connections c2
+	 WHERE COALESCE(c2.folder_id, -1) = COALESCE(connections.folder_id, -1)
+	   AND (LOWER(c2.name) < LOWER(connections.name)
+	        OR (LOWER(c2.name) = LOWER(connections.name) AND c2.id < connections.id))
+);
+`,
+	},
 }
 
 // ApplyMigrations executes pending SQLite schema migrations atomically.

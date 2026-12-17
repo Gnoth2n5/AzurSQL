@@ -23,6 +23,7 @@ type Folder struct {
 type ConnectionProfile struct {
 	ID            int64  `json:"id"`
 	FolderID      *int64 `json:"folderId"`
+	SortOrder     int    `json:"sortOrder"`
 	Name          string `json:"name"`
 	EnvTag        string `json:"envTag"`        // DEV | QAS | PRD
 	ConnType      string `json:"connType"`      // tns | direct
@@ -120,11 +121,11 @@ func (r *ConnectionRepo) DeleteFolder(id int64) error {
 
 func (r *ConnectionRepo) ListConnections() ([]ConnectionProfile, error) {
 	rows, err := r.db.Query(`
-		SELECT id, folder_id, name, env_tag, conn_type, tns_alias, tns_descriptor,
+		SELECT id, folder_id, sort_order, name, env_tag, conn_type, tns_alias, tns_descriptor,
 		       host, port, service_name, sid, username, password_enc, save_password,
 		       connect_as, COALESCE(last_used_at, '')
 		  FROM connections
-		 ORDER BY name COLLATE NOCASE ASC, id ASC`)
+		 ORDER BY sort_order ASC, name COLLATE NOCASE ASC, id ASC`)
 	if err != nil {
 		return nil, err
 	}
@@ -143,7 +144,7 @@ func (r *ConnectionRepo) ListConnections() ([]ConnectionProfile, error) {
 
 func (r *ConnectionRepo) GetConnection(id int64) (ConnectionProfile, error) {
 	row := r.db.QueryRow(`
-		SELECT id, folder_id, name, env_tag, conn_type, tns_alias, tns_descriptor,
+		SELECT id, folder_id, sort_order, name, env_tag, conn_type, tns_alias, tns_descriptor,
 		       host, port, service_name, sid, username, password_enc, save_password,
 		       connect_as, COALESCE(last_used_at, '')
 		  FROM connections WHERE id = ?`, id)
@@ -160,7 +161,7 @@ func (r *ConnectionRepo) scanConnection(sc rowScanner) (ConnectionProfile, error
 	var enc []byte
 	var saveInt int
 	if err := sc.Scan(
-		&p.ID, &folderID, &p.Name, &p.EnvTag, &p.ConnType, &p.TNSAlias, &p.TNSDescriptor,
+		&p.ID, &folderID, &p.SortOrder, &p.Name, &p.EnvTag, &p.ConnType, &p.TNSAlias, &p.TNSDescriptor,
 		&p.Host, &p.Port, &p.ServiceName, &p.SID, &p.Username, &enc, &saveInt,
 		&p.ConnectAs, &p.LastUsedAt,
 	); err != nil {
@@ -230,12 +231,19 @@ func (r *ConnectionRepo) SaveConnection(p ConnectionProfile) (ConnectionProfile,
 	}
 
 	if p.ID == 0 {
+		var nextOrder int
+		_ = r.db.QueryRow(`
+			SELECT COALESCE(MAX(sort_order), -1) + 1
+			  FROM connections
+			 WHERE (? IS NULL AND folder_id IS NULL) OR folder_id = ?`,
+			folderArg, folderArg,
+		).Scan(&nextOrder)
 		res, err := r.db.Exec(`
 			INSERT INTO connections(
-				folder_id, name, env_tag, conn_type, tns_alias, tns_descriptor,
+				folder_id, sort_order, name, env_tag, conn_type, tns_alias, tns_descriptor,
 				host, port, service_name, sid, username, password_enc, save_password, connect_as
-			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
-			folderArg, p.Name, p.EnvTag, p.ConnType, p.TNSAlias, p.TNSDescriptor,
+			) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			folderArg, nextOrder, p.Name, p.EnvTag, p.ConnType, p.TNSAlias, p.TNSDescriptor,
 			p.Host, p.Port, p.ServiceName, p.SID, p.Username, encArg, saveInt, p.ConnectAs,
 		)
 		if err != nil {
@@ -248,18 +256,74 @@ func (r *ConnectionRepo) SaveConnection(p ConnectionProfile) (ConnectionProfile,
 		return r.GetConnection(id)
 	}
 
+	var prevFolder sql.NullInt64
+	var nextOrder int
+	if err := r.db.QueryRow(`SELECT folder_id, sort_order FROM connections WHERE id = ?`, p.ID).Scan(&prevFolder, &nextOrder); err == nil {
+		prevValid := prevFolder.Valid && prevFolder.Int64 > 0
+		newValid := p.FolderID != nil && *p.FolderID > 0
+		if prevValid != newValid || (prevValid && newValid && prevFolder.Int64 != *p.FolderID) {
+			_ = r.db.QueryRow(`
+				SELECT COALESCE(MAX(sort_order), -1) + 1
+				  FROM connections
+				 WHERE (? IS NULL AND folder_id IS NULL) OR folder_id = ?`,
+				folderArg, folderArg,
+			).Scan(&nextOrder)
+		}
+	}
+
 	if _, err := r.db.Exec(`
 		UPDATE connections SET
-			folder_id = ?, name = ?, env_tag = ?, conn_type = ?, tns_alias = ?, tns_descriptor = ?,
+			folder_id = ?, sort_order = ?, name = ?, env_tag = ?, conn_type = ?, tns_alias = ?, tns_descriptor = ?,
 			host = ?, port = ?, service_name = ?, sid = ?, username = ?, password_enc = ?, save_password = ?,
 			connect_as = ?, updated_at = CURRENT_TIMESTAMP
 		 WHERE id = ?`,
-		folderArg, p.Name, p.EnvTag, p.ConnType, p.TNSAlias, p.TNSDescriptor,
+		folderArg, nextOrder, p.Name, p.EnvTag, p.ConnType, p.TNSAlias, p.TNSDescriptor,
 		p.Host, p.Port, p.ServiceName, p.SID, p.Username, encArg, saveInt, p.ConnectAs, p.ID,
 	); err != nil {
 		return ConnectionProfile{}, fmt.Errorf("update connection: %w", err)
 	}
 	return r.GetConnection(p.ID)
+}
+
+func (r *ConnectionRepo) ReorderConnections(folderID *int64, orderedIDs []int64) error {
+	if len(orderedIDs) == 0 {
+		return nil
+	}
+	var folderArg any
+	if folderID != nil && *folderID > 0 {
+		folderArg = *folderID
+	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	for idx, id := range orderedIDs {
+		if _, err := tx.Exec(
+			`UPDATE connections SET folder_id = ?, sort_order = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?`,
+			folderArg, idx, id,
+		); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("reorder connection %d: %w", id, err)
+		}
+	}
+	return tx.Commit()
+}
+
+func (r *ConnectionRepo) ReorderFolders(orderedIDs []int64) error {
+	if len(orderedIDs) == 0 {
+		return nil
+	}
+	tx, err := r.db.Begin()
+	if err != nil {
+		return err
+	}
+	for idx, id := range orderedIDs {
+		if _, err := tx.Exec(`UPDATE connection_folders SET sort_order = ? WHERE id = ?`, idx, id); err != nil {
+			_ = tx.Rollback()
+			return fmt.Errorf("reorder folder %d: %w", id, err)
+		}
+	}
+	return tx.Commit()
 }
 
 func (r *ConnectionRepo) TouchLastUsed(id int64) error {

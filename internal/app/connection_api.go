@@ -257,6 +257,10 @@ func (a *ConnectionAPI) DeleteFolder(id int64) error {
 	return a.repo.DeleteFolder(id)
 }
 
+func (a *ConnectionAPI) ReorderFolders(orderedIDs []int64) error {
+	return a.repo.ReorderFolders(orderedIDs)
+}
+
 func (a *ConnectionAPI) ListConnections() ([]storage.ConnectionProfile, error) {
 	items, err := a.repo.ListConnections()
 	if err != nil {
@@ -280,6 +284,10 @@ func (a *ConnectionAPI) SaveConnection(p storage.ConnectionProfile) (storage.Con
 
 func (a *ConnectionAPI) DeleteConnection(id int64) error {
 	return a.repo.DeleteConnection(id)
+}
+
+func (a *ConnectionAPI) ReorderConnections(folderID *int64, orderedIDs []int64) error {
+	return a.repo.ReorderConnections(folderID, orderedIDs)
 }
 
 func (a *ConnectionAPI) resolveConnConfig(p storage.ConnectionProfile, passwordOverride string) (oracle.ConnConfig, storage.ConnectionProfile, error) {

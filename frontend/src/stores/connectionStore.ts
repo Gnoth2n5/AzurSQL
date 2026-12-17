@@ -531,6 +531,46 @@ export const useConnectionStore = defineStore('connection', () => {
     }
   }
 
+  async function reorderConnections(targetFolderId: number | null, orderedIds: number[]) {
+    if (orderedIds.length === 0) return
+    const orderMap = new Map<number, number>()
+    orderedIds.forEach((id, idx) => orderMap.set(id, idx))
+    for (const c of connections.value) {
+      const idx = orderMap.get(c.id)
+      if (idx !== undefined) {
+        c.folderId = targetFolderId
+        c.sortOrder = idx
+      }
+    }
+    connections.value.sort((a, b) => (a.sortOrder ?? 0) - (b.sortOrder ?? 0) || a.name.localeCompare(b.name))
+    if (!isWailsRuntime()) return
+    try {
+      await azurApi.reorderConnections(targetFolderId, orderedIds)
+      await refreshCatalog()
+    } catch (e) {
+      await refreshCatalog()
+      toast.error(e instanceof Error ? e.message : String(e))
+    }
+  }
+
+  async function reorderFolders(orderedIds: number[]) {
+    if (orderedIds.length === 0) return
+    const orderMap = new Map<number, number>()
+    orderedIds.forEach((id, idx) => orderMap.set(id, idx))
+    folders.value.sort((a, b) => (orderMap.get(a.id) ?? a.sortOrder) - (orderMap.get(b.id) ?? b.sortOrder))
+    folders.value.forEach((f, idx) => {
+      f.sortOrder = idx
+    })
+    if (!isWailsRuntime()) return
+    try {
+      await azurApi.reorderFolders(orderedIds)
+      await refreshCatalog()
+    } catch (e) {
+      await refreshCatalog()
+      toast.error(e instanceof Error ? e.message : String(e))
+    }
+  }
+
   return {
     appInfo,
     settings,
@@ -573,6 +613,8 @@ export const useConnectionStore = defineStore('connection', () => {
     trackRecentFile,
     clearRecentFiles,
     moveConnectionToFolder,
+    reorderConnections,
+    reorderFolders,
     updateTabSession
   }
 })

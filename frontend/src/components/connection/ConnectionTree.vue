@@ -12,7 +12,13 @@ const toast = useToastStore()
 const filter = ref('')
 const collapsedFolders = ref<Record<number, boolean>>({})
 
+let suppressNextFolderClick = false
+
 function toggleFolder(id: number) {
+  if (suppressNextFolderClick) {
+    suppressNextFolderClick = false
+    return
+  }
   collapsedFolders.value[id] = !collapsedFolders.value[id]
 }
 
@@ -157,13 +163,34 @@ async function handleRefresh() {
   toast.info('Connection catalog refreshed.')
 }
 
-// Pointer-based Drag-and-Drop (WebView2-safe)
+// Pointer-based Drag-and-Drop (WebView2-safe: reorder Connections & Folders + cross-folder move)
 let dragCandidate: { conn: ConnectionProfile; startX: number; startY: number } | null = null
+let folderDragCandidate: { folder: Folder; startX: number; startY: number } | null = null
 const draggingConn = ref<ConnectionProfile | null>(null)
+const draggingFolder = ref<Folder | null>(null)
 const dragPos = reactive({ x: 0, y: 0 })
 const dropTarget = ref<string | null>(null) // 'root' | String(folderId)
+const dropInsert = ref<{
+  folderId: number | null
+  targetConnId: number
+  position: 'before' | 'after'
+} | null>(null)
+const dropFolderInsert = ref<{
+  targetFolderId: number
+  position: 'before' | 'after'
+} | null>(null)
 
 const dropTargetLabel = computed(() => {
+  if (draggingFolder.value) {
+    if (!dropFolderInsert.value) return ''
+    const tgt = store.folders.find((f) => f.id === dropFolderInsert.value!.targetFolderId)?.name
+    if (!tgt) return ''
+    return `${dropFolderInsert.value.position === 'before' ? 'Before' : 'After'} ${tgt}`
+  }
+  if (dropInsert.value) {
+    const tgtConn = store.connections.find((c) => c.id === dropInsert.value!.targetConnId)?.name
+    if (tgtConn) return `${dropInsert.value.position === 'before' ? 'Before' : 'After'} ${tgtConn}`
+  }
   if (!dropTarget.value) return ''
   if (dropTarget.value === 'root') return 'Root'
   const id = Number(dropTarget.value)
@@ -173,39 +200,134 @@ const dropTargetLabel = computed(() => {
 function onConnMouseDown(e: MouseEvent, conn: ConnectionProfile) {
   const target = e.target as HTMLElement | null
   if (target?.closest('.row-acts')) return
+  folderDragCandidate = null
   dragCandidate = { conn, startX: e.clientX, startY: e.clientY }
 }
 
+function onFolderMouseDown(e: MouseEvent, fld: Folder) {
+  const target = e.target as HTMLElement | null
+  if (target?.closest('.row-acts')) return
+  dragCandidate = null
+  folderDragCandidate = { folder: fld, startX: e.clientX, startY: e.clientY }
+}
+
 function onPointerMove(e: MouseEvent) {
-  if (!dragCandidate && !draggingConn.value) return
   if (dragCandidate && !draggingConn.value) {
-    const dist = Math.hypot(e.clientX - dragCandidate.startX, e.clientY - dragCandidate.startY)
-    if (dist < 5) return
-    draggingConn.value = dragCandidate.conn
+    if (Math.hypot(e.clientX - dragCandidate.startX, e.clientY - dragCandidate.startY) >= 5) {
+      draggingConn.value = dragCandidate.conn
+    }
   }
+  if (folderDragCandidate && !draggingFolder.value) {
+    if (Math.hypot(e.clientX - folderDragCandidate.startX, e.clientY - folderDragCandidate.startY) >= 5) {
+      draggingFolder.value = folderDragCandidate.folder
+      suppressNextFolderClick = true
+    }
+  }
+
   if (draggingConn.value) {
     dragPos.x = e.clientX
     dragPos.y = e.clientY
     const el = document.elementFromPoint(e.clientX, e.clientY)
+    const connEl = el?.closest('[data-conn-id]') as HTMLElement | null
+    if (connEl) {
+      const targetId = Number(connEl.dataset.connId)
+      const fldRaw = connEl.dataset.connFolder || 'root'
+      const targetFolderId = fldRaw === 'root' ? null : Number(fldRaw)
+      if (targetId !== draggingConn.value.id) {
+        const rect = connEl.getBoundingClientRect()
+        const position: 'before' | 'after' = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+        dropInsert.value = { folderId: targetFolderId, targetConnId: targetId, position }
+        dropTarget.value = fldRaw
+      } else {
+        dropInsert.value = null
+        dropTarget.value = null
+      }
+      return
+    }
+    dropInsert.value = null
     const dropEl = el?.closest('[data-drop-folder]') as HTMLElement | null
     dropTarget.value = dropEl?.dataset.dropFolder ?? null
+  } else if (draggingFolder.value) {
+    dragPos.x = e.clientX
+    dragPos.y = e.clientY
+    const el = document.elementFromPoint(e.clientX, e.clientY)
+    const fldEl = el?.closest('[data-folder-id]') as HTMLElement | null
+    if (fldEl) {
+      const targetId = Number(fldEl.dataset.folderId)
+      if (targetId !== draggingFolder.value.id) {
+        const rect = fldEl.getBoundingClientRect()
+        const position: 'before' | 'after' = e.clientY < rect.top + rect.height / 2 ? 'before' : 'after'
+        dropFolderInsert.value = { targetFolderId: targetId, position }
+        return
+      }
+    }
+    dropFolderInsert.value = null
   }
 }
 
 async function onPointerUp() {
   const conn = draggingConn.value
+  const ins = dropInsert.value
   const target = dropTarget.value
-  dragCandidate = null
-  draggingConn.value = null
-  dropTarget.value = null
-  if (!conn || !target) return
+  const fld = draggingFolder.value
+  const fldIns = dropFolderInsert.value
 
-  const targetFolderId = target === 'root' ? null : Number(target)
-  if ((conn.folderId ?? null) === targetFolderId) return
+  dragCandidate = null
+  folderDragCandidate = null
+  draggingConn.value = null
+  draggingFolder.value = null
+  dropTarget.value = null
+  dropInsert.value = null
+  dropFolderInsert.value = null
+  window.setTimeout(() => {
+    suppressNextFolderClick = false
+  }, 0)
+
+  if (fld && fldIns) {
+    const existingIds = store.folders.map((f) => f.id)
+    const nextIds = existingIds.filter((id) => id !== fld.id)
+    const idx = nextIds.indexOf(fldIns.targetFolderId)
+    if (idx < 0) return
+    nextIds.splice(fldIns.position === 'before' ? idx : idx + 1, 0, fld.id)
+    if (existingIds.every((id, i) => id === nextIds[i])) return
+    await store.reorderFolders(nextIds)
+    return
+  }
+
+  if (!conn) return
+  let targetFolderId: number | null | undefined
+  if (ins) {
+    targetFolderId = ins.folderId
+  } else if (target === 'root') {
+    targetFolderId = null
+  } else if (target) {
+    targetFolderId = Number(target)
+  }
+  if (targetFolderId === undefined) return
+
+  const existingIds = store.connections
+    .filter((c) => (c.folderId ?? null) === targetFolderId)
+    .map((c) => c.id)
+  const nextIds = existingIds.filter((id) => id !== conn.id)
+  if (ins) {
+    const idx = nextIds.indexOf(ins.targetConnId)
+    if (idx >= 0) {
+      nextIds.splice(ins.position === 'before' ? idx : idx + 1, 0, conn.id)
+    } else {
+      nextIds.push(conn.id)
+    }
+  } else {
+    nextIds.push(conn.id)
+  }
+
+  const sameFolder = (conn.folderId ?? null) === targetFolderId
+  const sameOrder = existingIds.length === nextIds.length && existingIds.every((id, i) => id === nextIds[i])
+  if (sameFolder && sameOrder) return
+
   if (targetFolderId !== null) {
     collapsedFolders.value[targetFolderId] = false
   }
-  await store.moveConnectionToFolder(conn, targetFolderId)
+  await store.reorderConnections(targetFolderId, nextIds)
 }
 
 // Right-click Context Menu
@@ -311,11 +433,18 @@ onUnmounted(() => {
         v-for="fld in store.folders"
         :key="fld.id"
         class="fld-group"
+        :data-folder-id="String(fld.id)"
         :data-drop-folder="String(fld.id)"
-        :class="{ 'drop-hover': draggingConn && dropTarget === String(fld.id) }"
+        :class="{
+          'drop-hover': draggingConn && !dropInsert && dropTarget === String(fld.id),
+          'drop-before': draggingFolder && dropFolderInsert?.targetFolderId === fld.id && dropFolderInsert.position === 'before',
+          'drop-after': draggingFolder && dropFolderInsert?.targetFolderId === fld.id && dropFolderInsert.position === 'after'
+        }"
       >
         <div
           class="fld-row"
+          :class="{ dragging: draggingFolder?.id === fld.id }"
+          @mousedown.left="onFolderMouseDown($event, fld)"
           @click="toggleFolder(fld.id)"
           @contextmenu.prevent.stop="openFolderContextMenu($event, fld)"
         >
@@ -359,9 +488,13 @@ onUnmounted(() => {
             v-for="c in connectionsInFolder(fld.id)"
             :key="c.id"
             class="conn-row"
+            :data-conn-id="String(c.id)"
+            :data-conn-folder="String(fld.id)"
             :class="{
               connected: isConnActiveOnTab(c),
-              dragging: draggingConn?.id === c.id
+              dragging: draggingConn?.id === c.id,
+              'drop-before': draggingConn && dropInsert?.targetConnId === c.id && dropInsert.position === 'before',
+              'drop-after': draggingConn && dropInsert?.targetConnId === c.id && dropInsert.position === 'after'
             }"
             :title="`${c.username}@${c.tnsAlias || c.host} [${c.envTag}]`"
             @mousedown.left="onConnMouseDown($event, c)"
@@ -404,15 +537,19 @@ onUnmounted(() => {
       <div
         class="root-drop-zone"
         data-drop-folder="root"
-        :class="{ 'drop-hover': draggingConn && dropTarget === 'root' && draggingConn.folderId !== null }"
+        :class="{ 'drop-hover': draggingConn && !dropInsert && dropTarget === 'root' && draggingConn.folderId !== null }"
       >
         <div
           v-for="c in connectionsInFolder(null)"
           :key="c.id"
           class="conn-row root-row"
+          :data-conn-id="String(c.id)"
+          data-conn-folder="root"
           :class="{
             connected: isConnActiveOnTab(c),
-            dragging: draggingConn?.id === c.id
+            dragging: draggingConn?.id === c.id,
+            'drop-before': draggingConn && dropInsert?.targetConnId === c.id && dropInsert.position === 'before',
+            'drop-after': draggingConn && dropInsert?.targetConnId === c.id && dropInsert.position === 'after'
           }"
           :title="`${c.username}@${c.tnsAlias || c.host} [${c.envTag}]`"
           @mousedown.left="onConnMouseDown($event, c)"
@@ -457,11 +594,11 @@ onUnmounted(() => {
 
     <!-- Drag Ghost Pill -->
     <div
-      v-if="draggingConn"
+      v-if="draggingConn || draggingFolder"
       class="drag-ghost"
       :style="{ left: dragPos.x + 12 + 'px', top: dragPos.y + 10 + 'px' }"
     >
-      <span>{{ draggingConn.name }}</span>
+      <span>{{ draggingFolder ? `📁 ${draggingFolder.name}` : draggingConn?.name }}</span>
       <span v-if="dropTargetLabel" class="dg-arrow">→ {{ dropTargetLabel }}</span>
     </div>
 
@@ -603,6 +740,15 @@ onUnmounted(() => {
   outline-offset: -1px;
   background: rgba(140, 198, 62, 0.14);
 }
+.fld-group.drop-before {
+  box-shadow: inset 0 2px 0 0 var(--accent-lime);
+}
+.fld-group.drop-after {
+  box-shadow: inset 0 -2px 0 0 var(--accent-lime);
+}
+.fld-row.dragging {
+  opacity: 0.45;
+}
 .root-drop-zone {
   flex: 1;
   min-height: 44px;
@@ -683,6 +829,12 @@ onUnmounted(() => {
 }
 .conn-row.dragging {
   opacity: 0.45;
+}
+.conn-row.drop-before {
+  box-shadow: inset 0 2px 0 0 var(--accent-lime);
+}
+.conn-row.drop-after {
+  box-shadow: inset 0 -2px 0 0 var(--accent-lime);
 }
 .env-bars,
 .key-ico {

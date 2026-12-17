@@ -102,6 +102,7 @@ export interface Folder {
 export interface ConnectionProfile {
   id: number
   folderId: number | null
+  sortOrder?: number
   name: string
   envTag: 'DEV' | 'QAS' | 'PRD'
   connType: 'tns' | 'direct'
@@ -162,9 +163,11 @@ interface ConnectionAPIBindings {
   ListFolders(): Promise<Folder[]>
   SaveFolder(f: Folder): Promise<Folder>
   DeleteFolder(id: number): Promise<void>
+  ReorderFolders(orderedIds: number[]): Promise<void>
   ListConnections(): Promise<ConnectionProfile[]>
   SaveConnection(p: ConnectionProfile): Promise<ConnectionProfile>
   DeleteConnection(id: number): Promise<void>
+  ReorderConnections(folderId: number | null, orderedIds: number[]): Promise<void>
   TestConnection(p: ConnectionProfile, passwordOverride: string): Promise<TestResult>
   ConnectTab(tabId: string, p: ConnectionProfile, passwordOverride: string): Promise<TabSessionInfo>
   SwitchTabConnection(tabId: string, profileId: number, passwordOverride: string): Promise<TabSessionInfo>
@@ -832,9 +835,12 @@ export const azurApi = {
   listFolders: (): Promise<Folder[]> => getConnAPI().ListFolders(),
   saveFolder: (f: Folder): Promise<Folder> => getConnAPI().SaveFolder(f),
   deleteFolder: (id: number): Promise<void> => getConnAPI().DeleteFolder(id),
+  reorderFolders: (orderedIds: number[]): Promise<void> => getConnAPI().ReorderFolders(orderedIds),
   listConnections: (): Promise<ConnectionProfile[]> => getConnAPI().ListConnections(),
   saveConnection: (p: ConnectionProfile): Promise<ConnectionProfile> => getConnAPI().SaveConnection(p),
   deleteConnection: (id: number): Promise<void> => getConnAPI().DeleteConnection(id),
+  reorderConnections: (folderId: number | null, orderedIds: number[]): Promise<void> =>
+    getConnAPI().ReorderConnections(folderId, orderedIds),
   testConnection: (p: ConnectionProfile, passwordOverride = ''): Promise<TestResult> =>
     getConnAPI().TestConnection(p, passwordOverride),
   connectTab: (tabId: string, p: ConnectionProfile, passwordOverride = ''): Promise<TabSessionInfo> =>

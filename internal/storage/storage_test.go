@@ -375,3 +375,82 @@ func TestToolsRepoHistoryFTSRecoveryPresetsSnippetsWorkspaces(t *testing.T) {
 		t.Fatalf("DeleteWorkspace: %v", err)
 	}
 }
+
+func TestConnectionAndFolderReordering(t *testing.T) {
+	dir := t.TempDir()
+	db, err := Open(filepath.Join(dir, "reorder.db"))
+	if err != nil {
+		t.Fatalf("open: %v", err)
+	}
+	defer db.Close()
+
+	prot, _ := crypto.NewProtector(dir)
+	repo := NewConnectionRepo(db, prot)
+
+	f1, err := repo.SaveFolder(Folder{Name: "QAS", SortOrder: 0})
+	if err != nil {
+		t.Fatalf("SaveFolder f1: %v", err)
+	}
+	f2, err := repo.SaveFolder(Folder{Name: "PRD", SortOrder: 1})
+	if err != nil {
+		t.Fatalf("SaveFolder f2: %v", err)
+	}
+
+	c1, err := repo.SaveConnection(ConnectionProfile{FolderID: &f1.ID, Name: "LMS_A", Username: "u1", EnvTag: "QAS", ConnType: "direct", Host: "localhost"})
+	if err != nil {
+		t.Fatalf("SaveConnection c1: %v", err)
+	}
+	c2, err := repo.SaveConnection(ConnectionProfile{FolderID: &f1.ID, Name: "LMS_B", Username: "u2", EnvTag: "QAS", ConnType: "direct", Host: "localhost"})
+	if err != nil {
+		t.Fatalf("SaveConnection c2: %v", err)
+	}
+	cRoot, err := repo.SaveConnection(ConnectionProfile{Name: "ROOT_C", Username: "u3", EnvTag: "DEV", ConnType: "direct", Host: "localhost"})
+	if err != nil {
+		t.Fatalf("SaveConnection cRoot: %v", err)
+	}
+	if c1.SortOrder != 0 || c2.SortOrder != 1 || cRoot.SortOrder != 0 {
+		t.Fatalf("unexpected initial sort orders: c1=%d c2=%d cRoot=%d", c1.SortOrder, c2.SortOrder, cRoot.SortOrder)
+	}
+
+	// Reorder within f1: c2 before c1
+	if err := repo.ReorderConnections(&f1.ID, []int64{c2.ID, c1.ID}); err != nil {
+		t.Fatalf("ReorderConnections within folder: %v", err)
+	}
+	all, err := repo.ListConnections()
+	if err != nil {
+		t.Fatalf("ListConnections: %v", err)
+	}
+	var inF1 []int64
+	for _, c := range all {
+		if c.FolderID != nil && *c.FolderID == f1.ID {
+			inF1 = append(inF1, c.ID)
+		}
+	}
+	if len(inF1) != 2 || inF1[0] != c2.ID || inF1[1] != c1.ID {
+		t.Fatalf("expected [%d %d], got %v", c2.ID, c1.ID, inF1)
+	}
+
+	// Move cRoot into f1 at index 0
+	if err := repo.ReorderConnections(&f1.ID, []int64{cRoot.ID, c2.ID, c1.ID}); err != nil {
+		t.Fatalf("ReorderConnections cross-folder: %v", err)
+	}
+	all2, err := repo.ListConnections()
+	if err != nil || len(all2) != 3 {
+		t.Fatalf("ListConnections after cross-folder: len=%d err=%v", len(all2), err)
+	}
+	if all2[0].ID != cRoot.ID || all2[1].ID != c2.ID || all2[2].ID != c1.ID {
+		t.Fatalf("unexpected order after cross-folder move: %+v", []int64{all2[0].ID, all2[1].ID, all2[2].ID})
+	}
+	if all2[0].FolderID == nil || *all2[0].FolderID != f1.ID {
+		t.Fatalf("expected cRoot moved to folder %d, got %v", f1.ID, all2[0].FolderID)
+	}
+
+	// Reorder folders: f2 before f1
+	if err := repo.ReorderFolders([]int64{f2.ID, f1.ID}); err != nil {
+		t.Fatalf("ReorderFolders: %v", err)
+	}
+	flds, err := repo.ListFolders()
+	if err != nil || len(flds) != 2 || flds[0].ID != f2.ID || flds[1].ID != f1.ID {
+		t.Fatalf("unexpected folder order: %+v err=%v", flds, err)
+	}
+}
