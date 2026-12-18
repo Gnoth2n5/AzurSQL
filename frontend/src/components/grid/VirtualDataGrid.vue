@@ -126,15 +126,27 @@ let warnedPartialSortResultId = ''
 const colWidths = reactive<Record<number, number>>({})
 
 // Inline Editing State (ROWID backed)
+interface PendingNewRow {
+  id: number
+  cells: Record<number, { text: string; isNull: boolean }> // origColIdx -> value
+}
+let nextNewRowId = 1
 const editMode = ref(false)
 const deletedRowIndices = reactive(new Set<number>()) // original row indices
 const editedCells = reactive<Record<string, { text: string; isNull: boolean }>>({}) // `${origRowIdx}:${origColIdx}`
-const newRows = ref<{ values: Record<string, string>; nulls: Record<string, boolean> }[]>([])
-const activeEditCell = ref<{ rowIdx: number; colIdx: number } | null>(null)
+const newRows = ref<PendingNewRow[]>([])
+const activeEditCell = ref<{ rowIdx: number; colIdx: number } | null>(null) // rowIdx >= 0 existing, < 0 pending new row
 const activeEditInput = ref('')
 const cellEditorRef = ref<HTMLInputElement | null>(null)
 const editBusy = ref(false)
 const exportMenuOpen = ref(false)
+
+function newRowIdxFromKey(rowKey: number): number {
+  return -(rowKey + 1)
+}
+function keyFromNewRowIdx(newIdx: number): number {
+  return -(newIdx + 1)
+}
 
 // Selection State (operating in visible filteredIndices / visibleColumns coordinates)
 type SelectionMode = 'none' | 'cells' | 'rows' | 'cols' | 'all'
@@ -367,7 +379,7 @@ watch(
 )
 
 const activeRowDisplay = computed(() => {
-  const total = filteredIndices.value.length
+  const total = displayRowKeys.value.length
   if (total === 0) return '0 rows'
   const vr = selFocus.value?.vr ?? selAnchor.value?.vr
   const cur = vr !== undefined && vr >= 0 ? vr + 1 : 1
@@ -529,25 +541,36 @@ const filteredIndices = computed(() => {
   return indices
 })
 
+const displayRowKeys = computed<number[]>(() => {
+  const base = filteredIndices.value
+  if (newRows.value.length === 0) return base
+  const out = base.slice()
+  for (let i = 0; i < newRows.value.length; i++) {
+    out.push(keyFromNewRowIdx(i))
+  }
+  return out
+})
+
 watch(quickFilter, () => {
   resetSelection()
 })
 
-const totalVirtualHeight = computed(() => filteredIndices.value.length * ROW_HEIGHT)
+const totalVirtualHeight = computed(() => displayRowKeys.value.length * ROW_HEIGHT)
 const visibleRange = computed(() => {
   const overscan = 10
   const start = Math.max(0, Math.floor(scrollTop.value / ROW_HEIGHT) - overscan)
   const count = Math.ceil(viewportH.value / ROW_HEIGHT) + overscan * 2
-  const end = Math.min(filteredIndices.value.length, start + count)
+  const end = Math.min(displayRowKeys.value.length, start + count)
   return { start, end }
 })
 
 const visibleSlice = computed(() => {
   const { start, end } = visibleRange.value
-  return filteredIndices.value.slice(start, end).map((origIdx, i) => ({
-    origIdx,
+  return displayRowKeys.value.slice(start, end).map((rowKey, i) => ({
+    rowKey,
     visIdx: start + i,
-    row: props.result.rows[origIdx]
+    row: rowKey >= 0 ? props.result.rows[rowKey] : null,
+    newRowId: rowKey < 0 ? newRows.value[newRowIdxFromKey(rowKey)]?.id : undefined
   }))
 })
 
@@ -564,12 +587,12 @@ function focusGrid() {
 }
 
 function selectAll() {
-  if (filteredIndices.value.length === 0 || visibleColumns.value.length === 0) return
+  if (displayRowKeys.value.length === 0 || visibleColumns.value.length === 0) return
   selectionMode.value = 'all'
   selectedRowVrs.clear()
   selectedColVcs.clear()
   selAnchor.value = { vr: 0, vc: 0 }
-  selFocus.value = { vr: filteredIndices.value.length - 1, vc: visibleColumns.value.length - 1 }
+  selFocus.value = { vr: displayRowKeys.value.length - 1, vc: visibleColumns.value.length - 1 }
 }
 
 function selectSingleRow(vr: number) {
@@ -694,7 +717,7 @@ function onColHeaderMouseDown(vc: number, e: MouseEvent) {
     const lo = Math.min(selAnchor.value.vc, vc)
     const hi = Math.max(selAnchor.value.vc, vc)
     for (let c = lo; c <= hi; c++) selectedColVcs.add(c)
-    selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc }
+    selFocus.value = { vr: Math.max(0, displayRowKeys.value.length - 1), vc }
   } else if (e.ctrlKey || e.metaKey) {
     colDragCandidate = null
     if (selectionMode.value !== 'cols') {
@@ -706,14 +729,14 @@ function onColHeaderMouseDown(vc: number, e: MouseEvent) {
     if (selectedColVcs.has(vc)) selectedColVcs.delete(vc)
     else selectedColVcs.add(vc)
     selAnchor.value = { vr: 0, vc }
-    selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc }
+    selFocus.value = { vr: Math.max(0, displayRowKeys.value.length - 1), vc }
   } else {
     selectionMode.value = 'cols'
     selectedColVcs.clear()
     selectedColVcs.add(vc)
     selectedRowVrs.clear()
     selAnchor.value = { vr: 0, vc }
-    selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc }
+    selFocus.value = { vr: Math.max(0, displayRowKeys.value.length - 1), vc }
     const colItem = visibleColumns.value[vc]
     if (colItem) {
       colDragCandidate = { origIdx: colItem.origIdx, startX: e.clientX, startY: e.clientY }
@@ -773,7 +796,7 @@ const hasSelection = computed(() => {
 })
 
 function getSelectedMatrix(): { vrs: number[]; vcs: number[] } {
-  const maxR = filteredIndices.value.length
+  const maxR = displayRowKeys.value.length
   const maxC = visibleColumns.value.length
   const allRows = Array.from({ length: maxR }, (_, i) => i)
   const allCols = Array.from({ length: maxC }, (_, i) => i)
@@ -805,7 +828,7 @@ function getSelectedMatrix(): { vrs: number[]; vcs: number[] } {
 
 const selectionSummaryText = computed(() => {
   if (selectionMode.value === 'none') return ''
-  if (selectionMode.value === 'all') return `All (${filteredIndices.value.length} rows)`
+  if (selectionMode.value === 'all') return `All (${displayRowKeys.value.length} rows)`
   if (selectionMode.value === 'rows') return `${selectedRowVrs.size} row(s)`
   if (selectionMode.value === 'cols') return `${selectedColVcs.size} col(s)`
   if (selAnchor.value && selFocus.value) {
@@ -817,12 +840,18 @@ const selectionSummaryText = computed(() => {
 })
 
 // Cell display & formatting
-function getCellDisplay(origRowIdx: number, origColIdx: number): { text: string; isNull: boolean; modified: boolean } {
-  const key = `${origRowIdx}:${origColIdx}`
+function getCellDisplay(rowKey: number, origColIdx: number): { text: string; isNull: boolean; modified: boolean } {
+  if (rowKey < 0) {
+    const nr = newRows.value[newRowIdxFromKey(rowKey)]
+    const cell = nr?.cells[origColIdx]
+    if (!cell) return { text: '', isNull: false, modified: false }
+    return { text: cell.text, isNull: cell.isNull, modified: true }
+  }
+  const key = `${rowKey}:${origColIdx}`
   if (editedCells[key]) {
     return { text: editedCells[key].text, isNull: editedCells[key].isNull, modified: true }
   }
-  const c = props.result.rows[origRowIdx]?.[origColIdx]
+  const c = props.result.rows[rowKey]?.[origColIdx]
   if (!c) return { text: '', isNull: true, modified: false }
   return { text: c.text, isNull: c.isNull, modified: false }
 }
@@ -859,7 +888,7 @@ function isValueUnchanged(orig: CellValue | undefined, text: string, isNull: boo
 
 const pendingChangeCount = computed(() => {
   let count = Object.keys(editedCells).length
-  if (activeEditCell.value) {
+  if (activeEditCell.value && activeEditCell.value.rowIdx >= 0) {
     const { rowIdx, colIdx } = activeEditCell.value
     const key = `${rowIdx}:${colIdx}`
     const orig = props.result.rows[rowIdx]?.[colIdx]
@@ -881,29 +910,110 @@ function toggleEditLock() {
   toast.info(editMode.value ? 'Inline ROWID editing unlocked.' : 'Edit Lock enabled (read-only).')
 }
 
+function firstEditableVc(): number {
+  const idx = visibleColumns.value.findIndex((c) => !c.col.isRowId && !c.col.isBinary)
+  return idx >= 0 ? idx : 0
+}
+
+function scrollToBottomAndSelect(vr: number, vc: number) {
+  selectionMode.value = 'cells'
+  selectedRowVrs.clear()
+  selectedColVcs.clear()
+  selAnchor.value = { vr, vc }
+  selFocus.value = { vr, vc }
+  nextTick(() => {
+    if (scrollRef.value) {
+      scrollRef.value.scrollTop = scrollRef.value.scrollHeight
+      scrollTop.value = scrollRef.value.scrollTop
+    }
+    focusGrid()
+  })
+}
+
 function addNewRow() {
   if (!editMode.value) return
-  const vals: Record<string, string> = {}
-  const nulls: Record<string, boolean> = {}
-  for (const col of props.result.columns) {
-    if (!col.isRowId && !col.hidden) {
-      vals[col.name] = ''
-      nulls[col.name] = true
+  if (activeEditCell.value) commitCellInput(false)
+  newRows.value.push({ id: nextNewRowId++, cells: {} })
+  const newVr = displayRowKeys.value.length - 1
+  scrollToBottomAndSelect(newVr, firstEditableVc())
+}
+
+function duplicateSelectedRows() {
+  if (!editMode.value || !hasSelection.value) return
+  if (activeEditCell.value) commitCellInput(false)
+  const { vrs } = getSelectedMatrix()
+  let added = 0
+  for (const vr of vrs) {
+    const srcKey = displayRowKeys.value[vr]
+    if (srcKey === undefined) continue
+    const cells: Record<number, { text: string; isNull: boolean }> = {}
+    if (srcKey < 0) {
+      const srcNr = newRows.value[newRowIdxFromKey(srcKey)]
+      if (srcNr) {
+        for (const [colIdxStr, cell] of Object.entries(srcNr.cells)) {
+          cells[Number(colIdxStr)] = { text: cell.text, isNull: cell.isNull }
+        }
+      }
+    } else {
+      props.result.columns.forEach((col, origColIdx) => {
+        if (col.isRowId || col.hidden || col.isBinary) return
+        const d = getCellDisplay(srcKey, origColIdx)
+        if (!d.isNull) {
+          cells[origColIdx] = { text: d.text, isNull: false }
+        }
+      })
     }
+    newRows.value.push({ id: nextNewRowId++, cells })
+    added++
   }
-  newRows.value.push({ values: vals, nulls })
+  if (added > 0) {
+    const firstNewVr = displayRowKeys.value.length - added
+    scrollToBottomAndSelect(firstNewVr, firstEditableVc())
+    toast.success(`Duplicated ${added} row(s) as pending insert.`)
+  }
 }
 
 function toggleDeleteSelectedRows() {
   if (!editMode.value || !hasSelection.value) return
+  if (activeEditCell.value) commitCellInput(false)
   const { vrs } = getSelectedMatrix()
-  const origRows = vrs.map((vr) => filteredIndices.value[vr]).filter((x) => x !== undefined)
-  if (origRows.length === 0) return
-  const allDeleted = origRows.every((r) => deletedRowIndices.has(r))
-  for (const r of origRows) {
-    if (allDeleted) deletedRowIndices.delete(r)
-    else deletedRowIndices.add(r)
+  const newIndices: number[] = []
+  const existingRows: number[] = []
+  for (const vr of vrs) {
+    const rk = displayRowKeys.value[vr]
+    if (rk === undefined) continue
+    if (rk < 0) newIndices.push(newRowIdxFromKey(rk))
+    else existingRows.push(rk)
   }
+  if (newIndices.length > 0) {
+    newIndices.sort((a, b) => b - a)
+    for (const ni of newIndices) {
+      if (ni >= 0 && ni < newRows.value.length) {
+        newRows.value.splice(ni, 1)
+      }
+    }
+    if (activeEditCell.value && activeEditCell.value.rowIdx < 0) {
+      activeEditCell.value = null
+    }
+    resetSelection()
+  }
+  if (existingRows.length > 0) {
+    const allDeleted = existingRows.every((r) => deletedRowIndices.has(r))
+    for (const r of existingRows) {
+      if (allDeleted) deletedRowIndices.delete(r)
+      else deletedRowIndices.add(r)
+    }
+  }
+}
+
+function discardPendingEdits() {
+  if (pendingChangeCount.value === 0) return
+  activeEditCell.value = null
+  deletedRowIndices.clear()
+  for (const k of Object.keys(editedCells)) delete editedCells[k]
+  newRows.value = []
+  resetSelection()
+  toast.info('Pending inline edits discarded.')
 }
 
 // LOB / Cell Viewer Modal
@@ -915,51 +1025,93 @@ const lobState = reactive<{ open: boolean; rowIdx: number; colIdx: number; colNa
   cell: null
 })
 
-function openLobForCell(origRowIdx: number, origColIdx: number) {
+function openLobForCell(rowKey: number, origColIdx: number) {
   const col = props.result.columns[origColIdx]
-  const cell = props.result.rows[origRowIdx]?.[origColIdx]
-  if (!col || !cell) return
-  lobState.rowIdx = origRowIdx
+  if (!col) return
+  if (rowKey < 0) {
+    const disp = getCellDisplay(rowKey, origColIdx)
+    lobState.rowIdx = rowKey
+    lobState.colIdx = origColIdx
+    lobState.colName = col.name
+    lobState.cell = { text: disp.text, isNull: disp.isNull, isLob: col.isLob, isBinary: col.isBinary }
+    lobState.open = true
+    return
+  }
+  const cell = props.result.rows[rowKey]?.[origColIdx]
+  if (!cell) return
+  lobState.rowIdx = rowKey
   lobState.colIdx = origColIdx
   lobState.colName = col.name
   lobState.cell = cell
   lobState.open = true
 }
 
-function openInlineEditor(origRowIdx: number, origColIdx: number) {
+function openInlineEditor(rowKey: number, origColIdx: number, initialText?: string) {
   const col = props.result.columns[origColIdx]
   if (!col || col.isRowId || col.isBinary) return
-  activeEditCell.value = { rowIdx: origRowIdx, colIdx: origColIdx }
-  const disp = getCellDisplay(origRowIdx, origColIdx)
-  activeEditInput.value = disp.isNull ? '' : disp.text
-  nextTick(() => {
-    cellEditorRef.value?.focus()
-    cellEditorRef.value?.select()
-  })
+  activeEditCell.value = { rowIdx: rowKey, colIdx: origColIdx }
+  if (initialText !== undefined) {
+    activeEditInput.value = initialText
+    nextTick(() => {
+      const el = cellEditorRef.value
+      if (!el) return
+      el.focus()
+      const len = el.value.length
+      el.setSelectionRange(len, len)
+    })
+  } else {
+    const disp = getCellDisplay(rowKey, origColIdx)
+    activeEditInput.value = disp.isNull ? '' : disp.text
+    nextTick(() => {
+      cellEditorRef.value?.focus()
+      cellEditorRef.value?.select()
+    })
+  }
 }
 
-function handleCellDblClick(origRowIdx: number, origColIdx: number) {
+function handleCellDblClick(rowKey: number, origColIdx: number) {
   const col = props.result.columns[origColIdx]
-  const cell = props.result.rows[origRowIdx]?.[origColIdx]
-  if (!col || !cell) return
+  if (!col) return
+  if (rowKey < 0) {
+    if (editMode.value && !col.isRowId && !col.isBinary) {
+      openInlineEditor(rowKey, origColIdx)
+    }
+    return
+  }
+  const cell = props.result.rows[rowKey]?.[origColIdx]
+  if (!cell) return
 
   if (cell.isLob || cell.isBinary || cell.text.includes('\n') || cell.text.length > 250 || col.isRowId) {
-    openLobForCell(origRowIdx, origColIdx)
+    openLobForCell(rowKey, origColIdx)
     return
   }
 
   if (editMode.value && !col.isRowId) {
-    openInlineEditor(origRowIdx, origColIdx)
+    openInlineEditor(rowKey, origColIdx)
   } else {
-    openLobForCell(origRowIdx, origColIdx)
+    openLobForCell(rowKey, origColIdx)
   }
 }
 
 function commitCellInput(setNull = false) {
   if (!activeEditCell.value) return
   const { rowIdx, colIdx } = activeEditCell.value
-  const key = `${rowIdx}:${colIdx}`
   const text = setNull ? '' : activeEditInput.value
+  if (rowIdx < 0) {
+    const nr = newRows.value[newRowIdxFromKey(rowIdx)]
+    if (nr) {
+      if (setNull) {
+        nr.cells[colIdx] = { text: '', isNull: true }
+      } else if (text === '') {
+        delete nr.cells[colIdx]
+      } else {
+        nr.cells[colIdx] = { text, isNull: false }
+      }
+    }
+    activeEditCell.value = null
+    return
+  }
+  const key = `${rowIdx}:${colIdx}`
   const orig = props.result.rows[rowIdx]?.[colIdx]
   if (isValueUnchanged(orig, text, setNull)) {
     delete editedCells[key]
@@ -973,7 +1125,7 @@ function onCellEditorTab(prev: boolean) {
   if (!activeEditCell.value) return
   const { rowIdx, colIdx } = activeEditCell.value
   commitCellInput(false)
-  const vr = filteredIndices.value.indexOf(rowIdx)
+  const vr = displayRowKeys.value.indexOf(rowIdx)
   const vc = visibleColumns.value.findIndex((item) => item.origIdx === colIdx)
   if (vr < 0 || vc < 0) return
   const nextVc = vc + (prev ? -1 : 1)
@@ -988,8 +1140,15 @@ function onCellEditorTab(prev: boolean) {
 }
 
 function onLobSave(newText: string, isNull: boolean) {
-  if (lobState.rowIdx >= 0 && lobState.colIdx >= 0 && editMode.value && !props.result.columns[lobState.colIdx]?.isRowId) {
-    editedCells[`${lobState.rowIdx}:${lobState.colIdx}`] = { text: isNull ? '' : newText, isNull }
+  if (lobState.colIdx >= 0 && editMode.value && !props.result.columns[lobState.colIdx]?.isRowId) {
+    if (lobState.rowIdx < 0) {
+      const nr = newRows.value[newRowIdxFromKey(lobState.rowIdx)]
+      if (nr) {
+        nr.cells[lobState.colIdx] = { text: isNull ? '' : newText, isNull }
+      }
+    } else {
+      editedCells[`${lobState.rowIdx}:${lobState.colIdx}`] = { text: isNull ? '' : newText, isNull }
+    }
   }
   lobState.open = false
 }
@@ -1022,10 +1181,24 @@ async function postInlineEdits() {
       else updByRow[rid].values[colName] = patch.text
     }
 
-    const inserts: RowInsert[] = newRows.value.map((nr) => ({
-      values: { ...nr.values },
-      nulls: { ...nr.nulls }
-    }))
+    const inserts: RowInsert[] = []
+    for (let i = 0; i < newRows.value.length; i++) {
+      const nr = newRows.value[i]
+      const values: Record<string, string> = {}
+      const nulls: Record<string, boolean> = {}
+      for (const [colIdxStr, cell] of Object.entries(nr.cells)) {
+        const col = props.result.columns[Number(colIdxStr)]
+        if (!col || col.isRowId || col.hidden) continue
+        if (cell.isNull) nulls[col.name] = true
+        else values[col.name] = cell.text
+      }
+      if (Object.keys(values).length === 0 && Object.keys(nulls).length === 0) {
+        toast.warn(`New row #${i + 1} is empty — enter at least one column or delete it with '-'.`)
+        editBusy.value = false
+        return
+      }
+      inserts.push({ values, nulls })
+    }
 
     const columnTypes: Record<string, string> = {}
     for (const col of props.result.columns) {
@@ -1109,18 +1282,18 @@ async function copyText(txt: string, feedback: string) {
 }
 
 function copySelection(withHeaders: boolean) {
-  if (visibleColumns.value.length === 0 || filteredIndices.value.length === 0) return
+  if (visibleColumns.value.length === 0 || displayRowKeys.value.length === 0) return
   const { vrs, vcs } = getSelectedMatrix()
   const lines: string[] = []
   if (withHeaders) {
     lines.push(vcs.map((vc) => visibleColumns.value[vc].col.name).join('\t'))
   }
   for (const vr of vrs) {
-    const origIdx = filteredIndices.value[vr]
+    const rowKey = displayRowKeys.value[vr]
     lines.push(
       vcs
         .map((vc) => {
-          const d = getCellDisplay(origIdx, visibleColumns.value[vc].origIdx)
+          const d = getCellDisplay(rowKey, visibleColumns.value[vc].origIdx)
           return d.isNull ? '' : d.text
         })
         .join('\t')
@@ -1137,15 +1310,15 @@ function copyHeadersOnly() {
 }
 
 function copyAsExpressionList() {
-  if (visibleColumns.value.length === 0 || filteredIndices.value.length === 0) return
+  if (visibleColumns.value.length === 0 || displayRowKeys.value.length === 0) return
   const { vrs, vcs } = getSelectedMatrix()
   const seen = new Set<string>()
   const vals: string[] = []
   for (const vr of vrs) {
-    const origIdx = filteredIndices.value[vr]
+    const rowKey = displayRowKeys.value[vr]
     for (const vc of vcs) {
       const col = visibleColumns.value[vc].col
-      const d = getCellDisplay(origIdx, visibleColumns.value[vc].origIdx)
+      const d = getCellDisplay(rowKey, visibleColumns.value[vc].origIdx)
       if (d.isNull) continue
       const isNumCol = /NUM|INT|DEC|FLOAT|DOUBLE/i.test(col.databaseType || '')
       const literal =
@@ -1166,7 +1339,7 @@ function copyAsExpressionList() {
 }
 
 function copyAsSqlInserts() {
-  if (visibleColumns.value.length === 0 || filteredIndices.value.length === 0) return
+  if (visibleColumns.value.length === 0 || displayRowKeys.value.length === 0) return
   const { vrs, vcs } = getSelectedMatrix()
   const insertCols = vcs.filter((vc) => !visibleColumns.value[vc].col.isRowId)
   if (insertCols.length === 0) {
@@ -1181,10 +1354,10 @@ function copyAsSqlInserts() {
   const colNames = insertCols.map((vc) => visibleColumns.value[vc].col.name).join(', ')
   const lines: string[] = []
   for (const vr of vrs) {
-    const origIdx = filteredIndices.value[vr]
+    const rowKey = displayRowKeys.value[vr]
     const vals = insertCols.map((vc) => {
       const col = visibleColumns.value[vc].col
-      const d = getCellDisplay(origIdx, visibleColumns.value[vc].origIdx)
+      const d = getCellDisplay(rowKey, visibleColumns.value[vc].origIdx)
       if (d.isNull) return 'NULL'
       const isNumCol = /NUM|INT|DEC|FLOAT|DOUBLE/i.test(col.databaseType || '')
       if (isNumCol && /^-?\d+(\.\d+)?$/.test(d.text.trim())) return d.text.trim()
@@ -1195,42 +1368,119 @@ function copyAsSqlInserts() {
   copyText(lines.join('\n'), `Copied ${lines.length} INSERT statement(s).`)
 }
 
+function setCellValueByRowKey(rowKey: number, origColIdx: number, val: string, isNull: boolean) {
+  if (rowKey < 0) {
+    const nr = newRows.value[newRowIdxFromKey(rowKey)]
+    if (!nr) return
+    if (isNull) {
+      delete nr.cells[origColIdx]
+    } else {
+      nr.cells[origColIdx] = { text: val, isNull: false }
+    }
+    return
+  }
+  editedCells[`${rowKey}:${origColIdx}`] = { text: isNull ? '' : val, isNull }
+}
+
+function applyTabularPaste(startVr: number, startVc: number, rawClip: string) {
+  if (!rawClip) return
+  const lines = rawClip.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
+  if (lines.length > 1 && lines[lines.length - 1] === '') lines.pop()
+  if (lines.length === 0) return
+
+  // Auto-skip header row when gridCopyWithHeader is enabled and clipboard line 0 matches column names
+  if (lines.length >= 2) {
+    const hdr = lines[0].split('\t')
+    if (
+      hdr.length >= 2 &&
+      hdr.every((h, idx) => visibleColumns.value[startVc + idx]?.col.name.toUpperCase() === h.trim().toUpperCase())
+    ) {
+      lines.shift()
+    }
+  }
+
+  const grid = lines.map((line) => line.split('\t'))
+  let updated = 0
+  let addedRows = 0
+
+  // Single scalar value without tabs/newlines fills multi-cell selection if active
+  if (grid.length === 1 && grid[0].length === 1 && selectionMode.value === 'cells') {
+    const val = grid[0][0]
+    const isNull = val === '' || val === '{NULL}'
+    const { vrs, vcs } = getSelectedMatrix()
+    for (const vr of vrs) {
+      const rowKey = displayRowKeys.value[vr]
+      if (rowKey === undefined) continue
+      for (const vc of vcs) {
+        const colItem = visibleColumns.value[vc]
+        if (!colItem || colItem.col.isRowId || colItem.col.isBinary) continue
+        setCellValueByRowKey(rowKey, colItem.origIdx, isNull ? '' : val, isNull)
+        updated++
+      }
+    }
+  } else {
+    // 1-to-1 per-column paste; auto-appends pending new rows if clipboard spans past the bottom
+    for (let rOff = 0; rOff < grid.length; rOff++) {
+      const vr = startVr + rOff
+      while (vr >= displayRowKeys.value.length) {
+        newRows.value.push({ id: nextNewRowId++, cells: {} })
+        addedRows++
+      }
+      const rowKey = displayRowKeys.value[vr]
+      const cells = grid[rOff]
+      for (let cOff = 0; cOff < cells.length; cOff++) {
+        const vc = startVc + cOff
+        if (vc >= visibleColumns.value.length) break
+        const colItem = visibleColumns.value[vc]
+        if (colItem.col.isRowId || colItem.col.isBinary) continue
+        const val = cells[cOff]
+        const isNull = val === '' || val === '{NULL}'
+        setCellValueByRowKey(rowKey, colItem.origIdx, isNull ? '' : val, isNull)
+        updated++
+      }
+    }
+  }
+
+  toast.success(
+    `Pasted ${updated} cell(s)${addedRows > 0 ? ` (+${addedRows} new row${addedRows > 1 ? 's' : ''})` : ''}.`
+  )
+}
+
 async function pasteFromClipboard() {
   if (!editMode.value) {
     toast.warn('Unlock Edit Mode first to paste into the grid.')
     return
   }
-  if (!selAnchor.value) return
+  let startVr = selAnchor.value?.vr ?? -1
+  let startVc = selAnchor.value?.vc ?? 0
+  if (selectionMode.value === 'rows') {
+    startVr = selectedRowVrs.size > 0 ? Math.min(...selectedRowVrs) : startVr
+    startVc = 0
+  }
+  if (startVr < 0) return
   try {
     const clip = await navigator.clipboard.readText()
-    if (!clip) return
-    const rows = clip.replace(/\r\n/g, '\n').replace(/\r/g, '\n').split('\n')
-    if (rows.length > 1 && rows[rows.length - 1] === '') rows.pop()
-    let updated = 0
-    for (let rOff = 0; rOff < rows.length; rOff++) {
-      const vr = selAnchor.value.vr + rOff
-      if (vr >= filteredIndices.value.length) break
-      const origRowIdx = filteredIndices.value[vr]
-      const cells = rows[rOff].split('\t')
-      for (let cOff = 0; cOff < cells.length; cOff++) {
-        const vc = selAnchor.value.vc + cOff
-        if (vc >= visibleColumns.value.length) break
-        const colItem = visibleColumns.value[vc]
-        if (colItem.col.isRowId) continue
-        const val = cells[cOff]
-        const isNull = val === '' || val === '{NULL}'
-        editedCells[`${origRowIdx}:${colItem.origIdx}`] = { text: isNull ? '' : val, isNull }
-        updated++
-      }
-    }
-    toast.success(`Pasted ${updated} cell(s).`)
+    applyTabularPaste(startVr, startVc, clip)
   } catch (e) {
     toast.error('Paste failed: ' + (e instanceof Error ? e.message : String(e)))
   }
 }
 
+function onCellEditorPaste(e: ClipboardEvent) {
+  const clip = e.clipboardData?.getData('text/plain') ?? ''
+  if (!clip.includes('\t') && !clip.includes('\n') && !clip.includes('\r')) return
+  if (!activeEditCell.value) return
+  e.preventDefault()
+  const vr = displayRowKeys.value.indexOf(activeEditCell.value.rowIdx)
+  const vc = visibleColumns.value.findIndex((c) => c.origIdx === activeEditCell.value!.colIdx)
+  activeEditCell.value = null
+  if (vr >= 0 && vc >= 0) {
+    applyTabularPaste(vr, vc, clip)
+  }
+}
+
 function computeColumnTotals() {
-  if (visibleColumns.value.length === 0 || filteredIndices.value.length === 0) return
+  if (visibleColumns.value.length === 0 || displayRowKeys.value.length === 0) return
   const { vrs, vcs } = getSelectedMatrix()
   let cells = 0
   let nonNull = 0
@@ -1241,10 +1491,10 @@ function computeColumnTotals() {
   let max = -Infinity
 
   for (const vr of vrs) {
-    const origIdx = filteredIndices.value[vr]
+    const rowKey = displayRowKeys.value[vr]
     for (const vc of vcs) {
       cells++
-      const d = getCellDisplay(origIdx, visibleColumns.value[vc].origIdx)
+      const d = getCellDisplay(rowKey, visibleColumns.value[vc].origIdx)
       if (d.isNull) continue
       nonNull++
       distinctSet.add(d.text)
@@ -1322,7 +1572,7 @@ function openContextMenu(e: MouseEvent, vr: number, vc: number, source: 'cell' |
       selectedColVcs.add(vc)
       selectedRowVrs.clear()
       selAnchor.value = { vr: 0, vc }
-      selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc }
+      selFocus.value = { vr: Math.max(0, displayRowKeys.value.length - 1), vc }
     }
   } else if (source === 'cell' && vr >= 0 && vc >= 0) {
     if (!isCellSelected(vr, vc)) {
@@ -1335,7 +1585,7 @@ function openContextMenu(e: MouseEvent, vr: number, vc: number, source: 'cell' |
   }
 
   const menuW = 228
-  const menuH = 470
+  const menuH = 530
   const x = Math.min(e.clientX, Math.max(4, window.innerWidth - menuW - 6))
   const y = Math.min(e.clientY, Math.max(4, window.innerHeight - menuH - 6))
   ctxMenu.x = x
@@ -1409,7 +1659,7 @@ function onWindowMouseUp() {
     selectedColVcs.add(newVc)
     selectedRowVrs.clear()
     selAnchor.value = { vr: 0, vc: newVc }
-    selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc: newVc }
+    selFocus.value = { vr: Math.max(0, displayRowKeys.value.length - 1), vc: newVc }
   }
 }
 
@@ -1457,11 +1707,11 @@ function onGridKeyDown(e: KeyboardEvent) {
     totalsInfo.value = null
   } else if (editMode.value && (e.key === 'F2' || e.key === 'Enter')) {
     if (selAnchor.value) {
-      const origRowIdx = filteredIndices.value[selAnchor.value.vr]
+      const rowKey = displayRowKeys.value[selAnchor.value.vr]
       const colItem = visibleColumns.value[selAnchor.value.vc]
-      if (origRowIdx !== undefined && colItem && !colItem.col.isRowId && !colItem.col.isBinary) {
+      if (rowKey !== undefined && colItem && !colItem.col.isRowId && !colItem.col.isBinary) {
         e.preventDefault()
-        openInlineEditor(origRowIdx, colItem.origIdx)
+        openInlineEditor(rowKey, colItem.origIdx)
       }
     }
   } else if (editMode.value && (e.key === 'Delete' || e.key === 'Backspace')) {
@@ -1469,23 +1719,34 @@ function onGridKeyDown(e: KeyboardEvent) {
       e.preventDefault()
       const { vrs, vcs } = getSelectedMatrix()
       for (const vr of vrs) {
-        const origRowIdx = filteredIndices.value[vr]
-        if (origRowIdx === undefined) continue
+        const rowKey = displayRowKeys.value[vr]
+        if (rowKey === undefined) continue
         for (const vc of vcs) {
           const colItem = visibleColumns.value[vc]
-          if (!colItem || colItem.col.isRowId || colItem.col.hidden) continue
-          editedCells[`${origRowIdx}:${colItem.origIdx}`] = { text: '', isNull: true }
+          if (!colItem || colItem.col.isRowId || colItem.col.hidden || colItem.col.isBinary) continue
+          if (rowKey < 0) {
+            const nr = newRows.value[newRowIdxFromKey(rowKey)]
+            if (nr) {
+              if (e.key === 'Delete') {
+                delete nr.cells[colItem.origIdx]
+              } else {
+                nr.cells[colItem.origIdx] = { text: '', isNull: true }
+              }
+            }
+          } else {
+            editedCells[`${rowKey}:${colItem.origIdx}`] = { text: '', isNull: true }
+          }
         }
       }
     }
   } else if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)) {
-    if (filteredIndices.value.length === 0 || visibleColumns.value.length === 0) return
+    if (displayRowKeys.value.length === 0 || visibleColumns.value.length === 0) return
     e.preventDefault()
     const base = selFocus.value ?? selAnchor.value ?? { vr: 0, vc: 0 }
     let vr = base.vr
     let vc = base.vc
     if (e.key === 'ArrowUp') vr = Math.max(0, vr - 1)
-    if (e.key === 'ArrowDown') vr = Math.min(filteredIndices.value.length - 1, vr + 1)
+    if (e.key === 'ArrowDown') vr = Math.min(displayRowKeys.value.length - 1, vr + 1)
     if (e.key === 'ArrowLeft') vc = Math.max(0, vc - 1)
     if (e.key === 'ArrowRight') vc = Math.min(visibleColumns.value.length - 1, vc + 1)
     selectionMode.value = 'cells'
@@ -1495,6 +1756,13 @@ function onGridKeyDown(e: KeyboardEvent) {
       selAnchor.value = { vr, vc }
     }
     selFocus.value = { vr, vc }
+  } else if (editMode.value && selAnchor.value && !e.ctrlKey && !e.metaKey && !e.altKey && e.key.length === 1) {
+    const rowKey = displayRowKeys.value[selAnchor.value.vr]
+    const colItem = visibleColumns.value[selAnchor.value.vc]
+    if (rowKey !== undefined && colItem && !colItem.col.isRowId && !colItem.col.isBinary) {
+      e.preventDefault()
+      openInlineEditor(rowKey, colItem.origIdx, e.key)
+    }
   }
 }
 </script>
@@ -1532,7 +1800,7 @@ function onGridKeyDown(e: KeyboardEvent) {
       <span v-if="editMode" class="edit-mode-badge" title="Inline Edit Mode Active (Double-click / F2 to edit, then Post and F10 Commit)">EDIT</span>
 
       <template v-if="editMode">
-        <button class="tb-icon-btn" title="Insert New Row" @click="addNewRow">
+        <button class="tb-icon-btn" title="Insert New Row" @mousedown.prevent @click="addNewRow">
           <svg viewBox="0 0 16 16" width="14" height="14">
             <path d="M8 3v10M3 8h10" stroke="#5E8F22" stroke-width="1.8" stroke-linecap="round" />
           </svg>
@@ -1540,11 +1808,36 @@ function onGridKeyDown(e: KeyboardEvent) {
         <button
           class="tb-icon-btn"
           :disabled="!hasSelection"
-          title="Mark Selected Row(s) for Delete"
+          title="Duplicate Selected Row(s)"
+          @mousedown.prevent
+          @click="duplicateSelectedRows"
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14">
+            <rect x="2.5" y="4.5" width="7.5" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.2" />
+            <path d="M5.5 4.5V3a1 1 0 0 1 1-1H13a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1h-1.5" fill="none" stroke="#5E8F22" stroke-width="1.3" />
+            <path d="M6.25 7.2v3.6M4.45 9h3.6" stroke="#5E8F22" stroke-width="1.3" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button
+          class="tb-icon-btn"
+          :disabled="!hasSelection"
+          title="Delete Selected Row(s) / Remove Pending Insert"
+          @mousedown.prevent
           @click="toggleDeleteSelectedRows"
         >
           <svg viewBox="0 0 16 16" width="14" height="14">
             <path d="M3 8h10" stroke="#C93B3B" stroke-width="1.8" stroke-linecap="round" />
+          </svg>
+        </button>
+        <button
+          class="tb-icon-btn"
+          :disabled="pendingChangeCount === 0 || editBusy"
+          title="Discard Pending Edits"
+          @mousedown.prevent
+          @click="discardPendingEdits"
+        >
+          <svg viewBox="0 0 16 16" width="14" height="14">
+            <path d="M5 5.5H2.5V3M2.8 5.5A5.5 5.5 0 1 1 3.2 11" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </button>
         <button
@@ -1711,7 +2004,7 @@ function onGridKeyDown(e: KeyboardEvent) {
 
       <span class="tb-stat mono">
         <template v-if="quickFilter.trim()">{{ filteredIndices.length }}/{{ result.rows.length }}</template>
-        <template v-else>{{ result.rows.length }}</template>{{ result.hasMore ? '+' : '' }} rows ({{ result.elapsedMs }} ms)
+        <template v-else>{{ result.rows.length }}</template>{{ result.hasMore ? '+' : '' }} rows<template v-if="newRows.length > 0"> (+{{ newRows.length }} new)</template> ({{ result.elapsedMs }} ms)
         <template v-if="filterColsOnly && colSearchQuery.trim()"> • {{ visibleColumns.length }}/{{ result.columns.length }} cols</template>
         <template v-if="selectionSummaryText"> • {{ selectionSummaryText }}</template>
       </span>
@@ -1728,23 +2021,6 @@ function onGridKeyDown(e: KeyboardEvent) {
       </template>
       <div class="spacer"></div>
       <button class="clr-x" title="Close Totals" @click="totalsInfo = null">×</button>
-    </div>
-
-    <!-- New Pending Inserts Bar (shown when + Row clicked) -->
-    <div v-if="editMode && newRows.length > 0" class="inserts-box">
-      <div class="ins-hdr">Pending New Rows ({{ newRows.length }}):</div>
-      <div v-for="(nr, idx) in newRows" :key="idx" class="ins-row">
-        <span class="mono">#{{ idx + 1 }}</span>
-        <div v-for="col in result.columns.filter((c) => !c.isRowId && !c.hidden)" :key="col.name" class="ins-cell">
-          <label>{{ col.name }}</label>
-          <input
-            v-model="nr.values[col.name]"
-            placeholder="NULL"
-            @input="nr.nulls[col.name] = nr.values[col.name] === ''"
-          />
-        </div>
-        <button class="danger" @click="newRows.splice(idx, 1)">×</button>
-      </div>
     </div>
 
     <!-- Virtual Scrollable Grid -->
@@ -1821,22 +2097,23 @@ function onGridKeyDown(e: KeyboardEvent) {
 
           <tr
             v-for="(item, vIdx) in visibleSlice"
-            :key="item.origIdx"
+            :key="item.rowKey >= 0 ? 'r-' + item.rowKey : 'n-' + item.newRowId"
             :class="{
-              'row-deleted': deletedRowIndices.has(item.origIdx),
-              'row-even': connStore.settings.gridZebraRows && vIdx % 2 === 1,
+              'row-new': item.rowKey < 0,
+              'row-deleted': item.rowKey >= 0 && deletedRowIndices.has(item.rowKey),
+              'row-even': connStore.settings.gridZebraRows && vIdx % 2 === 1 && item.rowKey >= 0,
               'row-active': isRowHighlighted(item.visIdx)
             }"
             :style="{ height: ROW_HEIGHT + 'px' }"
           >
             <td
               class="rn-col"
-              title="Click to select full row (Shift/Ctrl/Drag)"
+              :title="item.rowKey < 0 ? 'Pending new row — Click to select whole row (Ctrl+V pastes across all columns)' : 'Click to select full row (Shift/Ctrl/Drag)'"
               @mousedown.left.prevent="onRowNumMouseDown(item.visIdx, $event)"
               @mouseenter="onRowNumMouseEnter(item.visIdx)"
               @contextmenu.prevent.stop="openContextMenu($event, item.visIdx, 0, 'row')"
             >
-              <span v-if="selAnchor?.vr === item.visIdx || (selectionMode === 'rows' && selectedRowVrs.has(item.visIdx))" class="row-ptr">▸</span>{{ item.visIdx + 1 }}
+              <span v-if="selAnchor?.vr === item.visIdx || (selectionMode === 'rows' && selectedRowVrs.has(item.visIdx))" class="row-ptr">▸</span>{{ item.rowKey < 0 ? '+' : item.visIdx + 1 }}
             </td>
             <td
               v-for="(vcItem, vcIdx) in visibleColumns"
@@ -1844,22 +2121,23 @@ function onGridKeyDown(e: KeyboardEvent) {
               :class="{
                 selected: isCellSelected(item.visIdx, vcIdx),
                 'row-full-sel': selectionMode === 'rows' && selectedRowVrs.has(item.visIdx),
-                modified: getCellDisplay(item.origIdx, vcItem.origIdx).modified,
-                'cell-null': getCellDisplay(item.origIdx, vcItem.origIdx).isNull
+                modified: getCellDisplay(item.rowKey, vcItem.origIdx).modified,
+                'cell-null': getCellDisplay(item.rowKey, vcItem.origIdx).isNull
               }"
               :style="{ maxWidth: (colWidths[vcItem.origIdx] ?? 120) + 'px' }"
               @mousedown.left="onCellMouseDown(item.visIdx, vcIdx, $event)"
               @mouseenter="onCellMouseEnter(item.visIdx, vcIdx)"
-              @dblclick="handleCellDblClick(item.origIdx, vcItem.origIdx)"
+              @dblclick="handleCellDblClick(item.rowKey, vcItem.origIdx)"
               @contextmenu.prevent.stop="openContextMenu($event, item.visIdx, vcIdx, 'cell')"
             >
-              <template v-if="activeEditCell?.rowIdx === item.origIdx && activeEditCell?.colIdx === vcItem.origIdx">
+              <template v-if="activeEditCell?.rowIdx === item.rowKey && activeEditCell?.colIdx === vcItem.origIdx">
                 <input
                   :ref="(el) => { cellEditorRef = el as HTMLInputElement | null }"
                   v-model="activeEditInput"
                   class="cell-editor mono"
                   autofocus
                   @mousedown.stop
+                  @paste="onCellEditorPaste"
                   @keydown.enter.prevent="commitCellInput(false)"
                   @keydown.tab.prevent="onCellEditorTab($event.shiftKey)"
                   @keydown.esc.prevent="activeEditCell = null"
@@ -1867,13 +2145,13 @@ function onGridKeyDown(e: KeyboardEvent) {
                 />
               </template>
               <template v-else>
-                <span v-if="getCellDisplay(item.origIdx, vcItem.origIdx).isNull" class="null-tag">{{
+                <span v-if="getCellDisplay(item.rowKey, vcItem.origIdx).isNull" class="null-tag">{{
                   connStore.settings.gridShowNullLabel ? '{NULL}' : ''
                 }}</span>
                 <span v-else>{{
-                  getCellDisplay(item.origIdx, vcItem.origIdx).modified
-                    ? getCellDisplay(item.origIdx, vcItem.origIdx).text
-                    : formatDisplayCell(getCellDisplay(item.origIdx, vcItem.origIdx).text, vcItem.col)
+                  getCellDisplay(item.rowKey, vcItem.origIdx).modified
+                    ? getCellDisplay(item.rowKey, vcItem.origIdx).text
+                    : formatDisplayCell(getCellDisplay(item.rowKey, vcItem.origIdx).text, vcItem.col)
                 }}</span>
               </template>
             </td>
@@ -1934,6 +2212,25 @@ function onGridKeyDown(e: KeyboardEvent) {
         <span>Paste</span>
         <span class="ctx-sc">Ctrl+V</span>
       </div>
+      <div v-if="editMode" class="ctx-item" @click="addNewRow(); ctxMenu.open = false">
+        <span>Insert New Row</span>
+      </div>
+      <div
+        v-if="editMode"
+        class="ctx-item"
+        :class="{ disabled: !hasSelection }"
+        @click="hasSelection && duplicateSelectedRows(); ctxMenu.open = false"
+      >
+        <span>Duplicate Row</span>
+      </div>
+      <div
+        v-if="editMode"
+        class="ctx-item"
+        :class="{ disabled: pendingChangeCount === 0 }"
+        @click="pendingChangeCount > 0 && discardPendingEdits(); ctxMenu.open = false"
+      >
+        <span>Discard Pending Changes</span>
+      </div>
 
       <div class="ctx-sep"></div>
 
@@ -1948,7 +2245,7 @@ function onGridKeyDown(e: KeyboardEvent) {
         class="ctx-item"
         @click="
           openLobForCell(
-            filteredIndices[ctxMenu.targetVr] ?? 0,
+            displayRowKeys[ctxMenu.targetVr] ?? 0,
             visibleColumns[ctxMenu.targetVc]?.origIdx ?? 0
           );
           ctxMenu.open = false
@@ -2238,36 +2535,6 @@ function onGridKeyDown(e: KeyboardEvent) {
   align-items: center;
   gap: 8px;
 }
-.inserts-box {
-  padding: 4px 6px;
-  background: var(--bg-subtle);
-  border-bottom: 1px solid var(--border-color);
-  max-height: 110px;
-  overflow: auto;
-}
-.ins-hdr {
-  font-size: 11px;
-  font-weight: 600;
-  margin-bottom: 3px;
-}
-.ins-row {
-  display: flex;
-  align-items: center;
-  gap: 6px;
-  margin-bottom: 3px;
-}
-.ins-cell {
-  display: flex;
-  flex-direction: column;
-}
-.ins-cell label {
-  font-size: 10px;
-  color: var(--text-muted);
-}
-.ins-cell input {
-  width: 110px;
-  height: 20px;
-}
 .grid-scroll {
   flex: 1;
   min-height: 0;
@@ -2512,6 +2779,13 @@ function onGridKeyDown(e: KeyboardEvent) {
 }
 .data-tbl td.modified {
   background: var(--env-qas-bg);
+}
+.row-new td:not(.rn-col):not(.selected):not(.modified) {
+  background: var(--env-dev-bg);
+}
+.row-new td.rn-col {
+  color: var(--env-dev-fg);
+  font-weight: 700;
 }
 .row-deleted td {
   text-decoration: line-through;
