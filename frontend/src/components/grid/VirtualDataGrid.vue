@@ -92,7 +92,7 @@ const toast = useToastStore()
 const dialog = useDialogStore()
 
 const ROW_HEIGHT = 22
-const RN_COL_WIDTH = 44
+const RN_COL_WIDTH = 48
 
 const props = defineProps<{
   tabId: string
@@ -124,6 +124,41 @@ let warnedPartialSortResultId = ''
 
 // Resizable column widths (keyed by original column index)
 const colWidths = reactive<Record<number, number>>({})
+
+const currentTabSession = computed(() => connStore.tabs.find((t) => t.tabId === props.tabId)?.session ?? null)
+const isTabDirtyTx = computed(() => Boolean(currentTabSession.value?.dirtyTx))
+const uncommittedTx = computed(() => connStore.getUncommittedTx(props.tabId))
+const uncommittedInsertedSet = computed(() => new Set(uncommittedTx.value.insertedRowIds))
+const uncommittedUpdatedSet = computed(() => new Set(uncommittedTx.value.updatedRowIds))
+
+function getUncommittedKind(rowKey: number): 'insert' | 'update' | null {
+  if (rowKey < 0 || !isTabDirtyTx.value || props.result.rowIdColIndex < 0) return null
+  const rid = props.result.rows[rowKey]?.[props.result.rowIdColIndex]?.text?.trim()
+  if (!rid) return null
+  if (uncommittedInsertedSet.value.has(rid)) return 'insert'
+  if (uncommittedUpdatedSet.value.has(rid)) return 'update'
+  return null
+}
+
+const uncommittedSummary = computed(() => {
+  const parts: string[] = []
+  const ins = uncommittedTx.value.insertedRowIds.length
+  const upd = uncommittedTx.value.updatedRowIds.length
+  const del = uncommittedTx.value.deletedCount
+  if (ins > 0) parts.push(`${ins} inserted`)
+  if (upd > 0) parts.push(`${upd} updated`)
+  if (del > 0) parts.push(`${del} deleted`)
+  return parts.join(', ')
+})
+
+async function commitFromBanner() {
+  await connStore.commitActiveTab()
+}
+
+async function rollbackFromBanner() {
+  await connStore.rollbackActiveTab()
+  emit('refreshAfterPost', { message: 'Transaction rolled back.', reload: true })
+}
 
 // Inline Editing State (ROWID backed)
 interface PendingNewRow {
@@ -1220,6 +1255,12 @@ async function postInlineEdits() {
     if (tabObj?.session) {
       tabObj.session.dirtyTx = res.dirtyTx
     }
+    connStore.recordUncommittedEdits(props.tabId, {
+      insertedRowIds: res.insertedRowIds,
+      updatedRowIds: res.updatedRowIds,
+      deletedRowIds: deletes,
+      deletedCount: res.deleted
+    })
 
     // Patch committed updates directly onto displayed rows so edits don't visually revert
     for (const [key, patch] of Object.entries(editedCells)) {
@@ -1257,9 +1298,7 @@ async function postInlineEdits() {
     emit('refreshAfterPost', { message: res.message, reload: hadInserts })
     if (connStore.settings.commitOnPost) {
       const committedInfo = await azurApi.commitTab(props.tabId)
-      if (tabObj?.session) {
-        tabObj.session.dirtyTx = committedInfo.dirtyTx
-      }
+      connStore.updateTabSession(committedInfo)
       toast.success('Changes posted & committed.')
     } else {
       toast.success(res.message || 'Changes posted to Oracle (press F10 to Commit).')
@@ -2010,6 +2049,21 @@ function onGridKeyDown(e: KeyboardEvent) {
       </span>
     </div>
 
+    <!-- Uncommitted Transaction Warning Banner -->
+    <div v-if="isTabDirtyTx" class="uncommitted-bar mono">
+      <span class="uncom-warn-ico">⚠</span>
+      <span class="uncom-msg">
+        Uncommitted transaction<template v-if="uncommittedSummary"> ({{ uncommittedSummary }})</template> — visible only in this session until Commit.
+      </span>
+      <div class="spacer"></div>
+      <button type="button" class="uncom-btn commit" title="Commit Transaction (F10)" @click="commitFromBanner">
+        Commit (F10)
+      </button>
+      <button type="button" class="uncom-btn rollback" title="Rollback Transaction (Shift+F10)" @click="rollbackFromBanner">
+        Rollback (Shift+F10)
+      </button>
+    </div>
+
     <!-- Column Totals Summary Bar -->
     <div v-if="totalsInfo" class="totals-bar mono">
       <span><strong>Totals</strong> ({{ totalsInfo.cells }} cells, {{ totalsInfo.nonNull }} non-null, {{ totalsInfo.distinct }} distinct)</span>
@@ -2100,6 +2154,8 @@ function onGridKeyDown(e: KeyboardEvent) {
             :key="item.rowKey >= 0 ? 'r-' + item.rowKey : 'n-' + item.newRowId"
             :class="{
               'row-new': item.rowKey < 0,
+              'row-uncommitted-ins': getUncommittedKind(item.rowKey) === 'insert',
+              'row-uncommitted-upd': getUncommittedKind(item.rowKey) === 'update',
               'row-deleted': item.rowKey >= 0 && deletedRowIndices.has(item.rowKey),
               'row-even': connStore.settings.gridZebraRows && vIdx % 2 === 1 && item.rowKey >= 0,
               'row-active': isRowHighlighted(item.visIdx)
@@ -2108,12 +2164,20 @@ function onGridKeyDown(e: KeyboardEvent) {
           >
             <td
               class="rn-col"
-              :title="item.rowKey < 0 ? 'Pending new row — Click to select whole row (Ctrl+V pastes across all columns)' : 'Click to select full row (Shift/Ctrl/Drag)'"
+              :title="
+                item.rowKey < 0
+                  ? 'Pending new row — Click to select whole row (Ctrl+V pastes across all columns)'
+                  : getUncommittedKind(item.rowKey) === 'insert'
+                    ? 'Uncommitted INSERT — Visible only in this session (F10 Commit / Shift+F10 Rollback)'
+                    : getUncommittedKind(item.rowKey) === 'update'
+                      ? 'Uncommitted UPDATE — Visible only in this session (F10 Commit / Shift+F10 Rollback)'
+                      : 'Click to select full row (Shift/Ctrl/Drag)'
+              "
               @mousedown.left.prevent="onRowNumMouseDown(item.visIdx, $event)"
               @mouseenter="onRowNumMouseEnter(item.visIdx)"
               @contextmenu.prevent.stop="openContextMenu($event, item.visIdx, 0, 'row')"
             >
-              <span v-if="selAnchor?.vr === item.visIdx || (selectionMode === 'rows' && selectedRowVrs.has(item.visIdx))" class="row-ptr">▸</span>{{ item.rowKey < 0 ? '+' : item.visIdx + 1 }}
+              <span v-if="selAnchor?.vr === item.visIdx || (selectionMode === 'rows' && selectedRowVrs.has(item.visIdx))" class="row-ptr">▸</span><span v-if="getUncommittedKind(item.rowKey)" class="uncom-dot">●</span>{{ item.rowKey < 0 ? '+' : item.visIdx + 1 }}
             </td>
             <td
               v-for="(vcItem, vcIdx) in visibleColumns"
@@ -2525,6 +2589,45 @@ function onGridKeyDown(e: KeyboardEvent) {
 .spacer {
   flex: 1;
 }
+.uncommitted-bar {
+  padding: 3px 8px;
+  font-size: 11px;
+  background: var(--env-qas-bg);
+  border-bottom: 1px solid var(--env-qas-fg);
+  color: var(--text-primary);
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.uncom-warn-ico {
+  color: var(--env-qas-fg);
+  font-weight: 700;
+}
+.uncom-msg {
+  font-size: 11px;
+}
+.uncom-btn {
+  height: 19px;
+  padding: 0 7px;
+  font-size: 10.5px;
+  font-weight: 600;
+  border-radius: 2px;
+  cursor: pointer;
+}
+.uncom-btn.commit {
+  background: var(--env-dev-bg);
+  color: var(--env-dev-fg);
+  border: 1px solid var(--env-dev-fg);
+}
+.uncom-btn.rollback {
+  background: var(--env-prd-bg);
+  color: var(--env-prd-fg);
+  border: 1px solid var(--env-prd-fg);
+}
+.uncom-btn:hover {
+  opacity: 0.88;
+}
 .totals-bar {
   padding: 3px 8px;
   font-size: 11px;
@@ -2669,8 +2772,8 @@ function onGridKeyDown(e: KeyboardEvent) {
   user-select: none;
 }
 .rn-col {
-  width: 44px;
-  min-width: 44px;
+  width: 48px;
+  min-width: 48px;
   text-align: right !important;
   color: var(--text-muted);
   background: var(--bg-chrome);
@@ -2786,6 +2889,20 @@ function onGridKeyDown(e: KeyboardEvent) {
 .row-new td.rn-col {
   color: var(--env-dev-fg);
   font-weight: 700;
+}
+.row-uncommitted-ins td.rn-col,
+.row-uncommitted-upd td.rn-col {
+  box-shadow: inset 3px 0 0 0 var(--env-qas-fg);
+}
+.row-uncommitted-ins td:not(.rn-col):not(.selected):not(.modified),
+.row-uncommitted-upd td:not(.rn-col):not(.selected):not(.modified) {
+  background: var(--env-qas-bg);
+  background: color-mix(in srgb, var(--env-qas-bg) 55%, transparent);
+}
+.uncom-dot {
+  color: var(--env-qas-fg);
+  font-size: 9px;
+  margin-right: 2px;
 }
 .row-deleted td {
   text-decoration: line-through;

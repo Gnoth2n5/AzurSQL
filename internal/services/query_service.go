@@ -14,6 +14,8 @@ import (
 
 	"azursql/internal/oracle"
 	"azursql/internal/sqlparse"
+
+	go_ora "github.com/sijms/go-ora/v2"
 )
 
 const (
@@ -109,11 +111,13 @@ type InlineEditRequest struct {
 }
 
 type InlineEditResult struct {
-	Updated int64  `json:"updated"`
-	Inserted int64 `json:"inserted"`
-	Deleted int64  `json:"deleted"`
-	DirtyTx bool   `json:"dirtyTx"`
-	Message string `json:"message"`
+	Updated        int64    `json:"updated"`
+	Inserted       int64    `json:"inserted"`
+	Deleted        int64    `json:"deleted"`
+	InsertedRowIDs []string `json:"insertedRowIds,omitempty"`
+	UpdatedRowIDs  []string `json:"updatedRowIds,omitempty"`
+	DirtyTx        bool     `json:"dirtyTx"`
+	Message        string   `json:"message"`
 }
 
 type activeCursor struct {
@@ -772,6 +776,9 @@ func (q *QueryService) ApplyInlineEdits(ctx context.Context, tabID string, req I
 			q.sessions.HandleError(tabID, err)
 			return out, fmt.Errorf("update rowid %s: %w", upd.RowID, err)
 		}
+		if ridTrim := strings.TrimSpace(upd.RowID); ridTrim != "" {
+			out.UpdatedRowIDs = append(out.UpdatedRowIDs, ridTrim)
+		}
 		out.Updated++
 	}
 
@@ -802,11 +809,24 @@ func (q *QueryService) ApplyInlineEdits(ctx context.Context, tabID string, req I
 		if len(cols) == 0 {
 			continue
 		}
-		sqlStr := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)",
+		baseSQL := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)",
 			target, strings.Join(cols, ", "), strings.Join(phs, ", "))
-		if _, err := sess.ExecContext(ctx, sqlStr, args...); err != nil {
-			q.sessions.HandleError(tabID, err)
-			return out, fmt.Errorf("insert row: %w", err)
+		retSQL := fmt.Sprintf("%s RETURNING ROWIDTOCHAR(ROWID) INTO :%d", baseSQL, idx)
+		var ridOut string
+		argsRet := append(append([]any(nil), args...), go_ora.Out{Dest: &ridOut, Size: 64})
+		if _, err := sess.ExecContext(ctx, retSQL, argsRet...); err != nil {
+			errUp := strings.ToUpper(err.Error())
+			if strings.Contains(errUp, "ORA-22816") || strings.Contains(errUp, "ORA-01445") {
+				if _, fbErr := sess.ExecContext(ctx, baseSQL, args...); fbErr != nil {
+					q.sessions.HandleError(tabID, fbErr)
+					return out, fmt.Errorf("insert row: %w", fbErr)
+				}
+			} else {
+				q.sessions.HandleError(tabID, err)
+				return out, fmt.Errorf("insert row: %w", err)
+			}
+		} else if ridTrim := strings.TrimSpace(ridOut); ridTrim != "" {
+			out.InsertedRowIDs = append(out.InsertedRowIDs, ridTrim)
 		}
 		out.Inserted++
 	}

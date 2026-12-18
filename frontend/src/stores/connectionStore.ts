@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { ref, computed } from 'vue'
+import { ref, reactive, computed } from 'vue'
 import {
   azurApi,
   isWailsRuntime,
@@ -21,6 +21,18 @@ export interface WorkspaceTab {
   title: string
   kind: 'sql' | 'program' | 'table' | 'diff' | 'test' | 'plan' | 'search' | 'monitor' | 'welcome'
   session: TabSessionInfo | null
+}
+
+export interface UncommittedTxState {
+  insertedRowIds: string[]
+  updatedRowIds: string[]
+  deletedCount: number
+}
+
+const EMPTY_UNCOMMITTED: UncommittedTxState = {
+  insertedRowIds: [],
+  updatedRowIds: [],
+  deletedCount: 0
 }
 
 let tabCounter = 1
@@ -118,8 +130,56 @@ export const useConnectionStore = defineStore('connection', () => {
   const editingProfile = ref<ConnectionProfile | null>(null)
   const targetTabForConnect = ref<string>('sql-1')
   const lastBannerError = ref<string>('')
+  const uncommittedTxMap = reactive<Record<string, UncommittedTxState>>({})
 
   const activeTab = computed(() => tabs.value.find((t) => t.tabId === activeTabId.value) ?? null)
+
+  function clearUncommittedTx(tabId: string) {
+    delete uncommittedTxMap[tabId]
+  }
+
+  function getUncommittedTx(tabId: string): UncommittedTxState {
+    return uncommittedTxMap[tabId] ?? EMPTY_UNCOMMITTED
+  }
+
+  function recordUncommittedEdits(
+    tabId: string,
+    payload: {
+      insertedRowIds?: string[]
+      updatedRowIds?: string[]
+      deletedRowIds?: string[]
+      deletedCount?: number
+    }
+  ) {
+    if (!uncommittedTxMap[tabId]) {
+      uncommittedTxMap[tabId] = { insertedRowIds: [], updatedRowIds: [], deletedCount: 0 }
+    }
+    const entry = uncommittedTxMap[tabId]
+    const insSet = new Set(entry.insertedRowIds)
+    const updSet = new Set(entry.updatedRowIds)
+
+    for (const rid of payload.deletedRowIds ?? []) {
+      const r = rid.trim()
+      if (!r) continue
+      insSet.delete(r)
+      updSet.delete(r)
+    }
+    for (const rid of payload.insertedRowIds ?? []) {
+      const r = rid.trim()
+      if (!r) continue
+      insSet.add(r)
+      updSet.delete(r)
+    }
+    for (const rid of payload.updatedRowIds ?? []) {
+      const r = rid.trim()
+      if (!r || insSet.has(r)) continue
+      updSet.add(r)
+    }
+
+    entry.insertedRowIds = Array.from(insSet)
+    entry.updatedRowIds = Array.from(updSet)
+    entry.deletedCount += payload.deletedCount ?? 0
+  }
 
   function applyTheme(theme: 'classic' | 'night') {
     document.documentElement.setAttribute('data-theme', theme)
@@ -200,6 +260,9 @@ export const useConnectionStore = defineStore('connection', () => {
     const t = tabs.value.find((x) => x.tabId === s.tabId)
     if (t) {
       t.session = s
+    }
+    if (!s.dirtyTx || s.status !== 'connected') {
+      clearUncommittedTx(s.tabId)
     }
   }
 
@@ -324,6 +387,7 @@ export const useConnectionStore = defineStore('connection', () => {
     if (isWailsRuntime()) {
       await azurApi.disconnectTab(tabId).catch(() => {})
     }
+    clearUncommittedTx(tabId)
     tabs.value.splice(idx, 1)
     if (tabs.value.length === 0) {
       createSqlTab(false)
@@ -615,6 +679,9 @@ export const useConnectionStore = defineStore('connection', () => {
     moveConnectionToFolder,
     reorderConnections,
     reorderFolders,
-    updateTabSession
+    updateTabSession,
+    getUncommittedTx,
+    recordUncommittedEdits,
+    clearUncommittedTx
   }
 })

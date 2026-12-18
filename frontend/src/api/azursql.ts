@@ -285,6 +285,8 @@ export interface InlineEditResult {
   updated: number
   inserted: number
   deleted: number
+  insertedRowIds?: string[]
+  updatedRowIds?: string[]
   dirtyTx: boolean
   message: string
 }

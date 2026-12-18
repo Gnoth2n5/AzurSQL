@@ -1847,6 +1847,26 @@ func TestLiveOracle_G09_ForUpdateAutoRowIDAndInlineDML(t *testing.T) {
 	if err != nil || editRes.Updated != 1 || editRes.Inserted != 1 || editRes.Deleted != 1 || !editRes.DirtyTx {
 		t.Fatalf("ApplyInlineEdits mismatch: err=%v res=%+v", err, editRes)
 	}
+	if len(editRes.UpdatedRowIDs) != 1 || editRes.UpdatedRowIDs[0] != rid1 {
+		t.Fatalf("expected UpdatedRowIDs=[%s], got %v", rid1, editRes.UpdatedRowIDs)
+	}
+	if len(editRes.InsertedRowIDs) != 1 || strings.TrimSpace(editRes.InsertedRowIDs[0]) == "" {
+		t.Fatalf("expected 1 non-empty InsertedRowID from RETURNING ROWIDTOCHAR(ROWID), got %v", editRes.InsertedRowIDs)
+	}
+	insertedRID := editRes.InsertedRowIDs[0]
+
+	// Re-query BEFORE commit (with FOR UPDATE / ROWID) and verify the returned InsertedRowID matches the row returned in this session
+	qPreCommit, err := qs.Execute(ctx, services.ExecuteRequest{
+		TabID: "g09-forupd",
+		SQL:   "SELECT * FROM AZUR_TEST_FORUPD WHERE id = 3 FOR UPDATE",
+	})
+	if err != nil || len(qPreCommit.Results[0].Rows) != 1 || qPreCommit.Results[0].RowIDColIndex < 0 {
+		t.Fatalf("pre-commit query failed: err=%v res=%+v", err, qPreCommit)
+	}
+	queriedRID := qPreCommit.Results[0].Rows[0][qPreCommit.Results[0].RowIDColIndex].Text
+	if queriedRID != insertedRID {
+		t.Fatalf("expected pre-commit queried ROWID %q == InsertedRowID %q", queriedRID, insertedRID)
+	}
 	if _, err := sm.CommitTab("g09-forupd"); err != nil {
 		t.Fatalf("CommitTab failed: %v", err)
 	}
