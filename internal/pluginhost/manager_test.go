@@ -372,3 +372,58 @@ func TestProxyNoCSSOption(t *testing.T) {
 		t.Fatalf("expected 1 upstream hit when noCSS=false, got %d", hits)
 	}
 }
+
+func TestProxySkipsInjectionForAjaxAndFragments(t *testing.T) {
+	const fullDoc = `<!doctype html><html><head><title>T</title></head><body>ok</body></html>`
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		switch r.URL.Path {
+		case "/index.php":
+			_, _ = io.WriteString(w, "captcha")
+		case "/frag":
+			_, _ = io.WriteString(w, "<div>hello</div>")
+		case "/doc":
+			_, _ = io.WriteString(w, fullDoc)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	mgr := NewManager(t.TempDir(), t.TempDir())
+	defer mgr.Close()
+	base, err := mgr.EnsureStarted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(upstream.URL)
+	getWithHeaders := func(path string, headers map[string]string) string {
+		req, _ := http.NewRequest(http.MethodGet, base+"/p/mini-web/http/"+u.Host+path, nil)
+		for k, v := range headers {
+			req.Header.Set(k, v)
+		}
+		resp, reqErr := http.DefaultClient.Do(req)
+		if reqErr != nil {
+			t.Fatal(reqErr)
+		}
+		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		return string(body)
+	}
+
+	if got := getWithHeaders("/index.php", nil); got != "captcha" {
+		t.Fatalf("expected raw 'captcha' without injection, got %q", got)
+	}
+	if got := getWithHeaders("/frag", nil); got != "<div>hello</div>" {
+		t.Fatalf("expected raw HTML fragment without injection, got %q", got)
+	}
+	if got := getWithHeaders("/doc", map[string]string{"Sec-Fetch-Dest": "empty"}); got != fullDoc {
+		t.Fatalf("expected untouched doc for Sec-Fetch-Dest=empty, got %q", got)
+	}
+	if got := getWithHeaders("/doc", map[string]string{"X-Requested-With": "XMLHttpRequest"}); got != fullDoc {
+		t.Fatalf("expected untouched doc for X-Requested-With=XMLHttpRequest, got %q", got)
+	}
+	if got := getWithHeaders("/doc", map[string]string{"Sec-Fetch-Dest": "iframe"}); !strings.Contains(got, "/runtime/page-bridge.js") {
+		t.Fatalf("expected injected page-bridge.js for Sec-Fetch-Dest=iframe, got %q", got)
+	}
+}

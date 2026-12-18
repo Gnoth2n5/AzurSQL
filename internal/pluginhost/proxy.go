@@ -24,11 +24,30 @@ import (
 var (
 	reAttrURL    = regexp.MustCompile(`(?i)(\b(?:href|src|action)\s*=\s*)(["'])([^"']*)(["'])`)
 	reCSSUrl     = regexp.MustCompile(`(?i)(url\(\s*)(["']?)([^)"']+)(["']?)(\s*\))`)
-	reMetaCharset = regexp.MustCompile(`(?is)<meta[^>]+charset\s*=[^>]*>`)
-	reHeadOpen   = regexp.MustCompile(`(?i)<head[^>]*>`)
-	reBodyClose  = regexp.MustCompile(`(?i)</body>`)
-	reHTMLOpen   = regexp.MustCompile(`(?i)<html[^>]*>`)
+	reMetaCharset   = regexp.MustCompile(`(?is)<meta[^>]+charset\s*=[^>]*>`)
+	reHeadOpen      = regexp.MustCompile(`(?i)<head[^>]*>`)
+	reBodyClose     = regexp.MustCompile(`(?i)</body>`)
+	reHTMLOpen      = regexp.MustCompile(`(?i)<html[^>]*>`)
+	reHTMLDocMarker = regexp.MustCompile(`(?i)<(?:!doctype\s+html|html\b|head\b|body\b)`)
 )
+
+func isDocumentNavigationRequest(r *http.Request) bool {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get("X-Requested-With")), "XMLHttpRequest") {
+		return false
+	}
+	dest := strings.ToLower(strings.TrimSpace(r.Header.Get("Sec-Fetch-Dest")))
+	if dest != "" && dest != "document" && dest != "iframe" {
+		return false
+	}
+	return true
+}
+
+func looksLikeHTMLDocument(htmlText string) bool {
+	if len(htmlText) > 4096 {
+		htmlText = htmlText[:4096]
+	}
+	return reHTMLDocMarker.MatchString(htmlText)
+}
 
 type ProxyOptions struct {
 	NoImg   bool `json:"noImg"`
@@ -265,7 +284,11 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		msg := "Proxy request failed: " + err.Error()
 		applog.Error("MINIWEB", "Proxy %s %s failed (%dms): %v", r.Method, targetURL.String(), time.Since(startedAt).Milliseconds(), err)
-		m.renderProxyErrorHTML(w, http.StatusBadGateway, targetURL.String(), msg)
+		if isDocumentNavigationRequest(r) {
+			m.renderProxyErrorHTML(w, http.StatusBadGateway, targetURL.String(), msg)
+		} else {
+			http.Error(w, msg, http.StatusBadGateway)
+		}
 		return
 	}
 	defer resp.Body.Close()
@@ -312,25 +335,31 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		msg := "Read upstream failed: " + err.Error()
 		applog.Error("MINIWEB", "Read upstream %s failed (%dms): %v", targetURL.String(), time.Since(startedAt).Milliseconds(), err)
-		m.renderProxyErrorHTML(w, http.StatusBadGateway, targetURL.String(), msg)
+		if isDocumentNavigationRequest(r) {
+			m.renderProxyErrorHTML(w, http.StatusBadGateway, targetURL.String(), msg)
+		} else {
+			http.Error(w, msg, http.StatusBadGateway)
+		}
 		return
 	}
 
 	ctLower := strings.ToLower(ct)
-	if strings.Contains(ctLower, "text/html") || strings.Contains(ctLower, "application/xhtml+xml") {
+	if (strings.Contains(ctLower, "text/html") || strings.Contains(ctLower, "application/xhtml+xml")) && isDocumentNavigationRequest(r) {
 		utf8HTML := decodeHTMLToUTF8(bodyBytes, ct)
-		rewritten, extCount := m.rewriteAndInjectHTML(pluginID, targetURL, utf8HTML)
-		elapsedMs := time.Since(startedAt).Milliseconds()
-		if resp.StatusCode >= 400 {
-			applog.Warn("MINIWEB", "Loaded HTML %s (status=%d, bytes=%d, ext=%d, %dms)", targetURL.String(), resp.StatusCode, len(rewritten), extCount, elapsedMs)
-		} else {
-			applog.Info("MINIWEB", "Loaded HTML %s (status=%d, bytes=%d, ext=%d, %dms)", targetURL.String(), resp.StatusCode, len(rewritten), extCount, elapsedMs)
+		if looksLikeHTMLDocument(utf8HTML) {
+			rewritten, extCount := m.rewriteAndInjectHTML(pluginID, targetURL, utf8HTML)
+			elapsedMs := time.Since(startedAt).Milliseconds()
+			if resp.StatusCode >= 400 {
+				applog.Warn("MINIWEB", "Loaded HTML %s (status=%d, bytes=%d, ext=%d, %dms)", targetURL.String(), resp.StatusCode, len(rewritten), extCount, elapsedMs)
+			} else {
+				applog.Info("MINIWEB", "Loaded HTML %s (status=%d, bytes=%d, ext=%d, %dms)", targetURL.String(), resp.StatusCode, len(rewritten), extCount, elapsedMs)
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Header().Set("Cache-Control", "no-store")
+			w.WriteHeader(resp.StatusCode)
+			_, _ = w.Write(rewritten)
+			return
 		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		w.WriteHeader(resp.StatusCode)
-		_, _ = w.Write(rewritten)
-		return
 	}
 
 	if strings.Contains(ctLower, "text/css") {
