@@ -67,11 +67,11 @@ Lệnh: `go test -tags=oracle_integration -timeout 120s -race -count=1 -v ./inte
 - Kiểm tra kiến trúc tách GUI khỏi `internal/`: không có import `github.com/wailsapp/wails` trong `internal/{oracle,storage,crypto,config,sqlparse,services}` (`NO_WAILS_IN_CORE`) và không còn dialog trình duyệt native (`NO_NATIVE_DIALOGS`).
 
 ### 2.3 Frontend & Cross-Compile Release Packaging (`v1.5.0`)
-- `cd frontend && pnpm typecheck && pnpm build`: **PASS** (`vue-tsc --noEmit` 0 lỗi; Vite build 1000 modules, `6.08s`).
+- `cd frontend && pnpm typecheck && pnpm build`: **PASS** (`vue-tsc --noEmit` 0 lỗi; Vite build 1000 modules, `9.22s`).
 - `make package-win`: **PASS** (`CGO_ENABLED=0 GOOS=windows GOARCH=amd64`, `-tags desktop,production -ldflags="-H windowsgui -s -w"` + `rsrc_windows_amd64.syso`).
 - Thư mục phát hành: [AzurSQL-win64-portable/](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/AzurSQL-win64-portable)
-  - `AzurSQL.exe`: `39,580,672` bytes (`PE32+ executable for MS Windows 6.01 (GUI), x86-64, 9 sections`), nhúng trực tiếp bộ icon mới từ [icon/AzurSQL.ico](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/icon/AzurSQL.ico) (6 độ phân giải `16..256px` qua resource ID `#3` cho cả Explorer & Taskbar/Alt+Tab/Dialog, đồng bộ trong Menu Bar gộp Title Bar `#1F3033`, Modal kéo tự do & Favicon), hiển thị cụm **RAM (App + WebView2)** ở Status Bar đáy, kéo-thả sắp xếp thứ tự Connection & Folder lưu vĩnh viễn (`sort_order`), Manifest `PerMonitorV2` High-DPI, Version Info `1.5.0.0`.
-  - `SHA256`: `bfe88412232fb362943cde4f2e968e6a6e4f3650efe704869df013a3f561c10b`
+  - `AzurSQL.exe`: `39,586,304` bytes (`PE32+ executable for MS Windows 6.01 (GUI), x86-64, 9 sections`), nhúng trực tiếp bộ icon mới từ [icon/AzurSQL.ico](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/icon/AzurSQL.ico) (6 độ phân giải `16..256px` qua resource ID `#3` cho cả Explorer & Taskbar/Alt+Tab/Dialog, đồng bộ trong Menu Bar gộp Title Bar `#1F3033`, Modal kéo tự do & Favicon), hiển thị cụm **RAM (App + WebView2)** ở Status Bar đáy, kéo-thả sắp xếp thứ tự Connection & Folder (`sort_order`), kéo-thả đổi vị trí cột trên Data Grid (giữ khi `F8` cùng tập cột), chuyển kết nối DB trên cùng tab an toàn (atomic swap, giải `TNSAlias` mới nhất, tooltip `USER@DB_NAME (SERVICE_NAME)` thật từ Oracle), Manifest `PerMonitorV2` High-DPI, Version Info `1.5.0.0`.
+  - `SHA256`: `3f2b0a0552676156fc212e637244d22082e9b657d5ef78e50fe9b88ba83d422e`
   - `README.txt`: hướng dẫn chạy portable (`888` bytes) và bảng phím tắt.
   - Không chứa sẵn `data/azursql.db` hay thông tin đăng nhập DB mẫu.
 

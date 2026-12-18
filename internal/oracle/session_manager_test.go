@@ -231,3 +231,70 @@ func TestStopReturnsPromptlyWhenCloseBlocks(t *testing.T) {
 		t.Fatalf("expected all tab bindings cleared after Stop()")
 	}
 }
+
+type failingOnHostDriver struct {
+	fakeDriver
+	failHost string
+}
+
+func (d *failingOnHostDriver) Open(ctx context.Context, cfg ConnConfig) (RawSession, error) {
+	if cfg.Host == d.failHost {
+		return nil, errors.New("ORA-12541: TNS:no listener")
+	}
+	return d.fakeDriver.Open(ctx, cfg)
+}
+
+func TestSessionManager_SwitchConnectionAtomicAndNoStaleReuse(t *testing.T) {
+	ctx := context.Background()
+	drv := &failingOnHostDriver{failHost: "broken-host"}
+
+	// 1. Multi mode: switching PRD -> QAS on same tab must open a new session and close old PRD session.
+	mgr := NewSessionManager(drv, nil)
+	mgr.SetMode(ModeMulti)
+	cfgPRD := ConnConfig{ConnType: "direct", Host: "prd-host", Port: 1521, ServiceName: "PRD", Username: "LMS"}
+	cfgQAS := ConnConfig{ConnType: "direct", Host: "qas-host", Port: 1521, ServiceName: "QAS", Username: "LMS"}
+
+	s1, err := mgr.ConnectTab(ctx, "sql-1", 1, "LMS PRD", "PRD", cfgPRD)
+	if err != nil {
+		t.Fatalf("connect PRD: %v", err)
+	}
+	raw1, _ := mgr.GetSession("sql-1")
+
+	s2, err := mgr.SwitchTabConnection(ctx, "sql-1", 2, "LMS QAS", "QAS", cfgQAS)
+	if err != nil {
+		t.Fatalf("switch to QAS: %v", err)
+	}
+	if s2.SID == s1.SID || s2.EnvTag != "QAS" || s2.Database != "qas-host:1521/QAS" {
+		t.Fatalf("expected new QAS session with distinct SID, got s1=%+v s2=%+v", s1, s2)
+	}
+	if raw1.(*fakeRawSession).closed != true {
+		t.Fatalf("expected old PRD session to be closed after switching to QAS")
+	}
+
+	// 2. Failed switch must keep existing QAS session intact (atomic swap).
+	cfgBroken := ConnConfig{ConnType: "direct", Host: "broken-host", Port: 1521, ServiceName: "BAD", Username: "LMS"}
+	if _, err := mgr.SwitchTabConnection(ctx, "sql-1", 3, "BAD", "DEV", cfgBroken); err == nil {
+		t.Fatalf("expected error connecting to broken-host")
+	}
+	rawAfterFail, err := mgr.GetSession("sql-1")
+	if err != nil || rawAfterFail.(*fakeRawSession).sid != s2.SID {
+		t.Fatalf("expected QAS session %s preserved after failed switch, got raw=%+v err=%v", s2.SID, rawAfterFail, err)
+	}
+
+	// 3. Dual mode: direct connections with profileID=0 and different hosts must NOT collide on sharingKey.
+	mgrDual := NewSessionManager(drv, nil)
+	mgrDual.SetMode(ModeDual)
+	d1, err := mgrDual.ConnectTab(ctx, "sql-a", 0, "A", "PRD", cfgPRD)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d2, err := mgrDual.ConnectTab(ctx, "sql-b", 0, "B", "QAS", cfgQAS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if d1.SID == d2.SID {
+		t.Fatalf("ModeDual direct connections on different hosts wrongly shared SID %s", d1.SID)
+	}
+	mgr.Stop()
+	mgrDual.Stop()
+}

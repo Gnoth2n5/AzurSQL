@@ -411,6 +411,17 @@ const memTooltip = computed(() => {
   return `Total RAM: ${toMb(u.totalBytes)} MB (App: ${toMb(u.appBytes)} MB + WebView2: ${toMb(u.webViewBytes)} MB, ${u.webViewProcesses} WebView proc) — Click to refresh`
 })
 
+const sessionVerifiedTooltip = computed(() => {
+  const s = store.activeTab?.session
+  if (!s) return 'Switch / Pin Connection for current tab'
+  const parts = [`${s.username}@${s.database}`, `SID ${s.sid}`]
+  if (s.actualUser || s.actualDb || s.actualService) {
+    const dbPart = s.actualService && s.actualService !== s.actualDb ? `${s.actualDb} (${s.actualService})` : (s.actualDb || s.actualService || '')
+    parts.push(`Oracle: ${s.actualUser || s.username}@${dbPart}`)
+  }
+  return parts.join(' | ')
+})
+
 function toggleSidebar() {
   sidebarCollapsed.value = !sidebarCollapsed.value
 }
@@ -524,7 +535,7 @@ const activeGridRowCount = computed(() => {
               <button
                 class="conn-pill"
                 :class="store.activeTab?.session ? 'pill-' + store.activeTab.session.envTag : ''"
-                title="Switch / Pin Connection for current tab"
+                :title="sessionVerifiedTooltip"
                 @click="connMenuOpen = !connMenuOpen; winMenuOpen = false"
               >
                 <span
@@ -653,7 +664,7 @@ const activeGridRowCount = computed(() => {
         <span class="env-badge" :class="'env-' + store.activeTab.session.envTag">
           {{ store.activeTab.session.envTag }}
         </span>
-        <span class="mono">
+        <span class="mono" :title="sessionVerifiedTooltip">
           {{ store.activeTab.session.username }}@{{ store.activeTab.session.database }} | SID {{ store.activeTab.session.sid }}
         </span>
         <span class="sb-sep">|</span>

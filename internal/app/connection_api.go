@@ -331,20 +331,26 @@ func resolveStoredConnConfig(
 		TimeoutSeconds: 15,
 	}
 
-	// If profile references a TNS alias without an inline descriptor, look it up from discovered TNS files.
-	if strings.ToLower(cfg.ConnType) == "tns" && strings.TrimSpace(cfg.TNSDescriptor) == "" && strings.TrimSpace(cfg.TNSAlias) != "" {
+	// Always resolve TNSAlias from discovered tnsnames.ora when available so stale descriptors never override edits;
+	// fall back to saved TNSDescriptor only if tnsnames.ora is unavailable or lacks the alias.
+	if strings.ToLower(cfg.ConnType) == "tns" && strings.TrimSpace(cfg.TNSAlias) != "" {
 		customPath := ""
 		if st, err := repo.GetSettings(); err == nil {
 			customPath = st.TNSAdminPath
 		}
 		files := tns.DiscoverFiles(customPath, paths.ExeDir, paths.DataDir)
-		if len(files) > 0 {
-			if entries, err := tns.ParseFile(files[0]); err == nil {
+		for _, f := range files {
+			if entries, err := tns.ParseFile(f); err == nil {
+				resolvedDesc := ""
 				for _, e := range entries {
 					if strings.EqualFold(e.Alias, cfg.TNSAlias) {
-						cfg.TNSDescriptor = e.RawDescriptor
+						resolvedDesc = e.RawDescriptor
 						break
 					}
+				}
+				if resolvedDesc != "" {
+					cfg.TNSDescriptor = resolvedDesc
+					break
 				}
 			}
 		}
@@ -382,6 +388,9 @@ func (a *ConnectionAPI) ConnectTab(tabID string, profile storage.ConnectionProfi
 	cfg, resolved, err := a.resolveConnConfig(profile, passwordOverride)
 	if err != nil {
 		return oracle.TabSessionInfo{}, err
+	}
+	if a.onTabDisconnect != nil {
+		a.onTabDisconnect(tabID)
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()

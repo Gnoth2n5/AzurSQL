@@ -1,3 +1,21 @@
+<script lang="ts">
+import type { ColumnMeta } from '../../api/azursql'
+
+const savedColOrders = new Map<string, number[]>()
+
+function getColumnSignature(cols: ColumnMeta[]): string {
+  return cols.map((c) => (c.hidden ? 'H:' : '') + c.name).join('\x00')
+}
+
+function defaultColOrder(cols: ColumnMeta[]): number[] {
+  const out: number[] = []
+  cols.forEach((c, idx) => {
+    if (!c.hidden) out.push(idx)
+  })
+  return out
+}
+</script>
+
 <script setup lang="ts">
 import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import {
@@ -5,7 +23,6 @@ import {
   isWailsRuntime,
   type CellValue,
   type ColumnHint,
-  type ColumnMeta,
   type QueryResultSet,
   type RowInsert,
   type RowUpdate
@@ -122,6 +139,23 @@ function resetEditBuffers() {
   activeEditCell.value = null
 }
 
+const colOrder = ref<number[]>([])
+let lastColSig = ''
+
+const isColOrderCustom = computed(() => {
+  const def = defaultColOrder(props.result.columns)
+  if (colOrder.value.length !== def.length) return false
+  return colOrder.value.some((v, i) => v !== def[i])
+})
+
+function resetColumnOrder() {
+  const def = defaultColOrder(props.result.columns)
+  colOrder.value = def
+  savedColOrders.delete(`${props.tabId}\x01${getColumnSignature(props.result.columns)}`)
+  resetSelection()
+  toast.info('Column order reset to query default.')
+}
+
 watch(
   () => props.result.resultId,
   () => {
@@ -139,10 +173,25 @@ watch(
     totalsInfo.value = null
     ctxMenu.open = false
     exportMenuOpen.value = false
-    for (const k of Object.keys(colWidths)) delete colWidths[Number(k)]
-    props.result.columns.forEach((c, idx) => {
-      colWidths[idx] = c.isRowId ? 140 : Math.min(240, Math.max(90, c.name.length * 9 + 24))
-    })
+
+    const sig = getColumnSignature(props.result.columns)
+    const defOrder = defaultColOrder(props.result.columns)
+    const cacheKey = `${props.tabId}\x01${sig}`
+    const cached = savedColOrders.get(cacheKey)
+    const validSet = new Set(defOrder)
+    if (cached && cached.length === defOrder.length && cached.every((i) => validSet.has(i))) {
+      colOrder.value = [...cached]
+    } else {
+      colOrder.value = defOrder
+    }
+
+    if (sig !== lastColSig) {
+      for (const k of Object.keys(colWidths)) delete colWidths[Number(k)]
+      props.result.columns.forEach((c, idx) => {
+        colWidths[idx] = c.isRowId ? 140 : Math.min(240, Math.max(90, c.name.length * 9 + 24))
+      })
+      lastColSig = sig
+    }
     resetEditBuffers()
     if (props.result.editable?.isForUpdate && props.result.rowIdColIndex >= 0) {
       editMode.value = true
@@ -164,9 +213,11 @@ const matchedColOrigIndices = computed(() => {
 })
 
 const visibleColumns = computed(() => {
-  const all = props.result.columns
-    .map((col, origIdx) => ({ col, origIdx }))
-    .filter((item) => !item.col.hidden)
+  const cols = props.result.columns
+  const order = colOrder.value.length > 0 ? colOrder.value : defaultColOrder(cols)
+  const all = order
+    .map((origIdx) => ({ col: cols[origIdx], origIdx }))
+    .filter((item) => Boolean(item.col) && !item.col.hidden)
   const q = colSearchQuery.value.trim().toLowerCase()
   if (!filterColsOnly.value || !q) return all
   return all.filter((item) => item.col.name.toLowerCase().includes(q))
@@ -423,11 +474,73 @@ function onRowNumMouseEnter(vr: number) {
   selFocus.value = { vr, vc: Math.max(0, visibleColumns.value.length - 1) }
 }
 
+// Pointer-based Column Header Reorder Drag (WebView2-safe)
+let colDragCandidate: { origIdx: number; startX: number; startY: number } | null = null
+const draggingColOrigIdx = ref<number | null>(null)
+const colDragPos = reactive({ x: 0, y: 0 })
+const colDropTarget = ref<{ targetOrigIdx: number; side: 'left' | 'right' } | null>(null)
+let colAutoScrollRaf: number | null = null
+let lastDragClientX = 0
+let lastDragClientY = 0
+
+function stopColAutoScroll() {
+  if (colAutoScrollRaf !== null) {
+    cancelAnimationFrame(colAutoScrollRaf)
+    colAutoScrollRaf = null
+  }
+}
+
+function updateColDropTarget(clientX: number, clientY: number) {
+  if (draggingColOrigIdx.value === null) return
+  const sr = scrollRef.value
+  let probeY = clientY
+  if (sr) {
+    const srRect = sr.getBoundingClientRect()
+    const headerY = srRect.top + 11
+    if (Math.abs(clientY - headerY) <= 48 && clientX >= srRect.left && clientX <= srRect.right) {
+      probeY = headerY
+    }
+  }
+  const el = document.elementFromPoint(clientX, probeY)
+  const th = el?.closest('th[data-col-orig]') as HTMLElement | null
+  if (th) {
+    const targetOrigIdx = Number(th.dataset.colOrig)
+    if (targetOrigIdx !== draggingColOrigIdx.value) {
+      const rect = th.getBoundingClientRect()
+      const side: 'left' | 'right' = clientX < rect.left + rect.width / 2 ? 'left' : 'right'
+      colDropTarget.value = { targetOrigIdx, side }
+      return
+    }
+  }
+  colDropTarget.value = null
+}
+
+function tickColAutoScroll() {
+  if (draggingColOrigIdx.value === null) {
+    colAutoScrollRaf = null
+    return
+  }
+  const sr = scrollRef.value
+  if (sr) {
+    const rect = sr.getBoundingClientRect()
+    const edge = 44
+    if (lastDragClientX < rect.left + edge && sr.scrollLeft > 0) {
+      sr.scrollLeft -= Math.max(4, Math.ceil((rect.left + edge - lastDragClientX) / 4))
+      updateColDropTarget(lastDragClientX, lastDragClientY)
+    } else if (lastDragClientX > rect.right - edge && sr.scrollLeft < sr.scrollWidth - sr.clientWidth) {
+      sr.scrollLeft += Math.max(4, Math.ceil((lastDragClientX - (rect.right - edge)) / 4))
+      updateColDropTarget(lastDragClientX, lastDragClientY)
+    }
+  }
+  colAutoScrollRaf = requestAnimationFrame(tickColAutoScroll)
+}
+
 function onColHeaderMouseDown(vc: number, e: MouseEvent) {
   focusGrid()
   ctxMenu.open = false
   colDropOpen.value = false
   if (e.shiftKey && selAnchor.value) {
+    colDragCandidate = null
     selectionMode.value = 'cols'
     selectedColVcs.clear()
     const lo = Math.min(selAnchor.value.vc, vc)
@@ -435,6 +548,7 @@ function onColHeaderMouseDown(vc: number, e: MouseEvent) {
     for (let c = lo; c <= hi; c++) selectedColVcs.add(c)
     selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc }
   } else if (e.ctrlKey || e.metaKey) {
+    colDragCandidate = null
     if (selectionMode.value !== 'cols') {
       const prevVc = selAnchor.value?.vc
       selectionMode.value = 'cols'
@@ -452,6 +566,10 @@ function onColHeaderMouseDown(vc: number, e: MouseEvent) {
     selectedRowVrs.clear()
     selAnchor.value = { vr: 0, vc }
     selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc }
+    const colItem = visibleColumns.value[vc]
+    if (colItem) {
+      colDragCandidate = { origIdx: colItem.origIdx, startX: e.clientX, startY: e.clientY }
+    }
   }
 }
 
@@ -1087,16 +1205,75 @@ function closeAllMenus() {
   colDropOpen.value = false
 }
 
+function onWindowMouseMove(e: MouseEvent) {
+  if (colDragCandidate && draggingColOrigIdx.value === null) {
+    if (Math.hypot(e.clientX - colDragCandidate.startX, e.clientY - colDragCandidate.startY) >= 6) {
+      draggingColOrigIdx.value = colDragCandidate.origIdx
+      colDragPos.x = e.clientX
+      colDragPos.y = e.clientY
+      lastDragClientX = e.clientX
+      lastDragClientY = e.clientY
+      updateColDropTarget(e.clientX, e.clientY)
+      if (colAutoScrollRaf === null) {
+        colAutoScrollRaf = requestAnimationFrame(tickColAutoScroll)
+      }
+    }
+  }
+  if (draggingColOrigIdx.value !== null) {
+    colDragPos.x = e.clientX
+    colDragPos.y = e.clientY
+    lastDragClientX = e.clientX
+    lastDragClientY = e.clientY
+    updateColDropTarget(e.clientX, e.clientY)
+  }
+}
+
 function onWindowMouseUp() {
   isDragging.value = 'none'
+  stopColAutoScroll()
+
+  const fromOrig = draggingColOrigIdx.value
+  const drop = colDropTarget.value
+  colDragCandidate = null
+  draggingColOrigIdx.value = null
+  colDropTarget.value = null
+
+  if (fromOrig === null || !drop) return
+  const nextOrder = colOrder.value.filter((i) => i !== fromOrig)
+  const targetIdx = nextOrder.indexOf(drop.targetOrigIdx)
+  if (targetIdx < 0) return
+  nextOrder.splice(drop.side === 'left' ? targetIdx : targetIdx + 1, 0, fromOrig)
+  if (nextOrder.every((v, i) => v === colOrder.value[i])) return
+
+  colOrder.value = nextOrder
+  const cacheKey = `${props.tabId}\x01${getColumnSignature(props.result.columns)}`
+  savedColOrders.delete(cacheKey)
+  savedColOrders.set(cacheKey, [...nextOrder])
+  if (savedColOrders.size > 60) {
+    const oldest = savedColOrders.keys().next().value
+    if (oldest !== undefined) savedColOrders.delete(oldest)
+  }
+
+  const newVc = visibleColumns.value.findIndex((item) => item.origIdx === fromOrig)
+  if (newVc >= 0) {
+    selectionMode.value = 'cols'
+    selectedColVcs.clear()
+    selectedColVcs.add(newVc)
+    selectedRowVrs.clear()
+    selAnchor.value = { vr: 0, vc: newVc }
+    selFocus.value = { vr: Math.max(0, filteredIndices.value.length - 1), vc: newVc }
+  }
 }
 
 onMounted(() => {
+  window.addEventListener('mousemove', onWindowMouseMove)
   window.addEventListener('mouseup', onWindowMouseUp)
   window.addEventListener('click', closeAllMenus)
 })
 
 onUnmounted(() => {
+  stopColAutoScroll()
+  window.removeEventListener('mousemove', onWindowMouseMove)
   window.removeEventListener('mouseup', onWindowMouseUp)
   window.removeEventListener('click', closeAllMenus)
 })
@@ -1422,15 +1599,19 @@ function onGridKeyDown(e: KeyboardEvent) {
             <th
               v-for="(vcItem, vcIdx) in visibleColumns"
               :key="vcItem.origIdx"
+              :data-col-orig="String(vcItem.origIdx)"
               :class="{
                 'col-matched': highlightedColOrigIdx === vcItem.origIdx,
-                'col-selected': selectionMode === 'cols' && selectedColVcs.has(vcIdx)
+                'col-selected': selectionMode === 'cols' && selectedColVcs.has(vcIdx),
+                'col-dragging': draggingColOrigIdx === vcItem.origIdx,
+                'col-drop-left': draggingColOrigIdx !== null && colDropTarget?.targetOrigIdx === vcItem.origIdx && colDropTarget.side === 'left',
+                'col-drop-right': draggingColOrigIdx !== null && colDropTarget?.targetOrigIdx === vcItem.origIdx && colDropTarget.side === 'right'
               }"
               :style="{
                 width: (colWidths[vcItem.origIdx] ?? 120) + 'px',
                 minWidth: (colWidths[vcItem.origIdx] ?? 120) + 'px'
               }"
-              :title="vcItem.col.name + ' (' + vcItem.col.databaseType + ') — Click to select column'"
+              :title="vcItem.col.name + ' (' + vcItem.col.databaseType + ') — Click to select, drag to reorder'"
               @mousedown.left="onColHeaderMouseDown(vcIdx, $event)"
               @contextmenu.prevent.stop="openContextMenu($event, -1, vcIdx, 'col')"
             >
@@ -1584,6 +1765,13 @@ function onGridKeyDown(e: KeyboardEvent) {
       <div class="ctx-item" @click="computeColumnTotals(); ctxMenu.open = false">
         <span>Column Totals</span>
       </div>
+      <div
+        class="ctx-item"
+        :class="{ disabled: !isColOrderCustom }"
+        @click="isColOrderCustom && resetColumnOrder(); ctxMenu.open = false"
+      >
+        <span>Reset Column Order</span>
+      </div>
 
       <div class="ctx-sep"></div>
 
@@ -1620,6 +1808,15 @@ function onGridKeyDown(e: KeyboardEvent) {
           <div class="ctx-item" @click="ctxMenu.open = false; handleExport('sql')">SQL INSERT (.sql)</div>
         </div>
       </div>
+    </div>
+
+    <!-- Column Drag Ghost Pill -->
+    <div
+      v-if="draggingColOrigIdx !== null"
+      class="col-drag-ghost mono"
+      :style="{ left: colDragPos.x + 12 + 'px', top: colDragPos.y + 10 + 'px' }"
+    >
+      {{ result.columns[draggingColOrigIdx]?.name }}
     </div>
 
     <LobModal
@@ -1884,6 +2081,16 @@ function onGridKeyDown(e: KeyboardEvent) {
   background: var(--accent);
   color: var(--accent-text);
 }
+.data-tbl thead th.col-dragging {
+  opacity: 0.45;
+  cursor: grabbing;
+}
+.data-tbl thead th.col-drop-left {
+  box-shadow: inset 3px 0 0 0 var(--accent-lime);
+}
+.data-tbl thead th.col-drop-right {
+  box-shadow: inset -3px 0 0 0 var(--accent-lime);
+}
 .th-text {
   display: block;
   overflow: hidden;
@@ -2080,5 +2287,18 @@ function onGridKeyDown(e: KeyboardEvent) {
 .gcb-tbl-link:hover {
   border-color: var(--accent);
   background: var(--bg-selected);
+}
+.col-drag-ghost {
+  position: fixed;
+  z-index: 420;
+  pointer-events: none;
+  padding: 2px 8px;
+  background: var(--sb-bg);
+  color: #FFFFFF;
+  border: 1px solid var(--accent-lime);
+  border-radius: 2px;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
+  font-size: 11px;
+  font-weight: 600;
 }
 </style>

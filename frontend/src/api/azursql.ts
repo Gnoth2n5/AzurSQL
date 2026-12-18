@@ -135,6 +135,9 @@ export interface TabSessionInfo {
   username: string
   database: string
   sid: string
+  actualUser?: string
+  actualDb?: string
+  actualService?: string
   status: 'connected' | 'disconnected' | 'reconnecting'
   dirtyTx: boolean
   lastError: string

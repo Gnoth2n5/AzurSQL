@@ -2,6 +2,7 @@ package oracle
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"strings"
@@ -26,25 +27,31 @@ const (
 )
 
 type TabSessionInfo struct {
-	TabID       string        `json:"tabId"`
-	ProfileID   int64         `json:"profileId"`
-	ProfileName string        `json:"profileName"`
-	EnvTag      string        `json:"envTag"`
-	Username    string        `json:"username"`
-	Database    string        `json:"database"`
-	SID         string        `json:"sid"`
-	Status      SessionStatus `json:"status"`
-	DirtyTx     bool          `json:"dirtyTx"`
-	LastError   string        `json:"lastError"`
-	ConnectedAt string        `json:"connectedAt"`
-	SessionMode SessionMode   `json:"sessionMode"`
+	TabID         string        `json:"tabId"`
+	ProfileID     int64         `json:"profileId"`
+	ProfileName   string        `json:"profileName"`
+	EnvTag        string        `json:"envTag"`
+	Username      string        `json:"username"`
+	Database      string        `json:"database"`
+	SID           string        `json:"sid"`
+	ActualUser    string        `json:"actualUser,omitempty"`
+	ActualDB      string        `json:"actualDb,omitempty"`
+	ActualService string        `json:"actualService,omitempty"`
+	Status        SessionStatus `json:"status"`
+	DirtyTx       bool          `json:"dirtyTx"`
+	LastError     string        `json:"lastError"`
+	ConnectedAt   string        `json:"connectedAt"`
+	SessionMode   SessionMode   `json:"sessionMode"`
 }
 
 type managedSession struct {
-	key  string
-	raw  RawSession
-	sid  string
-	refs int
+	key           string
+	raw           RawSession
+	sid           string
+	actualUser    string
+	actualDB      string
+	actualService string
+	refs          int
 }
 
 type tabBinding struct {
@@ -68,8 +75,9 @@ type SessionManager struct {
 	wg                sync.WaitGroup
 	running           bool
 
-	tabs     map[string]*tabBinding
-	sessions map[string]*managedSession // keyed by sharing key
+	tabs       map[string]*tabBinding
+	sessions   map[string]*managedSession // keyed by sharing key
+	connectSeq map[string]uint64          // per-tab monotonic seq for atomic switch / disconnect guards
 }
 
 func NewSessionManager(driver Driver, emitter EventEmitter) *SessionManager {
@@ -83,6 +91,7 @@ func NewSessionManager(driver Driver, emitter EventEmitter) *SessionManager {
 		keepAliveInterval: 60 * time.Second,
 		tabs:              make(map[string]*tabBinding),
 		sessions:          make(map[string]*managedSession),
+		connectSeq:        make(map[string]uint64),
 	}
 }
 
@@ -187,6 +196,7 @@ func (m *SessionManager) Stop() {
 	}
 	m.sessions = make(map[string]*managedSession)
 	m.tabs = make(map[string]*tabBinding)
+	m.connectSeq = make(map[string]uint64)
 	m.mu.Unlock()
 
 	if len(raws) == 0 {
@@ -212,18 +222,29 @@ func (m *SessionManager) Stop() {
 	}
 }
 
-func (m *SessionManager) sharingKey(tabID string, profileID int64, cfg ConnConfig) string {
+func (m *SessionManager) sharingKey(tabID string, profileID int64, cfg ConnConfig, seq uint64) string {
+	targetTuple := fmt.Sprintf(
+		"%d:%s:%s:%s:%s:%d:%s:%s",
+		profileID,
+		strings.ToUpper(strings.TrimSpace(cfg.Username)),
+		strings.ToLower(strings.TrimSpace(cfg.ConnType)),
+		strings.ToUpper(strings.TrimSpace(cfg.TNSAlias)),
+		strings.TrimSpace(cfg.Host),
+		cfg.Port,
+		strings.TrimSpace(cfg.ServiceName),
+		strings.TrimSpace(cfg.SID),
+	)
 	switch m.mode {
 	case ModeSingle:
-		return fmt.Sprintf("single:%d:%s:%s:%s", profileID, cfg.Username, cfg.TNSAlias, cfg.Host)
+		return "single:" + targetTuple
 	case ModeDual:
-		// SQL/Test work shares one worker session per profile while browser keeps its own.
+		// SQL/Test work shares one worker session per target while browser keeps its own.
 		if tabID == "__browser__" {
-			return fmt.Sprintf("dual-browser:%d:%s:%s", profileID, cfg.Username, cfg.TNSAlias)
+			return "dual-browser:" + targetTuple
 		}
-		return fmt.Sprintf("dual-work:%d:%s:%s", profileID, cfg.Username, cfg.TNSAlias)
+		return "dual-work:" + targetTuple
 	default:
-		return "multi:" + tabID
+		return fmt.Sprintf("multi:%s:%d", tabID, seq)
 	}
 }
 
@@ -240,35 +261,79 @@ func dbDisplayName(cfg ConnConfig) string {
 	return cfg.Host
 }
 
-// ConnectTab opens or attaches an Oracle session for tabID according to the active SessionMode.
+func queryActualSessionMeta(ctx context.Context, raw RawSession) (user, dbName, service string) {
+	rows, err := raw.QueryContext(ctx, `SELECT USER, SYS_CONTEXT('USERENV', 'DB_NAME'), SYS_CONTEXT('USERENV', 'SERVICE_NAME') FROM DUAL`)
+	if err != nil || rows == nil {
+		return "", "", ""
+	}
+	defer rows.Close()
+	if rows.Next() {
+		var u, d, s sql.NullString
+		if rows.Scan(&u, &d, &s) == nil {
+			return strings.TrimSpace(u.String), strings.TrimSpace(d.String), strings.TrimSpace(s.String)
+		}
+	}
+	return "", "", ""
+}
+
+func (m *SessionManager) buildTabSessionInfo(tabID string, profileID int64, profileName, envTag string, cfg ConnConfig, ms *managedSession) TabSessionInfo {
+	return TabSessionInfo{
+		TabID:         tabID,
+		ProfileID:     profileID,
+		ProfileName:   profileName,
+		EnvTag:        envTag,
+		Username:      cfg.Username,
+		Database:      dbDisplayName(cfg),
+		SID:           ms.sid,
+		ActualUser:    ms.actualUser,
+		ActualDB:      ms.actualDB,
+		ActualService: ms.actualService,
+		Status:        StatusConnected,
+		DirtyTx:       ms.raw != nil && ms.raw.InTx(),
+		ConnectedAt:   time.Now().UTC().Format(time.RFC3339),
+		SessionMode:   m.mode,
+	}
+}
+
+// detachTabLocked removes any current binding for tabID except keepSess and returns an orphaned RawSession to close outside lock.
+func (m *SessionManager) detachTabLocked(tabID string, keepSess *managedSession) RawSession {
+	prev, ok := m.tabs[tabID]
+	if !ok {
+		return nil
+	}
+	delete(m.tabs, tabID)
+	if prev.sess == nil {
+		return nil
+	}
+	prev.sess.refs--
+	if prev.sess.refs <= 0 && prev.sess != keepSess {
+		delete(m.sessions, prev.sess.key)
+		raw := prev.sess.raw
+		prev.sess.raw = nil
+		return raw
+	}
+	return nil
+}
+
+// ConnectTab opens or attaches an Oracle session for tabID atomically according to the active SessionMode.
 func (m *SessionManager) ConnectTab(ctx context.Context, tabID string, profileID int64, profileName, envTag string, cfg ConnConfig) (TabSessionInfo, error) {
 	if tabID == "" {
 		return TabSessionInfo{}, errors.New("tabId is required")
 	}
 
-	// Disconnect existing binding first without holding lock across I/O.
-	_ = m.DisconnectTab(tabID)
-
 	m.mu.Lock()
-	key := m.sharingKey(tabID, profileID, cfg)
-	existing, reuse := m.sessions[key]
-	if reuse && existing.raw != nil {
+	m.connectSeq[tabID]++
+	mySeq := m.connectSeq[tabID]
+	key := m.sharingKey(tabID, profileID, cfg, mySeq)
+	if existing, reuse := m.sessions[key]; reuse && existing.raw != nil {
+		oldToClose := m.detachTabLocked(tabID, existing)
 		existing.refs++
-		info := TabSessionInfo{
-			TabID:       tabID,
-			ProfileID:   profileID,
-			ProfileName: profileName,
-			EnvTag:      envTag,
-			Username:    cfg.Username,
-			Database:    dbDisplayName(cfg),
-			SID:         existing.sid,
-			Status:      StatusConnected,
-			DirtyTx:     existing.raw.InTx(),
-			ConnectedAt: time.Now().UTC().Format(time.RFC3339),
-			SessionMode: m.mode,
-		}
+		info := m.buildTabSessionInfo(tabID, profileID, profileName, envTag, cfg, existing)
 		m.tabs[tabID] = &tabBinding{info: info, cfg: cfg, sess: existing}
 		m.mu.Unlock()
+		if oldToClose != nil {
+			_ = oldToClose.Close()
+		}
 		m.emitter.Emit("session:state", info)
 		return info, nil
 	}
@@ -279,48 +344,44 @@ func (m *SessionManager) ConnectTab(ctx context.Context, tabID string, profileID
 		return TabSessionInfo{}, err
 	}
 	sid, _ := raw.SessionID(ctx)
+	actUser, actDB, actSvc := queryActualSessionMeta(ctx, raw)
 	m.runSessionInitSQL(raw, tabID)
 
 	m.mu.Lock()
-	defer m.mu.Unlock()
-	// Re-check if another goroutine created the shared key while Open() was running.
-	if existing, ok := m.sessions[key]; ok && existing.raw != nil {
+	if m.connectSeq[tabID] != mySeq {
+		m.mu.Unlock()
 		_ = raw.Close()
-		existing.refs++
-		info := TabSessionInfo{
-			TabID:       tabID,
-			ProfileID:   profileID,
-			ProfileName: profileName,
-			EnvTag:      envTag,
-			Username:    cfg.Username,
-			Database:    dbDisplayName(cfg),
-			SID:         existing.sid,
-			Status:      StatusConnected,
-			DirtyTx:     existing.raw.InTx(),
-			ConnectedAt: time.Now().UTC().Format(time.RFC3339),
-			SessionMode: m.mode,
+		return TabSessionInfo{}, errors.New("connection switch superseded by a newer request")
+	}
+	var ms *managedSession
+	var dupToClose RawSession
+	if existing, ok := m.sessions[key]; ok && existing.raw != nil {
+		dupToClose = raw
+		ms = existing
+		ms.refs++
+	} else {
+		ms = &managedSession{
+			key:           key,
+			raw:           raw,
+			sid:           sid,
+			actualUser:    actUser,
+			actualDB:      actDB,
+			actualService: actSvc,
+			refs:          1,
 		}
-		m.tabs[tabID] = &tabBinding{info: info, cfg: cfg, sess: existing}
-		m.emitter.Emit("session:state", info)
-		return info, nil
+		m.sessions[key] = ms
 	}
-
-	ms := &managedSession{key: key, raw: raw, sid: sid, refs: 1}
-	m.sessions[key] = ms
-	info := TabSessionInfo{
-		TabID:       tabID,
-		ProfileID:   profileID,
-		ProfileName: profileName,
-		EnvTag:      envTag,
-		Username:    cfg.Username,
-		Database:    dbDisplayName(cfg),
-		SID:         sid,
-		Status:      StatusConnected,
-		DirtyTx:     false,
-		ConnectedAt: time.Now().UTC().Format(time.RFC3339),
-		SessionMode: m.mode,
-	}
+	oldToClose := m.detachTabLocked(tabID, ms)
+	info := m.buildTabSessionInfo(tabID, profileID, profileName, envTag, cfg, ms)
 	m.tabs[tabID] = &tabBinding{info: info, cfg: cfg, sess: ms}
+	m.mu.Unlock()
+
+	if dupToClose != nil {
+		_ = dupToClose.Close()
+	}
+	if oldToClose != nil {
+		_ = oldToClose.Close()
+	}
 	m.emitter.Emit("session:state", info)
 	return info, nil
 }
@@ -332,21 +393,8 @@ func (m *SessionManager) SwitchTabConnection(ctx context.Context, tabID string, 
 
 func (m *SessionManager) DisconnectTab(tabID string) error {
 	m.mu.Lock()
-	b, ok := m.tabs[tabID]
-	if !ok {
-		m.mu.Unlock()
-		return nil
-	}
-	delete(m.tabs, tabID)
-	var toClose RawSession
-	if b.sess != nil {
-		b.sess.refs--
-		if b.sess.refs <= 0 {
-			delete(m.sessions, b.sess.key)
-			toClose = b.sess.raw
-			b.sess.raw = nil
-		}
-	}
+	m.connectSeq[tabID]++
+	toClose := m.detachTabLocked(tabID, nil)
 	m.mu.Unlock()
 
 	if toClose != nil {
@@ -385,6 +433,7 @@ func (m *SessionManager) ReconnectTab(ctx context.Context, tabID string) (TabSes
 		return TabSessionInfo{}, err
 	}
 	sid, _ := raw.SessionID(ctx)
+	actUser, actDB, actSvc := queryActualSessionMeta(ctx, raw)
 	m.runSessionInitSQL(raw, tabID)
 
 	m.mu.Lock()
@@ -397,8 +446,16 @@ func (m *SessionManager) ReconnectTab(ctx context.Context, tabID string) (TabSes
 	if oldSess != nil && oldSess.raw != nil {
 		_ = oldSess.raw.Close()
 	}
-	key := m.sharingKey(tabID, b.info.ProfileID, cfg)
-	ms := &managedSession{key: key, raw: raw, sid: sid, refs: 1}
+	key := m.sharingKey(tabID, b.info.ProfileID, cfg, m.connectSeq[tabID])
+	ms := &managedSession{
+		key:           key,
+		raw:           raw,
+		sid:           sid,
+		actualUser:    actUser,
+		actualDB:      actDB,
+		actualService: actSvc,
+		refs:          1,
+	}
 	// If multiple tabs pointed to oldSess, point all of them to the recovered physical session cleanly.
 	count := 0
 	for _, tb := range m.tabs {
@@ -406,6 +463,9 @@ func (m *SessionManager) ReconnectTab(ctx context.Context, tabID string) (TabSes
 			tb.sess = ms
 			tb.info.Status = StatusConnected
 			tb.info.SID = sid
+			tb.info.ActualUser = actUser
+			tb.info.ActualDB = actDB
+			tb.info.ActualService = actSvc
 			tb.info.DirtyTx = false
 			tb.info.LastError = ""
 			tb.info.ConnectedAt = time.Now().UTC().Format(time.RFC3339)

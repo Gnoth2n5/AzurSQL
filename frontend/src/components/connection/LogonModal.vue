@@ -29,6 +29,7 @@ const emptyProfile = (): ConnectionProfile => ({
 })
 
 const form = reactive<ConnectionProfile>(emptyProfile())
+const origTnsAlias = ref('')
 const passwordInput = ref('')
 const testing = ref(false)
 const connecting = ref(false)
@@ -44,8 +45,10 @@ watch(
     passwordInput.value = ''
     if (prof) {
       Object.assign(form, prof)
+      origTnsAlias.value = prof.tnsAlias || ''
     } else {
       Object.assign(form, emptyProfile())
+      origTnsAlias.value = ''
     }
   },
   { immediate: true }
@@ -83,7 +86,10 @@ function buildPayload(): ConnectionProfile {
   return {
     ...form,
     name: form.name.trim() || `${form.username}@${form.connType === 'tns' ? form.tnsAlias : form.host}`,
-    tnsDescriptor: selectedTnsMeta.value?.rawDescriptor ?? form.tnsDescriptor,
+    tnsDescriptor:
+      form.connType === 'tns'
+        ? (selectedTnsMeta.value?.rawDescriptor ?? (form.tnsAlias === origTnsAlias.value ? form.tnsDescriptor : ''))
+        : '',
     password: passwordInput.value
   }
 }
