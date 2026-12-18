@@ -65,6 +65,56 @@ function extractAliasTableMap(sqlText: string): Record<string, { owner: string; 
   return map
 }
 
+function isRelationType(t: string): boolean {
+  return t === 'TABLE' || t === 'VIEW' || t === 'MATERIALIZED VIEW' || t === 'SYNONYM'
+}
+
+function mapObjectCompletionKind(type: string): monaco.languages.CompletionItemKind {
+  switch (type) {
+    case 'SCHEMA':
+      return monaco.languages.CompletionItemKind.Folder
+    case 'TABLE':
+    case 'VIEW':
+    case 'MATERIALIZED VIEW':
+    case 'SYNONYM':
+      return monaco.languages.CompletionItemKind.Struct
+    case 'PACKAGE':
+      return monaco.languages.CompletionItemKind.Module
+    case 'FUNCTION':
+    case 'PROCEDURE':
+      return monaco.languages.CompletionItemKind.Function
+    case 'SEQUENCE':
+      return monaco.languages.CompletionItemKind.Constant
+    default:
+      return monaco.languages.CompletionItemKind.Class
+  }
+}
+
+async function loadOwnerSuggestions(
+  owner: string,
+  sub: string,
+  range: monaco.IRange,
+  prioritizeRelations: boolean
+): Promise<monaco.languages.CompletionItem[]> {
+  const objs = await azurApi.getSchemaObjects(
+    activeCtx.tabId,
+    activeCtx.profileKey,
+    `${owner}.${sub}`,
+    150
+  )
+  return objs.map((o, idx) => {
+    const rank = prioritizeRelations ? (isRelationType(o.type) ? '0_' : '1_') : '0_'
+    return {
+      label: o.name,
+      kind: mapObjectCompletionKind(o.type),
+      detail: `${o.owner}.${o.name} (${o.type})`,
+      insertText: applyInsertCase(o.name),
+      sortText: `${rank}${String(idx).padStart(4, '0')}_${o.name}`,
+      range
+    }
+  })
+}
+
 let providerRegistered = false
 
 export function ensureCodeAssistantRegistered() {
@@ -84,14 +134,27 @@ export function ensureCodeAssistantRegistered() {
 
       const linePrefix = model.getLineContent(position.lineNumber).slice(0, position.column - 1)
       const suggestions: monaco.languages.CompletionItem[] = []
+      const typedSub = word.word || ''
+      const afterTableCtx =
+        /\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:[a-zA-Z0-9_$#"]+\.)?[a-zA-Z0-9_$#"]*$/i.test(linePrefix)
 
-      // 1. Dot-completion: <alias>.col or <table>.col or <pkg>.member or <schema>.<pkg>.member
+      // 1. Dot-completion: <alias>.col or <table>.col or <pkg>.member or <schema>.<object>
       const dotMatch = /(?:([a-zA-Z0-9_$#"]+)\.)?([a-zA-Z0-9_$#"]+)\.[a-zA-Z0-9_$#"]*$/i.exec(linePrefix)
       if (dotMatch && activeCtx.connected && activeCtx.tabId && isWailsRuntime()) {
         const part1 = (dotMatch[1] || '').replace(/"/g, '').toUpperCase()
         const part2 = dotMatch[2].replace(/"/g, '').toUpperCase()
         const fullText = model.getValue()
         const aliases = extractAliasTableMap(fullText)
+
+        // In FROM/JOIN/UPDATE/INTO <schema>.<prefix>, prioritize schema object lookup directly.
+        if (afterTableCtx && !part1 && !aliases[part2]) {
+          try {
+            const ownerItems = await loadOwnerSuggestions(part2, typedSub, range, true)
+            return { suggestions: ownerItems }
+          } catch {
+            return { suggestions: [] }
+          }
+        }
 
         let targetOwner = part1
         let targetName = part2
@@ -153,21 +216,12 @@ export function ensureCodeAssistantRegistered() {
           // ignore
         }
 
-        // Could be OWNER.<object> -> filter objects by owner
+        // Could be OWNER.<object> -> load and filter objects by owner
         if (!part1 && activeCtx.connected) {
           try {
-            const objs = await azurApi.getSchemaObjects(activeCtx.tabId, activeCtx.profileKey, part2 + '.', 80)
-            for (const o of objs) {
-              suggestions.push({
-                label: o.name,
-                kind: monaco.languages.CompletionItemKind.Class,
-                detail: `${o.owner}.${o.name} (${o.type})`,
-                insertText: applyInsertCase(o.name),
-                range
-              })
-            }
-            if (suggestions.length > 0) {
-              return { suggestions }
+            const ownerItems = await loadOwnerSuggestions(part2, typedSub, range, false)
+            if (ownerItems.length > 0) {
+              return { suggestions: ownerItems }
             }
           } catch {
             // ignore
@@ -175,23 +229,24 @@ export function ensureCodeAssistantRegistered() {
         }
       }
 
-      // 2. Context-aware TABLE/VIEW completion after FROM / JOIN / UPDATE / INTO
+      // 2. Context-aware TABLE/VIEW/SCHEMA completion after FROM / JOIN / UPDATE / INTO
       const afterTableKw = /\b(?:FROM|JOIN|UPDATE|INTO)\s+[a-zA-Z0-9_$#"]*$/i.test(linePrefix)
       if (activeCtx.connected && activeCtx.tabId && isWailsRuntime()) {
         try {
-          const prefix = word.word || ''
+          const prefix = typedSub
           const objs = await azurApi.getSchemaObjects(activeCtx.tabId, activeCtx.profileKey, prefix, 120)
           for (const o of objs) {
-            const isRel = o.type === 'TABLE' || o.type === 'VIEW' || o.type === 'SYNONYM'
-            if (afterTableKw && !isRel) continue
+            const isRel = isRelationType(o.type)
+            if (afterTableKw && !isRel && o.type !== 'SCHEMA') continue
             suggestions.push({
               label: o.name,
-              kind: isRel
-                ? monaco.languages.CompletionItemKind.Struct
-                : monaco.languages.CompletionItemKind.Module,
-              detail: `${o.owner}.${o.name} (${o.type})`,
+              kind: mapObjectCompletionKind(o.type),
+              detail: o.type === 'SCHEMA' ? 'SCHEMA' : `${o.owner}.${o.name} (${o.type})`,
               insertText: applyInsertCase(o.name),
-              sortText: (afterTableKw ? '0_' : '1_') + o.name,
+              sortText:
+                (afterTableKw ? '0_' : '1_') +
+                (o.type === 'SCHEMA' ? '1_' : '0_') +
+                o.name,
               range
             })
           }

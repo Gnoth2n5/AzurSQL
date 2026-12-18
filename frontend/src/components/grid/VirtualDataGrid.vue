@@ -1,6 +1,11 @@
 <script lang="ts">
 import type { ColumnMeta } from '../../api/azursql'
 
+export interface SortSpec {
+  colOrigIdx: number
+  dir: 'asc' | 'desc'
+}
+
 const savedColOrders = new Map<string, number[]>()
 
 function getColumnSignature(cols: ColumnMeta[]): string {
@@ -13,6 +18,52 @@ function defaultColOrder(cols: ColumnMeta[]): number[] {
     if (!c.hidden) out.push(idx)
   })
   return out
+}
+
+function isNumericColType(dbType?: string): boolean {
+  return Boolean(dbType && /NUM|INT|DEC|FLOAT|DOUBLE|REAL/i.test(dbType))
+}
+
+function isPlainNumberString(s: string): boolean {
+  return /^[+-]?(?:\d+\.?\d*|\.\d+)(?:[eE][+-]?\d+)?$/.test(s)
+}
+
+function compareNumericStrings(aRaw: string, bRaw: string): number {
+  const aTrim = aRaw.trim()
+  const bTrim = bRaw.trim()
+  const decRe = /^([+-]?)(?:(\d+)(?:\.(\d*))?|\.(\d+))$/
+  const ma = decRe.exec(aTrim)
+  const mb = decRe.exec(bTrim)
+  if (!ma || !mb) {
+    const na = Number(aTrim)
+    const nb = Number(bTrim)
+    if (Number.isFinite(na) && Number.isFinite(nb)) {
+      return na < nb ? -1 : na > nb ? 1 : 0
+    }
+    return aTrim < bTrim ? -1 : aTrim > bTrim ? 1 : 0
+  }
+
+  const parseDec = (m: RegExpExecArray) => {
+    const neg = m[1] === '-'
+    const intPart = (m[2] ?? '0').replace(/^0+/, '') || '0'
+    const fracPart = (m[3] ?? m[4] ?? '').replace(/0+$/, '')
+    const isZero = intPart === '0' && fracPart === ''
+    return { neg: isZero ? false : neg, intPart, fracPart }
+  }
+
+  const pa = parseDec(ma)
+  const pb = parseDec(mb)
+  if (pa.neg !== pb.neg) return pa.neg ? -1 : 1
+
+  let cmp = 0
+  if (pa.intPart.length !== pb.intPart.length) {
+    cmp = pa.intPart.length - pb.intPart.length
+  } else if (pa.intPart !== pb.intPart) {
+    cmp = pa.intPart < pb.intPart ? -1 : 1
+  } else if (pa.fracPart !== pb.fracPart) {
+    cmp = pa.fracPart < pb.fracPart ? -1 : 1
+  }
+  return pa.neg ? -cmp : cmp
 }
 </script>
 
@@ -60,13 +111,16 @@ const scrollRef = ref<HTMLElement | null>(null)
 const scrollTop = ref(0)
 const viewportH = ref(320)
 
-// Dual Filters: Row Data Filter & Column Search/Filter
+// Dual Filters & Client-Side Column Sort
 const quickFilter = ref('')
 const colSearchQuery = ref('')
 const filterColsOnly = ref(false)
 const colDropOpen = ref(false)
 const highlightedColOrigIdx = ref<number | null>(null)
 const colMatchCursor = ref(0)
+const sortSpecs = ref<SortSpec[]>([])
+const sortCaseSensitive = ref(false)
+let warnedPartialSortResultId = ''
 
 // Resizable column widths (keyed by original column index)
 const colWidths = reactive<Record<number, number>>({})
@@ -173,6 +227,7 @@ watch(
     totalsInfo.value = null
     ctxMenu.open = false
     exportMenuOpen.value = false
+    sortSpecs.value = []
 
     const sig = getColumnSignature(props.result.columns)
     const defOrder = defaultColOrder(props.result.columns)
@@ -188,7 +243,7 @@ watch(
     if (sig !== lastColSig) {
       for (const k of Object.keys(colWidths)) delete colWidths[Number(k)]
       props.result.columns.forEach((c, idx) => {
-        colWidths[idx] = c.isRowId ? 140 : Math.min(240, Math.max(90, c.name.length * 9 + 24))
+        colWidths[idx] = c.isRowId ? 140 : Math.min(240, Math.max(96, c.name.length * 9 + 36))
       })
       lastColSig = sig
     }
@@ -363,7 +418,67 @@ function onResizeStart(origColIdx: number, e: MouseEvent) {
   window.addEventListener('mouseup', onUp)
 }
 
-// Filtered rows mapping to original row indices
+function getSortInfo(origIdx: number): { dir: 'asc' | 'desc'; priority: number } | null {
+  const idx = sortSpecs.value.findIndex((s) => s.colOrigIdx === origIdx)
+  if (idx < 0) return null
+  return { dir: sortSpecs.value[idx].dir, priority: idx + 1 }
+}
+
+function afterSortChanged() {
+  resetSelection()
+  scrollTop.value = 0
+  if (scrollRef.value) scrollRef.value.scrollTop = 0
+  if (sortSpecs.value.length > 0 && props.result.hasMore && warnedPartialSortResultId !== props.result.resultId) {
+    warnedPartialSortResultId = props.result.resultId
+    toast.info(`Sorted ${props.result.rows.length} loaded rows (Fetch All to sort entire result set).`)
+  }
+}
+
+function toggleColumnSort(origIdx: number, e?: MouseEvent) {
+  focusGrid()
+  ctxMenu.open = false
+  exportMenuOpen.value = false
+  colDropOpen.value = false
+
+  if (e?.shiftKey) {
+    const next = [...sortSpecs.value]
+    const existing = next.findIndex((s) => s.colOrigIdx === origIdx)
+    if (existing < 0) {
+      next.push({ colOrigIdx: origIdx, dir: 'asc' })
+    } else if (next[existing].dir === 'asc') {
+      next[existing] = { colOrigIdx: origIdx, dir: 'desc' }
+    } else {
+      next.splice(existing, 1)
+    }
+    sortSpecs.value = next
+  } else {
+    if (sortSpecs.value.length === 1 && sortSpecs.value[0].colOrigIdx === origIdx) {
+      sortSpecs.value = sortSpecs.value[0].dir === 'asc' ? [{ colOrigIdx: origIdx, dir: 'desc' }] : []
+    } else {
+      sortSpecs.value = [{ colOrigIdx: origIdx, dir: 'asc' }]
+    }
+  }
+  afterSortChanged()
+}
+
+function setColumnSort(origIdx: number, dir: 'asc' | 'desc') {
+  focusGrid()
+  ctxMenu.open = false
+  exportMenuOpen.value = false
+  colDropOpen.value = false
+  sortSpecs.value = [{ colOrigIdx: origIdx, dir }]
+  afterSortChanged()
+}
+
+function clearSort() {
+  if (sortSpecs.value.length === 0) return
+  sortSpecs.value = []
+  resetSelection()
+  scrollTop.value = 0
+  if (scrollRef.value) scrollRef.value.scrollTop = 0
+}
+
+// Filtered & sorted rows mapping to original row indices
 const filteredIndices = computed(() => {
   const q = quickFilter.value.trim().toLowerCase()
   const rows = props.result.rows
@@ -377,6 +492,39 @@ const filteredIndices = computed(() => {
     if (row.some((c) => !c.isNull && c.text.toLowerCase().includes(q))) {
       indices.push(i)
     }
+  }
+  if (sortSpecs.value.length > 0 && indices.length > 1) {
+    const specs = sortSpecs.value.map((s) => ({
+      ...s,
+      isNumCol: isNumericColType(props.result.columns[s.colOrigIdx]?.databaseType)
+    }))
+    const collator = new Intl.Collator(undefined, {
+      sensitivity: sortCaseSensitive.value ? 'variant' : 'base'
+    })
+    indices.sort((aIdx, bIdx) => {
+      for (const spec of specs) {
+        const a = getCellDisplay(aIdx, spec.colOrigIdx)
+        const b = getCellDisplay(bIdx, spec.colOrigIdx)
+        if (a.isNull && b.isNull) continue
+        if (a.isNull) return 1
+        if (b.isNull) return -1
+
+        const aTrim = a.text.trim()
+        const bTrim = b.text.trim()
+        let cmp = 0
+        if (
+          (spec.isNumCol || (isPlainNumberString(aTrim) && isPlainNumberString(bTrim))) &&
+          isPlainNumberString(aTrim) &&
+          isPlainNumberString(bTrim)
+        ) {
+          cmp = compareNumericStrings(aTrim, bTrim)
+        } else {
+          cmp = collator.compare(a.text, b.text)
+        }
+        if (cmp !== 0) return spec.dir === 'asc' ? cmp : -cmp
+      }
+      return aIdx - bIdx
+    })
   }
   return indices
 })
@@ -1187,7 +1335,7 @@ function openContextMenu(e: MouseEvent, vr: number, vc: number, source: 'cell' |
   }
 
   const menuW = 228
-  const menuH = 380
+  const menuH = 470
   const x = Math.min(e.clientX, Math.max(4, window.innerWidth - menuW - 6))
   const y = Math.min(e.clientY, Math.max(4, window.innerHeight - menuH - 6))
   ctxMenu.x = x
@@ -1546,6 +1694,21 @@ function onGridKeyDown(e: KeyboardEvent) {
 
       <div class="spacer"></div>
 
+      <button
+        v-if="sortSpecs.length > 0"
+        type="button"
+        class="sort-chip mono"
+        title="Clear active column sort"
+        @click="clearSort"
+      >
+        <template v-if="sortSpecs.length === 1">
+          Sort: {{ result.columns[sortSpecs[0].colOrigIdx]?.name }} {{ sortSpecs[0].dir === 'asc' ? '▲' : '▼' }} ×
+        </template>
+        <template v-else>
+          Sort: {{ sortSpecs.length }} cols ×
+        </template>
+      </button>
+
       <span class="tb-stat mono">
         <template v-if="quickFilter.trim()">{{ filteredIndices.length }}/{{ result.rows.length }}</template>
         <template v-else>{{ result.rows.length }}</template>{{ result.hasMore ? '+' : '' }} rows ({{ result.elapsedMs }} ms)
@@ -1602,6 +1765,7 @@ function onGridKeyDown(e: KeyboardEvent) {
               :data-col-orig="String(vcItem.origIdx)"
               :class="{
                 'col-matched': highlightedColOrigIdx === vcItem.origIdx,
+                'col-sorted': Boolean(getSortInfo(vcItem.origIdx)),
                 'col-selected': selectionMode === 'cols' && selectedColVcs.has(vcIdx),
                 'col-dragging': draggingColOrigIdx === vcItem.origIdx,
                 'col-drop-left': draggingColOrigIdx !== null && colDropTarget?.targetOrigIdx === vcItem.origIdx && colDropTarget.side === 'left',
@@ -1616,6 +1780,36 @@ function onGridKeyDown(e: KeyboardEvent) {
               @contextmenu.prevent.stop="openContextMenu($event, -1, vcIdx, 'col')"
             >
               <span class="th-text">{{ vcItem.col.name }}</span>
+              <button
+                type="button"
+                class="col-sort-btn"
+                :class="{
+                  active: Boolean(getSortInfo(vcItem.origIdx)),
+                  asc: getSortInfo(vcItem.origIdx)?.dir === 'asc',
+                  desc: getSortInfo(vcItem.origIdx)?.dir === 'desc',
+                  multi: sortSpecs.length > 1 && Boolean(getSortInfo(vcItem.origIdx))
+                }"
+                :title="
+                  !getSortInfo(vcItem.origIdx)
+                    ? 'Sort ascending (Shift+Click for multi-column sort)'
+                    : getSortInfo(vcItem.origIdx)?.dir === 'asc'
+                      ? 'Sorted ascending — Click for descending (Shift+Click for multi-sort)'
+                      : 'Sorted descending — Click to clear sort'
+                "
+                @mousedown.stop.prevent
+                @click.stop="toggleColumnSort(vcItem.origIdx, $event)"
+              >
+                <svg v-if="getSortInfo(vcItem.origIdx)?.dir === 'asc'" viewBox="0 0 10 10" width="9" height="9">
+                  <path d="M5 2L8.5 7.5H1.5Z" fill="currentColor" />
+                </svg>
+                <svg v-else-if="getSortInfo(vcItem.origIdx)?.dir === 'desc'" viewBox="0 0 10 10" width="9" height="9">
+                  <path d="M5 8L8.5 2.5H1.5Z" fill="currentColor" />
+                </svg>
+                <svg v-else viewBox="0 0 10 10" width="9" height="9">
+                  <path d="M5 1.2L7.8 4.4H2.2ZM5 8.8L7.8 5.6H2.2Z" fill="currentColor" />
+                </svg>
+                <span v-if="sortSpecs.length > 1 && getSortInfo(vcItem.origIdx)" class="sort-ord">{{ getSortInfo(vcItem.origIdx)?.priority }}</span>
+              </button>
               <span class="col-resizer" @mousedown.stop="onResizeStart(vcItem.origIdx, $event)"></span>
             </th>
           </tr>
@@ -1642,7 +1836,7 @@ function onGridKeyDown(e: KeyboardEvent) {
               @mouseenter="onRowNumMouseEnter(item.visIdx)"
               @contextmenu.prevent.stop="openContextMenu($event, item.visIdx, 0, 'row')"
             >
-              <span v-if="selAnchor?.vr === item.visIdx || (selectionMode === 'rows' && selectedRowVrs.has(item.visIdx))" class="row-ptr">▸</span>{{ item.origIdx + 1 }}
+              <span v-if="selAnchor?.vr === item.visIdx || (selectionMode === 'rows' && selectedRowVrs.has(item.visIdx))" class="row-ptr">▸</span>{{ item.visIdx + 1 }}
             </td>
             <td
               v-for="(vcItem, vcIdx) in visibleColumns"
@@ -1771,6 +1965,34 @@ function onGridKeyDown(e: KeyboardEvent) {
         @click="isColOrderCustom && resetColumnOrder(); ctxMenu.open = false"
       >
         <span>Reset Column Order</span>
+      </div>
+
+      <div class="ctx-sep"></div>
+
+      <div
+        class="ctx-item"
+        :class="{ disabled: visibleColumns[ctxMenu.targetVc] === undefined }"
+        @click="visibleColumns[ctxMenu.targetVc] && setColumnSort(visibleColumns[ctxMenu.targetVc].origIdx, 'asc')"
+      >
+        <span>Sort Ascending</span>
+      </div>
+      <div
+        class="ctx-item"
+        :class="{ disabled: visibleColumns[ctxMenu.targetVc] === undefined }"
+        @click="visibleColumns[ctxMenu.targetVc] && setColumnSort(visibleColumns[ctxMenu.targetVc].origIdx, 'desc')"
+      >
+        <span>Sort Descending</span>
+      </div>
+      <div class="ctx-item" @click="sortCaseSensitive = !sortCaseSensitive; ctxMenu.open = false">
+        <span>Sort Case Sensitive</span>
+        <span v-if="sortCaseSensitive" class="ctx-sc">✓</span>
+      </div>
+      <div
+        class="ctx-item"
+        :class="{ disabled: sortSpecs.length === 0 }"
+        @click="sortSpecs.length > 0 && clearSort(); ctxMenu.open = false"
+      >
+        <span>Clear Sort</span>
       </div>
 
       <div class="ctx-sep"></div>
@@ -2096,7 +2318,70 @@ function onGridKeyDown(e: KeyboardEvent) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-right: 6px;
+  padding-right: 22px;
+}
+.col-sort-btn {
+  position: absolute;
+  right: 5px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0.42;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  cursor: pointer;
+}
+.data-tbl thead th:hover .col-sort-btn {
+  opacity: 0.85;
+  border-color: var(--border-color);
+  background: var(--bg-surface);
+}
+.col-sort-btn.active {
+  opacity: 1;
+  color: var(--accent);
+  background: var(--bg-selected);
+  border-color: var(--accent);
+}
+.col-sort-btn.active.multi {
+  width: auto;
+  min-width: 15px;
+  padding: 0 2px;
+}
+.data-tbl thead th.col-selected .col-sort-btn {
+  color: var(--accent-text);
+  opacity: 0.9;
+}
+.data-tbl thead th.col-selected .col-sort-btn.active {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.55);
+  color: var(--accent-text);
+}
+.sort-ord {
+  font-size: 8.5px;
+  font-weight: 700;
+  line-height: 1;
+}
+.sort-chip {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  border-radius: 2px;
+  background: var(--bg-selected);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.sort-chip:hover {
+  opacity: 0.88;
 }
 .col-resizer {
   position: absolute;

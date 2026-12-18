@@ -116,6 +116,7 @@ func main() {
 		querySvc.SetQueryTimeoutSeconds(s.QueryTimeoutSeconds)
 		querySvc.SetDBMSOutputBufferSize(s.DbmsOutputBufferSize)
 		browserSvc.SetUseDBAViews(s.UseDBAViews)
+		metadataSvc.SetUseDBAViews(s.UseDBAViews)
 		histStore.Store(s.StoreQueryHistory)
 		histStoreErrs.Store(s.HistoryStoreErrors)
 		histMaxEntries.Store(int64(s.HistoryMaxEntries))

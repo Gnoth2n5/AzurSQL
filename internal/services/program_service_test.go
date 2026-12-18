@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"path/filepath"
 	"strings"
 	"sync"
@@ -291,5 +292,130 @@ func TestMetadataServiceCacheAndSQLitePersistence(t *testing.T) {
 	}
 	if queries != queriesBefore {
 		t.Fatalf("expected 0 Oracle queries on SQLite cache hit, got %d", queries-queriesBefore)
+	}
+}
+
+func TestMetadataService_OwnerQualifiedOnDemandAndPrefixOrder(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "meta_owner.db")
+	db, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mrepo := storage.NewMetadataRepo(db)
+
+	oraDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oraDB.Close()
+	if _, err := oraDB.Exec(`
+		CREATE TABLE fake_objs (owner TEXT, object_name TEXT, object_type TEXT);
+		CREATE TABLE fake_users (username TEXT);
+		INSERT INTO fake_objs VALUES ('APP', 'ORDERS', 'TABLE');
+		INSERT INTO fake_users VALUES ('APP');
+		INSERT INTO fake_users VALUES ('TIBCOEAI');
+		INSERT INTO fake_objs VALUES ('TIBCOEAI', 'MY_ERP_LOG', 'TABLE');
+		INSERT INTO fake_objs VALUES ('TIBCOEAI', 'ERPPGIRESPONSE', 'TABLE');
+	`); err != nil {
+		t.Fatal(err)
+	}
+	for i := 1; i <= 90; i++ {
+		if _, err := oraDB.Exec(`INSERT INTO fake_objs VALUES ('TIBCOEAI', ?, 'TABLE')`, fmt.Sprintf("AAA_%02d", i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	var ownerQueries int
+	sess := &programMockSession{
+		sqliteDB: oraDB,
+		queryFn: func(query string, args ...any) (*sql.Rows, error) {
+			up := strings.ToUpper(query)
+			switch {
+			case strings.Contains(up, "FROM USER_OBJECTS"):
+				return oraDB.Query(`SELECT owner, object_name, object_type FROM fake_objs WHERE owner = 'APP'`)
+			case strings.Contains(up, "ALL_USERS"):
+				return oraDB.Query(`SELECT username FROM fake_users ORDER BY username ASC`)
+			case strings.Contains(up, "WHERE OWNER ="):
+				ownerQueries++
+				own := ""
+				if len(args) > 0 {
+					own, _ = args[0].(string)
+				}
+				return oraDB.Query(`SELECT owner, object_name, object_type FROM fake_objs WHERE owner = ? ORDER BY object_name ASC`, own)
+			default:
+				return oraDB.Query(`SELECT owner, object_name, object_type FROM fake_objs WHERE 1=0`)
+			}
+		},
+	}
+
+	sm := oracle.NewSessionManager(&singleMockDriver{sess: sess}, oracle.NoopEmitter{})
+	ctx := context.Background()
+	if _, err := sm.ConnectTab(ctx, "m-2", 1, "DEV", "DEV", oracle.ConnConfig{Username: "APP", Host: "H", ServiceName: "S"}); err != nil {
+		t.Fatal(err)
+	}
+	defer sm.Stop()
+
+	ms := NewMetadataService(sm, mrepo)
+	if _, err := ms.RefreshSchemaMetadata(ctx, "m-2", "prof-2"); err != nil {
+		t.Fatalf("RefreshSchemaMetadata failed: err=%v", err)
+	}
+
+	// 1. Typing "tibcoeai.erp" queries TIBCOEAI on demand and ranks prefix match ERPPGIRESPONSE first.
+	hits, err := ms.GetSchemaObjects(ctx, "m-2", "prof-2", "tibcoeai.erp", 50)
+	if err != nil {
+		t.Fatalf("GetSchemaObjects(tibcoeai.erp) failed: %v", err)
+	}
+	if len(hits) != 2 || hits[0].Owner != "TIBCOEAI" || hits[0].Name != "ERPPGIRESPONSE" || hits[1].Name != "MY_ERP_LOG" {
+		t.Fatalf("unexpected tibcoeai.erp hits: %+v", hits)
+	}
+	if ownerQueries != 1 {
+		t.Fatalf("expected 1 owner query, got %d", ownerQueries)
+	}
+
+	// 2. Repeated lookup hits in-memory per-owner cache (0 Oracle queries).
+	hits2, err := ms.GetSchemaObjects(ctx, "m-2", "prof-2", "tibcoeai.erp", 50)
+	if err != nil || len(hits2) != 2 || hits2[0].Name != "ERPPGIRESPONSE" {
+		t.Fatalf("repeated lookup failed: err=%v hits=%+v", err, hits2)
+	}
+	if ownerQueries != 1 {
+		t.Fatalf("expected RAM cache hit (still 1 owner query), got %d", ownerQueries)
+	}
+
+	// 3. New MetadataService instance reads per-owner objects from SQLite without an active session.
+	ms2 := NewMetadataService(sm, mrepo)
+	hits3, err := ms2.GetSchemaObjects(ctx, "", "prof-2", "tibcoeai.erp", 50)
+	if err != nil || len(hits3) != 2 || hits3[0].Name != "ERPPGIRESPONSE" {
+		t.Fatalf("expected SQLite owner cache hit, got err=%v hits=%+v", err, hits3)
+	}
+	if ownerQueries != 1 {
+		t.Fatalf("expected 0 Oracle queries on SQLite owner cache hit, got %d", ownerQueries)
+	}
+
+	// 4. Schema names appear in unqualified lookup (e.g. "tibco" -> TIBCOEAI SCHEMA).
+	schemaHits, err := ms.GetSchemaObjects(ctx, "m-2", "prof-2", "tibco", 20)
+	if err != nil {
+		t.Fatalf("schema lookup failed: %v", err)
+	}
+	foundSchema := false
+	for _, h := range schemaHits {
+		if h.Name == "TIBCOEAI" && h.Type == "SCHEMA" {
+			foundSchema = true
+			break
+		}
+	}
+	if !foundSchema {
+		t.Fatalf("expected TIBCOEAI SCHEMA hint in %+v", schemaHits)
+	}
+
+	// 5. RefreshSchemaMetadata invalidates per-owner cache so next lookup re-queries Oracle.
+	if _, err := ms.RefreshSchemaMetadata(ctx, "m-2", "prof-2"); err != nil {
+		t.Fatalf("second RefreshSchemaMetadata failed: %v", err)
+	}
+	if _, err := ms.GetSchemaObjects(ctx, "m-2", "prof-2", "tibcoeai.", 150); err != nil {
+		t.Fatalf("post-refresh owner query failed: %v", err)
+	}
+	if ownerQueries != 2 {
+		t.Fatalf("expected owner cache invalidation after refresh (2 queries), got %d", ownerQueries)
 	}
 }

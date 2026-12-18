@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"azursql/internal/oracle"
@@ -50,26 +51,58 @@ type metadataObjectCachePayload struct {
 // MetadataService maintains a lightweight async/cached catalog of Oracle tables, views,
 // synonyms, columns, and package member signatures for Monaco Code Assistant.
 type MetadataService struct {
-	sessions *oracle.SessionManager
-	repo     *storage.MetadataRepo
+	sessions    *oracle.SessionManager
+	repo        *storage.MetadataRepo
+	useDBAViews atomic.Bool
 
-	mu      sync.RWMutex
-	objects map[string][]SchemaObjectHint  // profileKey -> objects
-	updated map[string]string              // profileKey -> RFC3339 timestamp
-	columns map[string][]ColumnHint        // profileKey:OWNER.TABLE -> cols
-	members map[string][]PackageMemberHint // profileKey:OWNER.PKG -> members
+	mu           sync.RWMutex
+	objects      map[string][]SchemaObjectHint  // profileKey -> objects
+	ownerObjects map[string][]SchemaObjectHint  // profileKey:OWNER -> objects
+	updated      map[string]string              // profileKey -> RFC3339 timestamp
+	columns      map[string][]ColumnHint        // profileKey:OWNER.TABLE -> cols
+	members      map[string][]PackageMemberHint // profileKey:OWNER.PKG -> members
 }
 
 func NewMetadataService(sessions *oracle.SessionManager, repo *storage.MetadataRepo) *MetadataService {
 	return &MetadataService{
-		sessions: sessions,
-		repo:     repo,
-		objects:  make(map[string][]SchemaObjectHint),
-		updated:  make(map[string]string),
-		columns:  make(map[string][]ColumnHint),
-		members:  make(map[string][]PackageMemberHint),
+		sessions:     sessions,
+		repo:         repo,
+		objects:      make(map[string][]SchemaObjectHint),
+		ownerObjects: make(map[string][]SchemaObjectHint),
+		updated:      make(map[string]string),
+		columns:      make(map[string][]ColumnHint),
+		members:      make(map[string][]PackageMemberHint),
 	}
 }
+
+func (m *MetadataService) SetUseDBAViews(enabled bool) {
+	m.useDBAViews.Store(enabled)
+}
+
+func (m *MetadataService) queryWithDBAFallback(
+	ctx context.Context,
+	sess oracle.RawSession,
+	dbaSQL string,
+	allSQL string,
+	args ...any,
+) (*sql.Rows, error) {
+	if m.useDBAViews.Load() {
+		rows, err := sess.QueryContext(ctx, dbaSQL, args...)
+		if err == nil {
+			return rows, nil
+		}
+		if !strings.Contains(strings.ToUpper(err.Error()), "ORA-00942") {
+			return nil, err
+		}
+	}
+	return sess.QueryContext(ctx, allSQL, args...)
+}
+
+const (
+	metadataObjectTypesSQL = "'TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SYNONYM', 'PACKAGE', 'PROCEDURE', 'FUNCTION', 'SEQUENCE'"
+	metadataSystemOwnersSQL = "'PUBLIC','SYS','SYSTEM','XDB','MDSYS','CTXSYS','WMSYS','ORDSYS','ORDDATA','OUTLN','DBSNMP','AUDSYS','APPQOSSYS','OJVMSYS','GSMADMIN_INTERNAL','DBSFWUSER','REMOTE_SCHEDULER_AGENT','SYS$UMF','SYSBACKUP','SYSDG','SYSKM','SYSRAC','ANONYMOUS','APEX_PUBLIC_USER','FLOWS_FILES','DIP','ORACLE_OCM','ORDPLUGINS','SI_INFORMTN_SCHEMA','XS$NULL','LBACSYS','DVSYS','DVF','OLAPSYS'"
+	metadataObjectsCacheSuffix = ":objects2"
+)
 
 func normProfileKey(k string) string {
 	k = strings.TrimSpace(k)
@@ -96,7 +129,7 @@ func (m *MetadataService) RefreshSchemaMetadata(ctx context.Context, tabID, prof
 	userRows, err := sess.QueryContext(ctx, `
 		SELECT USER AS owner, object_name, object_type
 		  FROM user_objects
-		 WHERE object_type IN ('TABLE', 'VIEW', 'SYNONYM', 'PACKAGE', 'PROCEDURE', 'FUNCTION', 'SEQUENCE')
+		 WHERE object_type IN (`+metadataObjectTypesSQL+`)
 		   AND object_name NOT LIKE 'BIN$%'
 		 ORDER BY object_name ASC`)
 	if err != nil {
@@ -117,17 +150,55 @@ func (m *MetadataService) RefreshSchemaMetadata(ctx context.Context, tabID, prof
 	}
 	_ = userRows.Close()
 
-	// 2. Load accessible objects from non-system schemas (bounded to keep refresh crisp).
-	allRows, allErr := sess.QueryContext(ctx, `
+	// 2. Load accessible schema names so typing e.g. "FROM tibco" suggests TIBCOEAI.
+	if schemaRows, schemaErr := m.queryWithDBAFallback(ctx, sess,
+		`SELECT username FROM dba_users WHERE username NOT IN (`+metadataSystemOwnersSQL+`) ORDER BY username ASC`,
+		`SELECT username FROM all_users WHERE username NOT IN (`+metadataSystemOwnersSQL+`) ORDER BY username ASC`,
+	); schemaErr == nil {
+		for schemaRows.Next() {
+			var u string
+			if scanErr := schemaRows.Scan(&u); scanErr != nil {
+				break
+			}
+			u = strings.TrimSpace(u)
+			if u == "" {
+				continue
+			}
+			key := u + "." + u + ":SCHEMA"
+			if !seen[key] {
+				seen[key] = true
+				items = append(items, SchemaObjectHint{Owner: u, Name: u, Type: "SCHEMA"})
+			}
+		}
+		_ = schemaRows.Close()
+	}
+
+	// 3. Load accessible objects from non-system schemas (bounded to keep refresh crisp).
+	dbaOtherSQL := `
 		SELECT owner, object_name, object_type
-		  FROM all_objects
-		 WHERE object_type IN ('TABLE', 'VIEW', 'SYNONYM', 'PACKAGE', 'PROCEDURE', 'FUNCTION', 'SEQUENCE')
-		   AND owner NOT IN ('SYS','SYSTEM','XDB','MDSYS','CTXSYS','WMSYS','ORDSYS','ORDDATA','OUTLN','DBSNMP','AUDSYS','APPQOSSYS','OJVMSYS','GSMADMIN_INTERNAL')
-		   AND owner <> USER
-		   AND object_name NOT LIKE 'BIN$%'
-		   AND ROWNUM <= 2500
-		 ORDER BY owner ASC, object_name ASC`)
-	if allErr == nil {
+		  FROM (
+		    SELECT owner, object_name, object_type
+		      FROM dba_objects
+		     WHERE object_type IN (` + metadataObjectTypesSQL + `)
+		       AND owner NOT IN (` + metadataSystemOwnersSQL + `)
+		       AND owner <> USER
+		       AND object_name NOT LIKE 'BIN$%'
+		     ORDER BY owner ASC, object_name ASC
+		  )
+		 WHERE ROWNUM <= 2500`
+	allOtherSQL := `
+		SELECT owner, object_name, object_type
+		  FROM (
+		    SELECT owner, object_name, object_type
+		      FROM all_objects
+		     WHERE object_type IN (` + metadataObjectTypesSQL + `)
+		       AND owner NOT IN (` + metadataSystemOwnersSQL + `)
+		       AND owner <> USER
+		       AND object_name NOT LIKE 'BIN$%'
+		     ORDER BY owner ASC, object_name ASC
+		  )
+		 WHERE ROWNUM <= 2500`
+	if allRows, allErr := m.queryWithDBAFallback(ctx, sess, dbaOtherSQL, allOtherSQL); allErr == nil {
 		for allRows.Next() {
 			var h SchemaObjectHint
 			if scanErr := allRows.Scan(&h.Owner, &h.Name, &h.Type); scanErr != nil {
@@ -147,8 +218,13 @@ func (m *MetadataService) RefreshSchemaMetadata(ctx context.Context, tabID, prof
 	m.mu.Lock()
 	m.objects[pk] = items
 	m.updated[pk] = now
-	// Clear per-table and per-package subcaches for this profile so refreshed schema takes effect.
+	// Clear per-owner, per-table, and per-package subcaches for this profile so refreshed schema takes effect.
 	subPrefix := pk + ":"
+	for k := range m.ownerObjects {
+		if strings.HasPrefix(k, subPrefix) {
+			delete(m.ownerObjects, k)
+		}
+	}
 	for k := range m.columns {
 		if strings.HasPrefix(k, subPrefix) {
 			delete(m.columns, k)
@@ -163,8 +239,10 @@ func (m *MetadataService) RefreshSchemaMetadata(ctx context.Context, tabID, prof
 
 	if m.repo != nil {
 		_ = m.repo.DeletePrefix(subPrefix)
+		_ = m.repo.DeletePrefix("cols2:" + subPrefix)
+		_ = m.repo.DeletePrefix("pkg:" + subPrefix)
 		if raw, merr := json.Marshal(metadataObjectCachePayload{Objects: items, UpdatedAt: now}); merr == nil {
-			_ = m.repo.Put(pk+":objects", string(raw))
+			_ = m.repo.Put(pk+metadataObjectsCacheSuffix, string(raw))
 		}
 	}
 
@@ -175,10 +253,148 @@ func (m *MetadataService) RefreshSchemaMetadata(ctx context.Context, tabID, prof
 	}, nil
 }
 
+func (m *MetadataService) getOwnerObjects(ctx context.Context, tabID, pk, owner string) ([]SchemaObjectHint, error) {
+	own := strings.ToUpper(strings.TrimSpace(owner))
+	if own == "" {
+		return nil, nil
+	}
+	memKey := pk + ":" + own
+	sqlKey := pk + ":owner:" + own
+
+	m.mu.RLock()
+	if cached, ok := m.ownerObjects[memKey]; ok {
+		m.mu.RUnlock()
+		return cached, nil
+	}
+	m.mu.RUnlock()
+
+	if m.repo != nil {
+		if raw, _, found, err := m.repo.Get(sqlKey); err == nil && found {
+			var cached []SchemaObjectHint
+			if json.Unmarshal([]byte(raw), &cached) == nil {
+				m.mu.Lock()
+				m.ownerObjects[memKey] = cached
+				m.mu.Unlock()
+				return cached, nil
+			}
+		}
+	}
+
+	if tabID == "" {
+		return nil, nil
+	}
+	sess, err := m.sessions.GetSession(tabID)
+	if err != nil {
+		return nil, err
+	}
+
+	dbaSQL := `
+		SELECT owner, object_name, object_type
+		  FROM dba_objects
+		 WHERE owner = :1
+		   AND object_type IN (` + metadataObjectTypesSQL + `)
+		   AND object_name NOT LIKE 'BIN$%'
+		 ORDER BY object_name ASC`
+	allSQL := `
+		SELECT owner, object_name, object_type
+		  FROM all_objects
+		 WHERE owner = :1
+		   AND object_type IN (` + metadataObjectTypesSQL + `)
+		   AND object_name NOT LIKE 'BIN$%'
+		 ORDER BY object_name ASC`
+
+	rows, err := m.queryWithDBAFallback(ctx, sess, dbaSQL, allSQL, own)
+	if err != nil {
+		m.sessions.HandleError(tabID, err)
+		return nil, err
+	}
+	defer rows.Close()
+
+	items := make([]SchemaObjectHint, 0, 128)
+	seen := make(map[string]bool, 128)
+	for rows.Next() {
+		var h SchemaObjectHint
+		if scanErr := rows.Scan(&h.Owner, &h.Name, &h.Type); scanErr != nil {
+			return nil, scanErr
+		}
+		key := h.Name + ":" + h.Type
+		if !seen[key] {
+			seen[key] = true
+			items = append(items, h)
+		}
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+
+	m.mu.Lock()
+	m.ownerObjects[memKey] = items
+	m.mu.Unlock()
+
+	if len(items) > 0 && m.repo != nil {
+		if raw, merr := json.Marshal(items); merr == nil {
+			_ = m.repo.Put(sqlKey, string(raw))
+		}
+	}
+	return items, nil
+}
+
+func filterSchemaObjectsPrefixFirst(items []SchemaObjectHint, sub string, limit int, matchOwner bool) []SchemaObjectHint {
+	if limit <= 0 {
+		limit = 200
+	}
+	out := make([]SchemaObjectHint, 0, minInt(limit, len(items)))
+	if sub == "" {
+		for _, it := range items {
+			out = append(out, it)
+			if len(out) >= limit {
+				break
+			}
+		}
+		return out
+	}
+
+	// Pass 1: prefix matches (e.g. "ERP" -> "ERPPGIRESPONSE" before "MY_ERP_LOG")
+	for _, it := range items {
+		if strings.HasPrefix(strings.ToUpper(it.Name), sub) {
+			out = append(out, it)
+			if len(out) >= limit {
+				return out
+			}
+		}
+	}
+	// Pass 2: substring matches
+	for _, it := range items {
+		nameUp := strings.ToUpper(it.Name)
+		if strings.HasPrefix(nameUp, sub) {
+			continue
+		}
+		if strings.Contains(nameUp, sub) || (matchOwner && strings.Contains(strings.ToUpper(it.Owner+"."+it.Name), sub)) {
+			out = append(out, it)
+			if len(out) >= limit {
+				return out
+			}
+		}
+	}
+	return out
+}
+
 func (m *MetadataService) GetSchemaObjects(ctx context.Context, tabID, profileKey, prefix string, limit int) ([]SchemaObjectHint, error) {
 	pk := normProfileKey(profileKey)
 	if limit <= 0 {
 		limit = 200
+	}
+	filt := strings.ToUpper(strings.TrimSpace(prefix))
+
+	// Owner-qualified lookup (e.g. "TIBCOEAI." or "TIBCOEAI.ERP") loads that schema's objects on-demand.
+	if dotIdx := strings.IndexByte(filt, '.'); dotIdx > 0 {
+		own := strings.TrimSpace(filt[:dotIdx])
+		sub := strings.TrimSpace(filt[dotIdx+1:])
+		ownerItems, err := m.getOwnerObjects(ctx, tabID, pk, own)
+		if err != nil {
+			return nil, err
+		}
+		return filterSchemaObjectsPrefixFirst(ownerItems, sub, limit, false), nil
 	}
 
 	m.mu.RLock()
@@ -186,7 +402,7 @@ func (m *MetadataService) GetSchemaObjects(ctx context.Context, tabID, profileKe
 	m.mu.RUnlock()
 
 	if !ok && m.repo != nil {
-		if raw, _, found, err := m.repo.Get(pk + ":objects"); err == nil && found {
+		if raw, _, found, err := m.repo.Get(pk + metadataObjectsCacheSuffix); err == nil && found {
 			var p metadataObjectCachePayload
 			if json.Unmarshal([]byte(raw), &p) == nil && len(p.Objects) > 0 {
 				m.mu.Lock()
@@ -207,18 +423,7 @@ func (m *MetadataService) GetSchemaObjects(ctx context.Context, tabID, profileKe
 		}
 	}
 
-	filt := strings.ToUpper(strings.TrimSpace(prefix))
-	out := make([]SchemaObjectHint, 0, minInt(limit, len(cached)))
-	for _, it := range cached {
-		if filt != "" && !strings.Contains(strings.ToUpper(it.Name), filt) && !strings.Contains(strings.ToUpper(it.Owner+"."+it.Name), filt) {
-			continue
-		}
-		out = append(out, it)
-		if len(out) >= limit {
-			break
-		}
-	}
-	return out, nil
+	return filterSchemaObjectsPrefixFirst(cached, filt, limit, true), nil
 }
 
 func (m *MetadataService) GetTableColumns(ctx context.Context, tabID, profileKey, owner, tableName string) ([]ColumnHint, error) {
