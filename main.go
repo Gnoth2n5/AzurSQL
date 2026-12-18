@@ -4,14 +4,17 @@ import (
 	"context"
 	"embed"
 	"flag"
+	"io"
 	"log"
 	"net/http"
 	_ "net/http/pprof"
 	"os"
+	stdruntime "runtime"
 	"sync/atomic"
 	"time"
 
 	"azursql/internal/app"
+	"azursql/internal/applog"
 	"azursql/internal/config"
 	"azursql/internal/crypto"
 	"azursql/internal/oracle"
@@ -45,6 +48,22 @@ func main() {
 	if err != nil {
 		log.Fatalf("resolve portable paths: %v", err)
 	}
+
+	if fileLog, logErr := applog.Init(paths.LogDir); logErr == nil {
+		defer applog.Close()
+		log.SetOutput(io.MultiWriter(os.Stderr, fileLog))
+		applog.Info("APP", "AzurSQL v1.5.0 started pid=%d os=%s/%s exeDir=%s dataDir=%s logFile=%s",
+			os.Getpid(), stdruntime.GOOS, stdruntime.GOARCH, paths.ExeDir, paths.DataDir, fileLog.CurrentFilePath())
+	} else {
+		log.Printf("file logger init warning: %v", logErr)
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			applog.LogPanic("main", r)
+			applog.Close()
+			panic(r)
+		}
+	}()
 
 	prot, err := crypto.NewProtector(paths.DataDir)
 	if err != nil {
@@ -212,6 +231,7 @@ func main() {
 			return choice != "Yes"
 		},
 		OnShutdown: func(ctx context.Context) {
+			applog.Info("APP", "AzurSQL shutting down")
 			go func() {
 				time.Sleep(4 * time.Second)
 				os.Exit(0)
@@ -224,6 +244,7 @@ func main() {
 			}
 			sessMgr.Stop()
 			_ = db.Close()
+			applog.Close()
 		},
 		Bind: []interface{}{
 			connAPI,

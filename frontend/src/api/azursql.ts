@@ -4,6 +4,8 @@ export interface AppInfo {
   dataDir: string
   dbPath: string
   exeDir: string
+  logDir?: string
+  logFile?: string
 }
 
 export interface AppSettings {
@@ -182,6 +184,10 @@ interface ConnectionAPIBindings {
   SetDirtyEditorCount(n: number): Promise<void>
   AddRecentFile(path: string): Promise<string[]>
   ClearRecentFiles(): Promise<string[]>
+  LogClientEvent(level: string, source: string, message: string, detail: string): Promise<void>
+  GetLogFilePath(): Promise<string>
+  OpenLogFile(): Promise<void>
+  OpenLogFolder(): Promise<void>
 }
 
 export interface ColumnMeta {
@@ -858,6 +864,11 @@ export const azurApi = {
   setDirtyEditorCount: (n: number): Promise<void> => getConnAPI().SetDirtyEditorCount(n),
   addRecentFile: (path: string): Promise<string[]> => getConnAPI().AddRecentFile(path),
   clearRecentFiles: (): Promise<string[]> => getConnAPI().ClearRecentFiles(),
+  logClientEvent: (level: string, source: string, message: string, detail = ''): Promise<void> =>
+    getConnAPI().LogClientEvent(level, source, message, detail),
+  getLogFilePath: (): Promise<string> => getConnAPI().GetLogFilePath(),
+  openLogFile: (): Promise<void> => getConnAPI().OpenLogFile(),
+  openLogFolder: (): Promise<void> => getConnAPI().OpenLogFolder(),
 
   // QueryAPI
   executeSQL: (req: ExecuteRequest): Promise<ExecuteBatchResponse> => getQueryAPI().ExecuteSQL(req),

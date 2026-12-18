@@ -6,6 +6,7 @@ import (
 	"os"
 	"strings"
 
+	"azursql/internal/applog"
 	"azursql/internal/services"
 	"azursql/internal/storage"
 
@@ -33,11 +34,26 @@ func (a *QueryAPI) ExecuteSQL(req services.ExecuteRequest) (services.ExecuteBatc
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.query.Execute(ctx, req)
+	resp, err := a.query.Execute(ctx, req)
+	if err != nil {
+		applog.Error("QUERY", "ExecuteSQL failed tab=%s err=%v sql=%s", req.TabID, err, applog.TruncateSQL(req.SQL, 240))
+		return resp, err
+	}
+	for idx, r := range resp.Results {
+		if r.Error != "" {
+			applog.Error("QUERY", "Statement error tab=%s idx=%d elapsedMs=%d err=%s sql=%s",
+				req.TabID, idx, r.ElapsedMs, r.Error, applog.TruncateSQL(r.Statement, 240))
+		}
+	}
+	return resp, nil
 }
 
 func (a *QueryAPI) FetchNextPage(resultID string, pageSize int) (services.FetchPageResponse, error) {
-	return a.query.FetchNextPage(resultID, pageSize)
+	resp, err := a.query.FetchNextPage(resultID, pageSize)
+	if err != nil {
+		applog.Error("QUERY", "FetchNextPage failed resultId=%s err=%v", resultID, err)
+	}
+	return resp, err
 }
 
 func (a *QueryAPI) FetchAll(resultID string, maxRows int) (services.FetchPageResponse, error) {
@@ -45,7 +61,11 @@ func (a *QueryAPI) FetchAll(resultID string, maxRows int) (services.FetchPageRes
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.query.FetchAll(ctx, resultID, maxRows)
+	resp, err := a.query.FetchAll(ctx, resultID, maxRows)
+	if err != nil {
+		applog.Error("QUERY", "FetchAll failed resultId=%s err=%v", resultID, err)
+	}
+	return resp, err
 }
 
 func (a *QueryAPI) CancelTab(tabID string) {
@@ -61,7 +81,11 @@ func (a *QueryAPI) ApplyInlineEdits(tabID string, req services.InlineEditRequest
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.query.ApplyInlineEdits(ctx, tabID, req)
+	res, err := a.query.ApplyInlineEdits(ctx, tabID, req)
+	if err != nil {
+		applog.Error("QUERY", "ApplyInlineEdits failed tab=%s table=%s.%s err=%v", tabID, req.Owner, req.TableName, err)
+	}
+	return res, err
 }
 
 func (a *QueryAPI) ChooseExportPath(defaultName, format string) (string, error) {
@@ -97,5 +121,9 @@ func (a *QueryAPI) ExportResult(req services.ExportRequest) (services.ExportSumm
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return a.query.ExportResult(ctx, req)
+	sum, err := a.query.ExportResult(ctx, req)
+	if err != nil {
+		applog.Error("EXPORT", "ExportResult failed format=%s path=%s err=%v", req.Format, req.FilePath, err)
+	}
+	return sum, err
 }

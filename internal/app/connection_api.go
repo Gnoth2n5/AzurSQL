@@ -4,10 +4,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os/exec"
+	"path/filepath"
+	stdruntime "runtime"
 	"strings"
 	"sync/atomic"
 	"time"
 
+	"azursql/internal/applog"
 	"azursql/internal/config"
 	"azursql/internal/oracle"
 	"azursql/internal/oracle/tns"
@@ -24,6 +28,8 @@ type AppInfo struct {
 	DataDir string `json:"dataDir"`
 	DBPath  string `json:"dbPath"`
 	ExeDir  string `json:"exeDir"`
+	LogDir  string `json:"logDir"`
+	LogFile string `json:"logFile"`
 }
 
 type TestResult struct {
@@ -84,6 +90,44 @@ func (a *ConnectionAPI) GetAppInfo() AppInfo {
 		DataDir: a.paths.DataDir,
 		DBPath:  a.paths.DBPath,
 		ExeDir:  a.paths.ExeDir,
+		LogDir:  a.paths.LogDir,
+		LogFile: a.GetLogFilePath(),
+	}
+}
+
+func (a *ConnectionAPI) LogClientEvent(level, source, message, detail string) {
+	applog.LogClient(level, source, message, detail)
+}
+
+func (a *ConnectionAPI) GetLogFilePath() string {
+	if p := applog.CurrentFilePath(); p != "" {
+		return p
+	}
+	return filepath.Join(a.paths.LogDir, fmt.Sprintf("azursql-%s.txt", time.Now().Format("2006-01-02")))
+}
+
+func (a *ConnectionAPI) OpenLogFile() error {
+	p := a.GetLogFilePath()
+	applog.Info("APP", "Opening debug log file: %s", p)
+	switch stdruntime.GOOS {
+	case "windows":
+		return exec.Command("explorer.exe", p).Start()
+	case "darwin":
+		return exec.Command("open", p).Start()
+	default:
+		return exec.Command("xdg-open", p).Start()
+	}
+}
+
+func (a *ConnectionAPI) OpenLogFolder() error {
+	p := a.GetLogFilePath()
+	switch stdruntime.GOOS {
+	case "windows":
+		return exec.Command("explorer.exe", "/select,"+p).Start()
+	case "darwin":
+		return exec.Command("open", "-R", p).Start()
+	default:
+		return exec.Command("xdg-open", a.paths.LogDir).Start()
 	}
 }
 
@@ -364,6 +408,7 @@ func resolveStoredConnConfig(
 func (a *ConnectionAPI) TestConnection(p storage.ConnectionProfile, passwordOverride string) TestResult {
 	cfg, _, err := a.resolveConnConfig(p, passwordOverride)
 	if err != nil {
+		applog.Error("DB", "TestConnection config failed profile=%s user=%s err=%v", p.Name, p.Username, err)
 		return TestResult{OK: false, Message: err.Error()}
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
@@ -372,6 +417,7 @@ func (a *ConnectionAPI) TestConnection(p storage.ConnectionProfile, passwordOver
 	t0 := time.Now()
 	sess, err := a.driver.Open(ctx, cfg)
 	if err != nil {
+		applog.Error("DB", "TestConnection failed profile=%s user=%s type=%s err=%v", p.Name, cfg.Username, cfg.ConnType, err)
 		return TestResult{OK: false, LatencyMs: time.Since(t0).Milliseconds(), Message: err.Error()}
 	}
 	defer sess.Close()
@@ -385,8 +431,10 @@ func (a *ConnectionAPI) TestConnection(p storage.ConnectionProfile, passwordOver
 }
 
 func (a *ConnectionAPI) ConnectTab(tabID string, profile storage.ConnectionProfile, passwordOverride string) (oracle.TabSessionInfo, error) {
+	t0 := time.Now()
 	cfg, resolved, err := a.resolveConnConfig(profile, passwordOverride)
 	if err != nil {
+		applog.Error("DB", "ConnectTab resolve failed tab=%s profile=%s err=%v", tabID, profile.Name, err)
 		return oracle.TabSessionInfo{}, err
 	}
 	if a.onTabDisconnect != nil {
@@ -397,8 +445,16 @@ func (a *ConnectionAPI) ConnectTab(tabID string, profile storage.ConnectionProfi
 
 	info, err := a.sessions.ConnectTab(ctx, tabID, resolved.ID, resolved.Name, resolved.EnvTag, cfg)
 	if err != nil {
+		applog.Error("DB", "ConnectTab failed tab=%s profile=%s user=%s type=%s elapsedMs=%d err=%v",
+			tabID, resolved.Name, cfg.Username, cfg.ConnType, time.Since(t0).Milliseconds(), err)
 		return info, err
 	}
+	target := cfg.TNSAlias
+	if strings.TrimSpace(target) == "" {
+		target = fmt.Sprintf("%s:%d/%s", cfg.Host, cfg.Port, cfg.ServiceName)
+	}
+	applog.Info("DB", "Connected tab=%s profile=%s user=%s type=%s target=%s sid=%s verified=%s@%s elapsedMs=%d",
+		tabID, resolved.Name, cfg.Username, cfg.ConnType, target, info.SID, info.ActualUser, info.ActualDB, time.Since(t0).Milliseconds())
 	if resolved.ID > 0 {
 		_ = a.repo.TouchLastUsed(resolved.ID)
 	}
@@ -424,27 +480,45 @@ func (a *ConnectionAPI) DisconnectTab(tabID string) error {
 	if a.onTabDisconnect != nil {
 		a.onTabDisconnect(tabID)
 	}
-	return a.sessions.DisconnectTab(tabID)
+	err := a.sessions.DisconnectTab(tabID)
+	if err != nil {
+		applog.Error("DB", "DisconnectTab failed tab=%s err=%v", tabID, err)
+	}
+	return err
 }
 
 func (a *ConnectionAPI) ReconnectTab(tabID string) (oracle.TabSessionInfo, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	return a.sessions.ReconnectTab(ctx, tabID)
+	info, err := a.sessions.ReconnectTab(ctx, tabID)
+	if err != nil {
+		applog.Error("DB", "ReconnectTab failed tab=%s err=%v", tabID, err)
+		return info, err
+	}
+	applog.Info("DB", "Reconnected tab=%s profile=%s sid=%s", tabID, info.ProfileName, info.SID)
+	return info, nil
 }
 
 func (a *ConnectionAPI) CommitTab(tabID string) (oracle.TabSessionInfo, error) {
 	if a.query != nil {
 		a.query.CloseTabCursors(tabID)
 	}
-	return a.sessions.CommitTab(tabID)
+	info, err := a.sessions.CommitTab(tabID)
+	if err != nil {
+		applog.Error("DB", "CommitTab failed tab=%s err=%v", tabID, err)
+	}
+	return info, err
 }
 
 func (a *ConnectionAPI) RollbackTab(tabID string) (oracle.TabSessionInfo, error) {
 	if a.query != nil {
 		a.query.CloseTabCursors(tabID)
 	}
-	return a.sessions.RollbackTab(tabID)
+	info, err := a.sessions.RollbackTab(tabID)
+	if err != nil {
+		applog.Error("DB", "RollbackTab failed tab=%s err=%v", tabID, err)
+	}
+	return info, err
 }
 
 func (a *ConnectionAPI) ListTabSessions() []oracle.TabSessionInfo {

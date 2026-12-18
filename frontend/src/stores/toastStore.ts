@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia'
 import { ref } from 'vue'
+import { logClient } from '../utils/clientLog'
 
 export type ToastKind = 'success' | 'info' | 'warn' | 'error'
 
@@ -28,6 +29,9 @@ export const useToastStore = defineStore('toast', () => {
   function push(kind: ToastKind, message: string, durationMs?: number) {
     const clean = message.trim()
     if (!clean) return
+    if (kind === 'error' || kind === 'warn') {
+      logClient(kind === 'error' ? 'ERROR' : 'WARN', 'TOAST', clean)
+    }
     const id = nextToastId++
     while (items.value.length >= 4) {
       const oldest = items.value[0]

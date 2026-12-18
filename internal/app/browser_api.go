@@ -3,6 +3,7 @@ package app
 import (
 	"context"
 
+	"azursql/internal/applog"
 	"azursql/internal/services"
 	"azursql/internal/storage"
 )
@@ -30,11 +31,19 @@ func (a *BrowserAPI) bgCtx() context.Context {
 }
 
 func (a *BrowserAPI) ListOwners(tabID string) ([]string, error) {
-	return a.browser.ListOwners(a.bgCtx(), tabID)
+	res, err := a.browser.ListOwners(a.bgCtx(), tabID)
+	if err != nil {
+		applog.Error("BROWSER", "ListOwners failed tab=%s err=%v", tabID, err)
+	}
+	return res, err
 }
 
 func (a *BrowserAPI) ListObjects(tabID, ownerScope, objectType, nameFilter string) ([]services.ObjectItem, error) {
-	return a.browser.ListObjects(a.bgCtx(), tabID, ownerScope, objectType, nameFilter)
+	res, err := a.browser.ListObjects(a.bgCtx(), tabID, ownerScope, objectType, nameFilter)
+	if err != nil {
+		applog.Error("BROWSER", "ListObjects failed tab=%s owner=%s type=%s err=%v", tabID, ownerScope, objectType, err)
+	}
+	return res, err
 }
 
 func (a *BrowserAPI) ListTableColumns(tabID, owner, tableName string) ([]services.ColumnDetail, error) {
@@ -58,19 +67,35 @@ func (a *BrowserAPI) ListReferences(tabID, owner, objectName string) ([]services
 }
 
 func (a *BrowserAPI) GetObjectDDL(tabID, owner, objectType, objectName string) (string, error) {
-	return a.browser.GetObjectDDL(a.bgCtx(), tabID, owner, objectType, objectName)
+	res, err := a.browser.GetObjectDDL(a.bgCtx(), tabID, owner, objectType, objectName)
+	if err != nil {
+		applog.Error("BROWSER", "GetObjectDDL failed tab=%s obj=%s.%s (%s) err=%v", tabID, owner, objectName, objectType, err)
+	}
+	return res, err
 }
 
 func (a *BrowserAPI) RecompileObject(tabID, owner, objectType, objectName string) (string, error) {
-	return a.browser.RecompileObject(a.bgCtx(), tabID, owner, objectType, objectName)
+	res, err := a.browser.RecompileObject(a.bgCtx(), tabID, owner, objectType, objectName)
+	if err != nil {
+		applog.Error("BROWSER", "RecompileObject failed tab=%s obj=%s.%s (%s) err=%v", tabID, owner, objectName, objectType, err)
+	}
+	return res, err
 }
 
 func (a *BrowserAPI) DropObject(tabID, owner, objectType, objectName string) error {
-	return a.browser.DropObject(a.bgCtx(), tabID, owner, objectType, objectName)
+	err := a.browser.DropObject(a.bgCtx(), tabID, owner, objectType, objectName)
+	if err != nil {
+		applog.Error("BROWSER", "DropObject failed tab=%s obj=%s.%s (%s) err=%v", tabID, owner, objectName, objectType, err)
+	}
+	return err
 }
 
 func (a *BrowserAPI) ResolveObject(tabID, owner, name string) (services.ObjectItem, error) {
-	return a.browser.ResolveObject(a.bgCtx(), tabID, owner, name)
+	res, err := a.browser.ResolveObject(a.bgCtx(), tabID, owner, name)
+	if err != nil {
+		applog.Error("BROWSER", "ResolveObject failed tab=%s target=%s.%s err=%v", tabID, owner, name, err)
+	}
+	return res, err
 }
 
 func (a *BrowserAPI) GetTableComment(tabID, owner, tableName string) (string, error) {
@@ -78,7 +103,11 @@ func (a *BrowserAPI) GetTableComment(tabID, owner, tableName string) (string, er
 }
 
 func (a *BrowserAPI) ExecuteDDLStatements(tabID string, statements []string) ([]string, error) {
-	return a.browser.ExecuteDDLStatements(a.bgCtx(), tabID, statements)
+	res, err := a.browser.ExecuteDDLStatements(a.bgCtx(), tabID, statements)
+	if err != nil {
+		applog.Error("BROWSER", "ExecuteDDLStatements failed tab=%s stmts=%d err=%v", tabID, len(statements), err)
+	}
+	return res, err
 }
 
 func (a *BrowserAPI) ListFavorites(profileID int64) ([]storage.BrowserFavorite, error) {

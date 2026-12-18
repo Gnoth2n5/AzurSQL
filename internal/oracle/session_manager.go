@@ -8,6 +8,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"azursql/internal/applog"
 )
 
 type SessionMode string
@@ -603,6 +605,10 @@ func (m *SessionManager) HandleError(tabID string, err error) bool {
 	}
 	m.mu.Unlock()
 
+	if len(affected) > 0 {
+		applog.Warn("DB", "Session connection drop detected tab=%s affected=%d err=%v", tabID, len(affected), err)
+	}
+
 	for _, info := range affected {
 		m.emitter.Emit("session:disconnected", map[string]any{
 			"tabId":  info.TabID,
@@ -697,6 +703,7 @@ func (m *SessionManager) pingIdleSessions() {
 		err := t.raw.Ping(ctx)
 		cancel()
 		if err != nil {
+			applog.Warn("DB", "Keepalive ping failed tab=%s err=%v", t.tabID, err)
 			m.HandleError(t.tabID, err)
 		}
 	}

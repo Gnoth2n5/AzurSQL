@@ -5,6 +5,8 @@ import { useProgramStore } from '../../stores/programStore'
 import { useTestStore } from '../../stores/testStore'
 import { useToolsStore } from '../../stores/toolsStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { useToastStore } from '../../stores/toastStore'
+import { azurApi } from '../../api/azursql'
 import { formatShortcutBadge } from '../../utils/shortcuts'
 import appIcon from '../../assets/app-icon.png'
 
@@ -31,6 +33,7 @@ const prog = useProgramStore()
 const testStore = useTestStore()
 const tools = useToolsStore()
 const workspace = useWorkspaceStore()
+const toast = useToastStore()
 
 function keyHint(action: string, fallback: string): string {
   return formatShortcutBadge(store.settings.keyBindings?.[action], fallback)
@@ -148,6 +151,24 @@ onUnmounted(() => {
 function setMode(m: 'multi' | 'dual' | 'single') {
   openMenu.value = null
   store.setSessionMode(m)
+}
+
+async function openDebugLog() {
+  openMenu.value = null
+  try {
+    await azurApi.openLogFile()
+  } catch (e) {
+    toast.error('Cannot open log file: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
+async function openLogFolder() {
+  openMenu.value = null
+  try {
+    await azurApi.openLogFolder()
+  } catch (e) {
+    toast.error('Cannot open log folder: ' + (e instanceof Error ? e.message : String(e)))
+  }
 }
 </script>
 
@@ -328,6 +349,13 @@ function setMode(m: 'multi' | 'dual' | 'single') {
             @click="isConnected && !prog.assistRefreshing && runAndClose(() => prog.refreshAssistCache())"
           >
             <span>{{ prog.assistRefreshing ? 'Refreshing Code Assistant...' : 'Refresh Code Assistant Cache' }}</span>
+          </div>
+          <div class="m-sep"></div>
+          <div class="m-item" @click="openDebugLog()">
+            <span>Open Debug Log (.txt)</span>
+          </div>
+          <div class="m-item" @click="openLogFolder()">
+            <span>Open Log Folder</span>
           </div>
         </div>
       </div>

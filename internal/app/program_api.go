@@ -8,6 +8,7 @@ import (
 	"strings"
 	"time"
 
+	"azursql/internal/applog"
 	"azursql/internal/config"
 	"azursql/internal/oracle"
 	"azursql/internal/services"
@@ -69,11 +70,19 @@ func (a *ProgramAPI) bgCtx() context.Context {
 }
 
 func (a *ProgramAPI) LoadProgramSource(tabID, owner, objectType, objectName string) (services.ProgramSource, error) {
-	return a.program.LoadProgramSource(a.bgCtx(), tabID, owner, objectType, objectName)
+	res, err := a.program.LoadProgramSource(a.bgCtx(), tabID, owner, objectType, objectName)
+	if err != nil {
+		applog.Error("PROGRAM", "LoadProgramSource failed tab=%s obj=%s.%s (%s) err=%v", tabID, owner, objectName, objectType, err)
+	}
+	return res, err
 }
 
 func (a *ProgramAPI) CompileProgram(tabID string, req services.CompileRequest) (services.CompileResult, error) {
-	return a.program.CompileProgram(a.bgCtx(), tabID, req)
+	res, err := a.program.CompileProgram(a.bgCtx(), tabID, req)
+	if err != nil {
+		applog.Error("PROGRAM", "CompileProgram failed tab=%s obj=%s.%s err=%v", tabID, req.Owner, req.ObjectName, err)
+	}
+	return res, err
 }
 
 func (a *ProgramAPI) ListInvalidObjects(tabID, ownerScope string) ([]services.InvalidObject, error) {
@@ -285,11 +294,19 @@ func (a *ProgramAPI) LoadObjectSourceFromProfile(
 }
 
 func (a *ProgramAPI) RefreshSchemaMetadata(tabID, profileKey string) (services.SchemaCatalogSummary, error) {
-	return a.metadata.RefreshSchemaMetadata(a.bgCtx(), tabID, profileKey)
+	res, err := a.metadata.RefreshSchemaMetadata(a.bgCtx(), tabID, profileKey)
+	if err != nil {
+		applog.Error("META", "RefreshSchemaMetadata failed tab=%s profileKey=%s err=%v", tabID, profileKey, err)
+	}
+	return res, err
 }
 
 func (a *ProgramAPI) GetSchemaObjects(tabID, profileKey, prefix string, limit int) ([]services.SchemaObjectHint, error) {
-	return a.metadata.GetSchemaObjects(a.bgCtx(), tabID, profileKey, prefix, limit)
+	res, err := a.metadata.GetSchemaObjects(a.bgCtx(), tabID, profileKey, prefix, limit)
+	if err != nil {
+		applog.Error("META", "GetSchemaObjects failed tab=%s prefix=%q err=%v", tabID, prefix, err)
+	}
+	return res, err
 }
 
 func (a *ProgramAPI) GetTableColumns(tabID, profileKey, owner, tableName string) ([]services.ColumnHint, error) {

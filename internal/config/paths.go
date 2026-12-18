@@ -10,6 +10,7 @@ type Paths struct {
 	ExeDir  string
 	DataDir string
 	DBPath  string
+	LogDir  string
 }
 
 // ResolvePaths locates <exeDir>/data (or uses overrideDataDir when provided)
@@ -31,10 +32,15 @@ func ResolvePaths(overrideDataDir string) (Paths, error) {
 	if err := os.MkdirAll(absData, 0o700); err != nil {
 		return Paths{}, err
 	}
+	logDir := filepath.Join(absData, "logs")
+	if err := os.MkdirAll(logDir, 0o700); err != nil {
+		return Paths{}, err
+	}
 
 	return Paths{
 		ExeDir:  exeDir,
 		DataDir: absData,
 		DBPath:  filepath.Join(absData, "azursql.db"),
+		LogDir:  logDir,
 	}, nil
 }
