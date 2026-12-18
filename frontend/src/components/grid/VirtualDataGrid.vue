@@ -84,7 +84,6 @@ import { useBrowserStore } from '../../stores/browserStore'
 import { useToastStore } from '../../stores/toastStore'
 import { useDialogStore } from '../../stores/dialogStore'
 import LobModal from './LobModal.vue'
-import ColumnDetailModal from './ColumnDetailModal.vue'
 
 const connStore = useConnectionStore()
 const prog = useProgramStore()
@@ -275,7 +274,6 @@ watch(
     totalsInfo.value = null
     ctxMenu.open = false
     exportMenuOpen.value = false
-    columnDetailOpen.value = false
     sortSpecs.value = []
 
     const sig = getColumnSignature(props.result.columns)
@@ -389,11 +387,10 @@ watch(filterColsOnly, () => {
   resetSelection()
 })
 
-// Lazy Column Dictionary Enrichment (type precision, PK, FK, unique, index, default, comments)
+// Lazy Column Dictionary Enrichment (type precision, PK, default, comments)
 const colDictMeta = reactive<Record<string, ColumnHint>>({})
 const resolvedDictOwner = ref('')
 const resolvedDictTable = ref('')
-const columnDetailOpen = ref(false)
 let dictLoadSeq = 0
 
 watch(
@@ -436,29 +433,17 @@ const activeRowDisplay = computed(() => {
   return `${cur} of ${total}${props.result.hasMore ? '+' : ''}`
 })
 
-const activeColumnItem = computed(() => {
-  if (visibleColumns.value.length === 0) return null
-  const rawVc = selFocus.value?.vc ?? selAnchor.value?.vc ?? 0
-  const vc = Math.min(Math.max(0, rawVc), visibleColumns.value.length - 1)
-  const item = visibleColumns.value[vc]
-  if (!item) return null
-  return { ...item, vc }
-})
-
-const activeColumnDict = computed<ColumnHint | null>(() => {
-  if (!activeColumnItem.value) return null
-  return colDictMeta[activeColumnItem.value.col.name.toUpperCase()] ?? null
-})
-
 const activeColumnInfo = computed(() => {
-  const item = activeColumnItem.value
+  if (visibleColumns.value.length === 0) return null
+  const vc = selFocus.value?.vc ?? selAnchor.value?.vc ?? 0
+  const item = visibleColumns.value[Math.min(Math.max(0, vc), visibleColumns.value.length - 1)]
   if (!item) return null
   const col = item.col
-  const dict = activeColumnDict.value
+  const dict = colDictMeta[col.name.toUpperCase()]
   const parts: string[] = [col.name.toLowerCase()]
   const dt = (dict?.dataType || col.databaseType || '').toLowerCase()
   if (dt) parts.push(dt)
-  const nullable = dict !== null ? dict.nullable : col.nullable
+  const nullable = dict !== undefined ? dict.nullable : col.nullable
   parts.push(nullable ? 'nullable' : 'mandatory')
   if (dict?.dataDefault) parts.push(`default = ${dict.dataDefault}`)
   if (dict?.comments) parts.push(dict.comments)
@@ -466,8 +451,8 @@ const activeColumnInfo = computed(() => {
 })
 
 function openColumnDetailModal() {
-  if (!activeColumnItem.value) return
-  columnDetailOpen.value = true
+  if (!activeColumnInfo.value) return
+  dialog.alert({ title: 'Information', message: activeColumnInfo.value })
 }
 
 function openSourceTableInspector() {
@@ -2360,8 +2345,8 @@ function onGridKeyDown(e: KeyboardEvent) {
       </div>
       <div
         class="ctx-item"
-        :class="{ disabled: !activeColumnItem }"
-        @click="activeColumnItem && openColumnDetailModal(); ctxMenu.open = false"
+        :class="{ disabled: !activeColumnInfo }"
+        @click="activeColumnInfo && openColumnDetailModal(); ctxMenu.open = false"
       >
         <span>Column Information...</span>
       </div>
@@ -2454,12 +2439,6 @@ function onGridKeyDown(e: KeyboardEvent) {
       :editable="editMode && !result.columns[lobState.colIdx]?.isRowId"
       @close="lobState.open = false"
       @save="onLobSave"
-    />
-
-    <ColumnDetailModal
-      :open="columnDetailOpen"
-      :text="activeColumnInfo || ''"
-      @close="columnDetailOpen = false"
     />
   </div>
 </template>

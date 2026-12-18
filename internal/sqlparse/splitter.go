@@ -667,9 +667,18 @@ func DetectPrimaryTable(stmt string) (owner, tableName string, ok bool) {
 		return "", "", false
 	}
 
-	// Reject any top-level (depth 0) set operator anywhere in the statement.
+	// Single depth-0 pass: reject top-level UNION/INTERSECT/MINUS and find main SELECT + FROM.
+	expectMainSelect := tokens[0].kind == tokWord && tokens[0].upper == "WITH"
+	selectIdx := -1
+	if !expectMainSelect {
+		if tokens[0].kind != tokWord || tokens[0].upper != "SELECT" {
+			return "", "", false
+		}
+		selectIdx = 0
+	}
+	fromIdx := -1
 	depth := 0
-	for _, tk := range tokens {
+	for i, tk := range tokens {
 		if tk.text == "(" {
 			depth++
 			continue
@@ -680,62 +689,23 @@ func DetectPrimaryTable(stmt string) (owner, tableName string, ok bool) {
 			}
 			continue
 		}
-		if depth == 0 && tk.kind == tokWord {
-			switch tk.upper {
-			case "UNION", "INTERSECT", "MINUS":
-				return "", "", false
-			}
+		if depth != 0 || tk.kind != tokWord {
+			continue
 		}
-	}
-
-	selectIdx := 0
-	if tokens[0].kind == tokWord && tokens[0].upper == "WITH" {
-		depth = 0
-		selectIdx = -1
-		for i := 1; i < len(tokens); i++ {
-			if tokens[i].text == "(" {
-				depth++
-				continue
-			}
-			if tokens[i].text == ")" {
-				if depth > 0 {
-					depth--
-				}
-				continue
-			}
-			if depth == 0 && tokens[i].kind == tokWord && tokens[i].upper == "SELECT" {
-				selectIdx = i
-				break
-			}
-		}
-		if selectIdx < 0 {
+		switch tk.upper {
+		case "UNION", "INTERSECT", "MINUS":
 			return "", "", false
-		}
-	}
-
-	if tokens[selectIdx].kind != tokWord || tokens[selectIdx].upper != "SELECT" {
-		return "", "", false
-	}
-
-	fromIdx := -1
-	depth = 0
-	for i := selectIdx + 1; i < len(tokens); i++ {
-		if tokens[i].text == "(" {
-			depth++
-			continue
-		}
-		if tokens[i].text == ")" {
-			if depth > 0 {
-				depth--
+		case "SELECT":
+			if selectIdx < 0 {
+				selectIdx = i
 			}
-			continue
-		}
-		if depth == 0 && tokens[i].kind == tokWord && tokens[i].upper == "FROM" {
-			fromIdx = i
-			break
+		case "FROM":
+			if selectIdx >= 0 && i > selectIdx && fromIdx < 0 {
+				fromIdx = i
+			}
 		}
 	}
-	if fromIdx < 0 || fromIdx+1 >= len(tokens) {
+	if selectIdx < 0 || fromIdx < 0 || fromIdx+1 >= len(tokens) {
 		return "", "", false
 	}
 
@@ -805,7 +775,7 @@ func isClauseOrJoinKeyword(upper string) bool {
 		"FETCH", "OFFSET", "UNION", "INTERSECT", "MINUS",
 		"JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL",
 		"PARTITION", "SUBPARTITION", "SAMPLE", "PIVOT", "UNPIVOT", "MODEL",
-		"ASOF", "MATCH_RECOGNIZE", "PREWHERE", "SETTINGS":
+		"MATCH_RECOGNIZE":
 		return true
 	}
 	return false

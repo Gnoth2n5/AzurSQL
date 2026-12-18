@@ -2236,7 +2236,7 @@ func TestLiveOracle_G11_ColumnMetadataAndObjectResolve(t *testing.T) {
 	if err != nil || len(hints) != 3 {
 		t.Fatalf("MetadataService.GetTableColumns failed: err=%v hints=%+v", err, hints)
 	}
-	if hints[0].ColumnID != 1 || hints[0].Owner != ownerUpper || hints[0].TableName != tbl || !hints[0].IsPK {
+	if hints[0].Owner != ownerUpper || hints[0].TableName != tbl || !hints[0].IsPK {
 		t.Fatalf("unexpected enriched PK hint[0]: %+v", hints[0])
 	}
 	if hints[1].Comments != "Item code comment" || !strings.Contains(hints[1].DataDefault, "'N'") {

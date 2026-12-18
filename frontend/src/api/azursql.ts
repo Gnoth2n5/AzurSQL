@@ -429,7 +429,6 @@ export interface SchemaObjectHint {
 }
 
 export interface ColumnHint {
-  columnId?: number
   owner?: string
   tableName?: string
   name: string

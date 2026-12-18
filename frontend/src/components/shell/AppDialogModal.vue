@@ -202,6 +202,7 @@ onUnmounted(() => {
   line-height: 1.45;
   white-space: pre-line;
   word-break: break-word;
+  user-select: text;
 }
 .dlg-input {
   width: 100%;

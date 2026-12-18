@@ -317,37 +317,11 @@ func (b *BrowserService) ListTableColumns(ctx context.Context, tabID, owner, tab
 	if err != nil {
 		return nil, err
 	}
-	buildQuery := func(prefix string) string {
-		return fmt.Sprintf(`
-			SELECT c.column_id,
-			       c.column_name,
-			       c.data_type ||
-			       CASE
-			         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR') THEN
-			           CASE WHEN c.char_used = 'C' THEN '(' || c.char_length || ' CHAR)' ELSE '(' || c.char_length || ')' END
-			         WHEN c.data_type = 'RAW' THEN '(' || c.data_length || ')'
-			         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
-			         ELSE ''
-			       END AS formatted_type,
-			       CASE WHEN c.nullable = 'Y' THEN 1 ELSE 0 END AS is_nullable,
-			       CASE WHEN EXISTS (
-			         SELECT 1 FROM %s_constraints ac
-			         JOIN %s_cons_columns acc ON ac.owner = acc.owner AND ac.constraint_name = acc.constraint_name
-			         WHERE ac.owner = c.owner AND ac.table_name = c.table_name
-			           AND ac.constraint_type = 'P' AND acc.column_name = c.column_name
-			       ) THEN 1 ELSE 0 END AS is_pk,
-			       c.data_default,
-			       cm.comments
-			  FROM %s_tab_columns c
-			  LEFT JOIN %s_col_comments cm ON cm.owner = c.owner AND cm.table_name = c.table_name AND cm.column_name = c.column_name
-			 WHERE c.owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')) AND c.table_name = :2
-			 ORDER BY c.column_id ASC`, prefix, prefix, prefix, prefix)
-	}
 	own := strings.ToUpper(strings.TrimSpace(owner))
 	tbl := strings.ToUpper(strings.TrimSpace(tableName))
 	rows, err := b.queryWithDBAFallback(
 		ctx, sess,
-		buildQuery("dba"), buildQuery("all"),
+		buildTableColumnsSQL("dba", "", true), buildTableColumnsSQL("all", "", true),
 		sql.NullString{String: own, Valid: own != ""}, tbl,
 	)
 	if err != nil {
@@ -359,9 +333,10 @@ func (b *BrowserService) ListTableColumns(ctx context.Context, tabID, owner, tab
 	out := make([]ColumnDetail, 0, 32)
 	for rows.Next() {
 		var c ColumnDetail
+		var discardOwner, discardTable string
 		var nulInt, pkInt int
 		var defNull, cmtNull sql.NullString
-		if err := rows.Scan(&c.ColumnID, &c.ColumnName, &c.DataType, &nulInt, &pkInt, &defNull, &cmtNull); err != nil {
+		if err := rows.Scan(&c.ColumnID, &discardOwner, &discardTable, &c.ColumnName, &c.DataType, &nulInt, &pkInt, &cmtNull, &defNull); err != nil {
 			return nil, err
 		}
 		c.Nullable = nulInt != 0

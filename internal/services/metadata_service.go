@@ -24,7 +24,6 @@ type SchemaObjectHint struct {
 }
 
 type ColumnHint struct {
-	ColumnID    int    `json:"columnId,omitempty"`
 	Owner       string `json:"owner,omitempty"`
 	TableName   string `json:"tableName,omitempty"`
 	Name        string `json:"name"`
@@ -600,7 +599,7 @@ func (m *MetadataService) GetPackageMembers(ctx context.Context, tabID, profileK
 
 var reSafeDBLink = regexp.MustCompile(`^[A-Za-z0-9_$#.]+$`)
 
-func buildTableColumnsAssistSQL(prefix, dbLink string, includeDefault bool) string {
+func buildTableColumnsSQL(prefix, dbLink string, includeDefault bool) string {
 	link := ""
 	if dbLink != "" {
 		link = "@" + dbLink
@@ -651,12 +650,12 @@ func (m *MetadataService) queryTableColumnsForAssist(ctx context.Context, sess o
 
 	execQuery := func(includeDefault bool) (*sql.Rows, error) {
 		if link != "" {
-			return sess.QueryContext(ctx, buildTableColumnsAssistSQL("all", link, includeDefault), ownerBind, tableName)
+			return sess.QueryContext(ctx, buildTableColumnsSQL("all", link, includeDefault), ownerBind, tableName)
 		}
 		return m.queryWithDBAFallback(
 			ctx, sess,
-			buildTableColumnsAssistSQL("dba", "", includeDefault),
-			buildTableColumnsAssistSQL("all", "", includeDefault),
+			buildTableColumnsSQL("dba", "", includeDefault),
+			buildTableColumnsSQL("all", "", includeDefault),
 			ownerBind, tableName,
 		)
 	}
@@ -675,10 +674,11 @@ func (m *MetadataService) queryTableColumnsForAssist(ctx context.Context, sess o
 	cols := make([]ColumnHint, 0, 16)
 	for rows.Next() {
 		var c ColumnHint
+		var discardColID int
 		var nulInt, pkInt int
 		var defNull, cmtNull sql.NullString
 		if err := rows.Scan(
-			&c.ColumnID,
+			&discardColID,
 			&c.Owner,
 			&c.TableName,
 			&c.Name,
