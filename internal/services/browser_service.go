@@ -317,31 +317,39 @@ func (b *BrowserService) ListTableColumns(ctx context.Context, tabID, owner, tab
 	if err != nil {
 		return nil, err
 	}
-	query := `
-		SELECT c.column_id,
-		       c.column_name,
-		       c.data_type ||
-		       CASE
-		         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR') THEN
-		           CASE WHEN c.char_used = 'C' THEN '(' || c.char_length || ' CHAR)' ELSE '(' || c.char_length || ')' END
-		         WHEN c.data_type = 'RAW' THEN '(' || c.data_length || ')'
-		         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
-		         ELSE ''
-		       END AS formatted_type,
-		       CASE WHEN c.nullable = 'Y' THEN 1 ELSE 0 END AS is_nullable,
-		       CASE WHEN EXISTS (
-		         SELECT 1 FROM all_constraints ac
-		         JOIN all_cons_columns acc ON ac.owner = acc.owner AND ac.constraint_name = acc.constraint_name
-		         WHERE ac.owner = c.owner AND ac.table_name = c.table_name
-		           AND ac.constraint_type = 'P' AND acc.column_name = c.column_name
-		       ) THEN 1 ELSE 0 END AS is_pk,
-		       c.data_default,
-		       cm.comments
-		  FROM all_tab_columns c
-		  LEFT JOIN all_col_comments cm ON cm.owner = c.owner AND cm.table_name = c.table_name AND cm.column_name = c.column_name
-		 WHERE c.owner = :1 AND c.table_name = :2
-		 ORDER BY c.column_id ASC`
-	rows, err := sess.QueryContext(ctx, query, strings.ToUpper(strings.TrimSpace(owner)), strings.ToUpper(strings.TrimSpace(tableName)))
+	buildQuery := func(prefix string) string {
+		return fmt.Sprintf(`
+			SELECT c.column_id,
+			       c.column_name,
+			       c.data_type ||
+			       CASE
+			         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR') THEN
+			           CASE WHEN c.char_used = 'C' THEN '(' || c.char_length || ' CHAR)' ELSE '(' || c.char_length || ')' END
+			         WHEN c.data_type = 'RAW' THEN '(' || c.data_length || ')'
+			         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
+			         ELSE ''
+			       END AS formatted_type,
+			       CASE WHEN c.nullable = 'Y' THEN 1 ELSE 0 END AS is_nullable,
+			       CASE WHEN EXISTS (
+			         SELECT 1 FROM %s_constraints ac
+			         JOIN %s_cons_columns acc ON ac.owner = acc.owner AND ac.constraint_name = acc.constraint_name
+			         WHERE ac.owner = c.owner AND ac.table_name = c.table_name
+			           AND ac.constraint_type = 'P' AND acc.column_name = c.column_name
+			       ) THEN 1 ELSE 0 END AS is_pk,
+			       c.data_default,
+			       cm.comments
+			  FROM %s_tab_columns c
+			  LEFT JOIN %s_col_comments cm ON cm.owner = c.owner AND cm.table_name = c.table_name AND cm.column_name = c.column_name
+			 WHERE c.owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')) AND c.table_name = :2
+			 ORDER BY c.column_id ASC`, prefix, prefix, prefix, prefix)
+	}
+	own := strings.ToUpper(strings.TrimSpace(owner))
+	tbl := strings.ToUpper(strings.TrimSpace(tableName))
+	rows, err := b.queryWithDBAFallback(
+		ctx, sess,
+		buildQuery("dba"), buildQuery("all"),
+		sql.NullString{String: own, Valid: own != ""}, tbl,
+	)
 	if err != nil {
 		b.sessions.HandleError(tabID, err)
 		return nil, err
@@ -374,17 +382,25 @@ func (b *BrowserService) ListTableIndexes(ctx context.Context, tabID, owner, tab
 	if err != nil {
 		return nil, err
 	}
-	query := `
-		SELECT i.index_name,
-		       i.uniqueness,
-		       LISTAGG(ic.column_name, ', ') WITHIN GROUP (ORDER BY ic.column_position) AS cols,
-		       i.status
-		  FROM all_indexes i
-		  LEFT JOIN all_ind_columns ic ON i.owner = ic.index_owner AND i.index_name = ic.index_name
-		 WHERE i.table_owner = :1 AND i.table_name = :2
-		 GROUP BY i.index_name, i.uniqueness, i.status
-		 ORDER BY i.index_name ASC`
-	rows, err := sess.QueryContext(ctx, query, strings.ToUpper(strings.TrimSpace(owner)), strings.ToUpper(strings.TrimSpace(tableName)))
+	buildQuery := func(prefix string) string {
+		return fmt.Sprintf(`
+			SELECT i.index_name,
+			       i.uniqueness,
+			       LISTAGG(ic.column_name, ', ') WITHIN GROUP (ORDER BY ic.column_position) AS cols,
+			       i.status
+			  FROM %s_indexes i
+			  LEFT JOIN %s_ind_columns ic ON i.owner = ic.index_owner AND i.index_name = ic.index_name
+			 WHERE i.table_owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')) AND i.table_name = :2
+			 GROUP BY i.index_name, i.uniqueness, i.status
+			 ORDER BY i.index_name ASC`, prefix, prefix)
+	}
+	own := strings.ToUpper(strings.TrimSpace(owner))
+	tbl := strings.ToUpper(strings.TrimSpace(tableName))
+	rows, err := b.queryWithDBAFallback(
+		ctx, sess,
+		buildQuery("dba"), buildQuery("all"),
+		sql.NullString{String: own, Valid: own != ""}, tbl,
+	)
 	if err != nil {
 		b.sessions.HandleError(tabID, err)
 		return nil, err
@@ -411,18 +427,32 @@ func (b *BrowserService) ListTableConstraints(ctx context.Context, tabID, owner,
 	if err != nil {
 		return nil, err
 	}
-	query := `
-		SELECT c.constraint_name,
-		       c.constraint_type,
-		       LISTAGG(cc.column_name, ', ') WITHIN GROUP (ORDER BY cc.position) AS cols,
-		       c.search_condition_vc,
-		       c.status
-		  FROM all_constraints c
-		  LEFT JOIN all_cons_columns cc ON c.owner = cc.owner AND c.constraint_name = cc.constraint_name
-		 WHERE c.owner = :1 AND c.table_name = :2
-		 GROUP BY c.constraint_name, c.constraint_type, c.search_condition_vc, c.status
-		 ORDER BY c.constraint_type ASC, c.constraint_name ASC`
-	rows, err := sess.QueryContext(ctx, query, strings.ToUpper(strings.TrimSpace(owner)), strings.ToUpper(strings.TrimSpace(tableName)))
+	buildQuery := func(prefix string, withSearchCond bool) string {
+		condSel := "c.search_condition_vc"
+		condGroup := ", c.search_condition_vc"
+		if !withSearchCond {
+			condSel = "'' AS search_condition_vc"
+			condGroup = ""
+		}
+		return fmt.Sprintf(`
+			SELECT c.constraint_name,
+			       c.constraint_type,
+			       LISTAGG(cc.column_name, ', ') WITHIN GROUP (ORDER BY cc.position) AS cols,
+			       %s,
+			       c.status
+			  FROM %s_constraints c
+			  LEFT JOIN %s_cons_columns cc ON c.owner = cc.owner AND c.constraint_name = cc.constraint_name
+			 WHERE c.owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')) AND c.table_name = :2
+			 GROUP BY c.constraint_name, c.constraint_type%s, c.status
+			 ORDER BY c.constraint_type ASC, c.constraint_name ASC`, condSel, prefix, prefix, condGroup)
+	}
+	own := strings.ToUpper(strings.TrimSpace(owner))
+	tbl := strings.ToUpper(strings.TrimSpace(tableName))
+	ownerBind := sql.NullString{String: own, Valid: own != ""}
+	rows, err := b.queryWithDBAFallback(ctx, sess, buildQuery("dba", true), buildQuery("all", true), ownerBind, tbl)
+	if err != nil && strings.Contains(strings.ToUpper(err.Error()), "ORA-00904") {
+		rows, err = b.queryWithDBAFallback(ctx, sess, buildQuery("dba", false), buildQuery("all", false), ownerBind, tbl)
+	}
 	if err != nil {
 		b.sessions.HandleError(tabID, err)
 		return nil, err

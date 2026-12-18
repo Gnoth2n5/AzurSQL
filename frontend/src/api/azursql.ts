@@ -429,10 +429,21 @@ export interface SchemaObjectHint {
 }
 
 export interface ColumnHint {
+  columnId?: number
+  owner?: string
+  tableName?: string
   name: string
   dataType: string
+  dataLength?: number
+  charLength?: number
+  charUsed?: string
+  dataPrecision?: number
+  dataScale?: number
   nullable: boolean
   isPk: boolean
+  isFk?: boolean
+  isUnique?: boolean
+  isIndexed?: boolean
   dataDefault?: string
   comments?: string
 }

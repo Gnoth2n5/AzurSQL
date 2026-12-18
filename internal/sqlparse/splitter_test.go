@@ -252,13 +252,79 @@ func TestRewriteForUpdateKeepClause(t *testing.T) {
 }
 
 func TestDetectPrimaryTable(t *testing.T) {
-	if o, tbl, ok := DetectPrimaryTable("SELECT * FROM emp WHERE sal > 100"); !ok || o != "" || tbl != "EMP" {
-		t.Fatalf("expected EMP without owner, got ok=%v owner=%q tbl=%q", ok, o, tbl)
+	cases := []struct {
+		name      string
+		sql       string
+		wantOK    bool
+		wantOwner string
+		wantTable string
+	}{
+		{
+			name:      "simple_where",
+			sql:       "SELECT * FROM emp WHERE sal > 100",
+			wantOK:    true,
+			wantOwner: "",
+			wantTable: "EMP",
+		},
+		{
+			name:      "owner_alias_order",
+			sql:       "SELECT a.id FROM lms.lmlog a ORDER BY a.id DESC",
+			wantOK:    true,
+			wantOwner: "LMS",
+			wantTable: "LMLOG",
+		},
+		{
+			name:      "subquery_join_inside_exists",
+			sql:       "SELECT * FROM orders o WHERE EXISTS (SELECT 1 FROM items i JOIN skus s ON i.sku = s.sku WHERE i.order_id = o.id)",
+			wantOK:    true,
+			wantOwner: "",
+			wantTable: "ORDERS",
+		},
+		{
+			name:      "group_by_having_offset_fetch",
+			sql:       "SELECT deptno, COUNT(*) FROM app.emp e WHERE e.active = 1 GROUP BY deptno HAVING COUNT(*) > 2 ORDER BY deptno OFFSET 10 ROWS FETCH NEXT 20 ROWS ONLY",
+			wantOK:    true,
+			wantOwner: "APP",
+			wantTable: "EMP",
+		},
+		{
+			name:      "quoted_identifiers",
+			sql:       `SELECT * FROM "MySchema"."MyTable" "m"`,
+			wantOK:    true,
+			wantOwner: "MySchema",
+			wantTable: "MyTable",
+		},
+		{
+			name:      "with_cte_outer_single_table",
+			sql:       "WITH active_ids AS (SELECT id FROM tmp_ids) SELECT t.* FROM lms.asninfo t WHERE t.id IN (SELECT id FROM active_ids)",
+			wantOK:    true,
+			wantOwner: "LMS",
+			wantTable: "ASNINFO",
+		},
+		{
+			name:   "top_level_join_rejected",
+			sql:    "SELECT a.id FROM emp a JOIN dept d ON a.deptno = d.deptno",
+			wantOK: false,
+		},
+		{
+			name:   "comma_join_rejected",
+			sql:    "SELECT * FROM emp a, dept d WHERE a.deptno = d.deptno",
+			wantOK: false,
+		},
+		{
+			name:   "top_level_union_rejected",
+			sql:    "SELECT id FROM emp UNION ALL SELECT id FROM emp_arc",
+			wantOK: false,
+		},
 	}
-	if o, tbl, ok := DetectPrimaryTable("SELECT a.id FROM lms.lmlog a ORDER BY a.id DESC"); !ok || o != "LMS" || tbl != "LMLOG" {
-		t.Fatalf("expected LMS.LMLOG, got ok=%v owner=%q tbl=%q", ok, o, tbl)
-	}
-	if _, _, ok := DetectPrimaryTable("SELECT a.id FROM emp a JOIN dept d ON a.deptno = d.deptno"); ok {
-		t.Fatalf("expected JOIN query to return ok=false")
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			o, tbl, ok := DetectPrimaryTable(tc.sql)
+			if ok != tc.wantOK || o != tc.wantOwner || tbl != tc.wantTable {
+				t.Fatalf("DetectPrimaryTable(%q) = (owner=%q, table=%q, ok=%v), want (owner=%q, table=%q, ok=%v)",
+					tc.sql, o, tbl, ok, tc.wantOwner, tc.wantTable, tc.wantOK)
+			}
+		})
 	}
 }

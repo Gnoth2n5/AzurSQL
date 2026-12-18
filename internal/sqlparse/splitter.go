@@ -659,10 +659,156 @@ func parseSingleTableTarget(stmt string, masked string) (owner, tableName, rawTa
 
 // DetectPrimaryTable extracts the single-table owner and name from a SELECT query (even without ROWID/FOR UPDATE)
 // so UI grids can display dictionary column metadata, precision, and comments.
+// Uses the Oracle lexer at parenthesis depth 0 so JOIN/UNION inside subqueries or CTEs does not reject
+// single-table outer queries.
 func DetectPrimaryTable(stmt string) (owner, tableName string, ok bool) {
-	masked := maskCommentsAndStrings(stmt)
-	o, t, _, _, _, matched := parseSingleTableTarget(stmt, masked)
-	return o, t, matched
+	tokens := lex(stmt)
+	if len(tokens) == 0 {
+		return "", "", false
+	}
+
+	// Reject any top-level (depth 0) set operator anywhere in the statement.
+	depth := 0
+	for _, tk := range tokens {
+		if tk.text == "(" {
+			depth++
+			continue
+		}
+		if tk.text == ")" {
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth == 0 && tk.kind == tokWord {
+			switch tk.upper {
+			case "UNION", "INTERSECT", "MINUS":
+				return "", "", false
+			}
+		}
+	}
+
+	selectIdx := 0
+	if tokens[0].kind == tokWord && tokens[0].upper == "WITH" {
+		depth = 0
+		selectIdx = -1
+		for i := 1; i < len(tokens); i++ {
+			if tokens[i].text == "(" {
+				depth++
+				continue
+			}
+			if tokens[i].text == ")" {
+				if depth > 0 {
+					depth--
+				}
+				continue
+			}
+			if depth == 0 && tokens[i].kind == tokWord && tokens[i].upper == "SELECT" {
+				selectIdx = i
+				break
+			}
+		}
+		if selectIdx < 0 {
+			return "", "", false
+		}
+	}
+
+	if tokens[selectIdx].kind != tokWord || tokens[selectIdx].upper != "SELECT" {
+		return "", "", false
+	}
+
+	fromIdx := -1
+	depth = 0
+	for i := selectIdx + 1; i < len(tokens); i++ {
+		if tokens[i].text == "(" {
+			depth++
+			continue
+		}
+		if tokens[i].text == ")" {
+			if depth > 0 {
+				depth--
+			}
+			continue
+		}
+		if depth == 0 && tokens[i].kind == tokWord && tokens[i].upper == "FROM" {
+			fromIdx = i
+			break
+		}
+	}
+	if fromIdx < 0 || fromIdx+1 >= len(tokens) {
+		return "", "", false
+	}
+
+	isIdent := func(tk token) bool {
+		return tk.kind == tokWord || (tk.kind == tokOther && len(tk.text) >= 2 && tk.text[0] == '"')
+	}
+
+	k := fromIdx + 1
+	if !isIdent(tokens[k]) {
+		return "", "", false
+	}
+	part1 := trimIdent(tokens[k].text)
+	k++
+	if k+1 < len(tokens) && tokens[k].text == "." && isIdent(tokens[k+1]) {
+		owner = part1
+		tableName = trimIdent(tokens[k+1].text)
+		k += 2
+	} else {
+		tableName = part1
+	}
+	if tableName == "" {
+		return "", "", false
+	}
+
+	// Skip optional @dblink suffix
+	if k < len(tokens) && tokens[k].text == "@" {
+		k++
+		if k < len(tokens) && isIdent(tokens[k]) {
+			k++
+		}
+		for k+1 < len(tokens) && tokens[k].text == "." && isIdent(tokens[k+1]) {
+			k += 2
+		}
+	}
+
+	// Consume optional table alias
+	if k < len(tokens) {
+		if tokens[k].kind == tokWord && tokens[k].upper == "AS" {
+			k++
+			if k < len(tokens) && isIdent(tokens[k]) {
+				k++
+			}
+		} else if isIdent(tokens[k]) && !isClauseOrJoinKeyword(tokens[k].upper) {
+			k++
+		}
+	}
+
+	// Reject multi-table FROM list (comma join or explicit JOIN)
+	if k < len(tokens) {
+		if tokens[k].text == "," {
+			return "", "", false
+		}
+		if tokens[k].kind == tokWord {
+			switch tokens[k].upper {
+			case "JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL", "APPLY":
+				return "", "", false
+			}
+		}
+	}
+
+	return owner, tableName, true
+}
+
+func isClauseOrJoinKeyword(upper string) bool {
+	switch upper {
+	case "WHERE", "GROUP", "HAVING", "ORDER", "FOR", "START", "CONNECT",
+		"FETCH", "OFFSET", "UNION", "INTERSECT", "MINUS",
+		"JOIN", "INNER", "LEFT", "RIGHT", "FULL", "CROSS", "NATURAL",
+		"PARTITION", "SUBPARTITION", "SAMPLE", "PIVOT", "UNPIVOT", "MODEL",
+		"ASOF", "MATCH_RECOGNIZE", "PREWHERE", "SETTINGS":
+		return true
+	}
+	return false
 }
 
 // DetectEditableTable checks if a SELECT query selects from a single table and includes ROWID or FOR UPDATE.

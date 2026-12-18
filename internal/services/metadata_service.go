@@ -11,6 +11,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"azursql/internal/applog"
 	"azursql/internal/oracle"
 	"azursql/internal/storage"
 )
@@ -22,12 +23,23 @@ type SchemaObjectHint struct {
 }
 
 type ColumnHint struct {
-	Name        string `json:"name"`
-	DataType    string `json:"dataType"`
-	Nullable    bool   `json:"nullable"`
-	IsPK        bool   `json:"isPk"`
-	DataDefault string `json:"dataDefault,omitempty"`
-	Comments    string `json:"comments,omitempty"`
+	ColumnID      int    `json:"columnId,omitempty"`
+	Owner         string `json:"owner,omitempty"`
+	TableName     string `json:"tableName,omitempty"`
+	Name          string `json:"name"`
+	DataType      string `json:"dataType"`
+	DataLength    int    `json:"dataLength,omitempty"`
+	CharLength    int    `json:"charLength,omitempty"`
+	CharUsed      string `json:"charUsed,omitempty"`
+	DataPrecision *int   `json:"dataPrecision,omitempty"`
+	DataScale     *int   `json:"dataScale,omitempty"`
+	Nullable      bool   `json:"nullable"`
+	IsPK          bool   `json:"isPk"`
+	IsFK          bool   `json:"isFk,omitempty"`
+	IsUnique      bool   `json:"isUnique,omitempty"`
+	IsIndexed     bool   `json:"isIndexed,omitempty"`
+	DataDefault   string `json:"dataDefault,omitempty"`
+	Comments      string `json:"comments,omitempty"`
 }
 
 type PackageMemberHint struct {
@@ -240,6 +252,7 @@ func (m *MetadataService) RefreshSchemaMetadata(ctx context.Context, tabID, prof
 	if m.repo != nil {
 		_ = m.repo.DeletePrefix(subPrefix)
 		_ = m.repo.DeletePrefix("cols2:" + subPrefix)
+		_ = m.repo.DeletePrefix("cols3:" + subPrefix)
 		_ = m.repo.DeletePrefix("pkg:" + subPrefix)
 		if raw, merr := json.Marshal(metadataObjectCachePayload{Objects: items, UpdatedAt: now}); merr == nil {
 			_ = m.repo.Put(pk+metadataObjectsCacheSuffix, string(raw))
@@ -446,9 +459,9 @@ func (m *MetadataService) GetTableColumns(ctx context.Context, tabID, profileKey
 	m.mu.RUnlock()
 
 	if m.repo != nil {
-		if raw, _, found, err := m.repo.Get("cols2:" + cacheKey); err == nil && found {
+		if raw, _, found, err := m.repo.Get("cols3:" + cacheKey); err == nil && found {
 			var cols []ColumnHint
-			if json.Unmarshal([]byte(raw), &cols) == nil {
+			if json.Unmarshal([]byte(raw), &cols) == nil && len(cols) > 0 {
 				m.mu.Lock()
 				m.columns[cacheKey] = cols
 				m.mu.Unlock()
@@ -462,29 +475,45 @@ func (m *MetadataService) GetTableColumns(ctx context.Context, tabID, profileKey
 		return nil, err
 	}
 
-	cols, err := queryTableColumnsForAssist(ctx, sess, own, tbl)
+	cols, err := m.queryTableColumnsForAssist(ctx, sess, own, tbl)
 	if err != nil {
+		applog.Error("META", "GetTableColumns(%s.%s) failed: %v", own, tbl, err)
 		m.sessions.HandleError(tabID, err)
 		return nil, err
 	}
 
-	// If unqualified and not in USER_TAB_COLUMNS, try resolving local/PUBLIC synonym.
+	// If unqualified and not in CURRENT_SCHEMA, try USER then resolve up to 2 synonym hops.
 	if len(cols) == 0 && own == "" {
-		synOwner, synTable := resolveSynonymTarget(ctx, sess, tbl)
-		if synTable != "" {
-			if c2, err2 := queryTableColumnsForAssist(ctx, sess, synOwner, synTable); err2 == nil {
-				cols = c2
+		if curUser, uErr := queryCurrentUser(ctx, sess); uErr == nil && curUser != "" {
+			if cUser, eUser := m.queryTableColumnsForAssist(ctx, sess, curUser, tbl); eUser == nil && len(cUser) > 0 {
+				cols = cUser
+			}
+		}
+		if len(cols) == 0 {
+			curOwner, curTable := "", tbl
+			for hop := 0; hop < 2; hop++ {
+				synOwner, synTable := m.resolveSynonymTarget(ctx, sess, curOwner, curTable)
+				if synTable == "" {
+					break
+				}
+				if c2, err2 := m.queryTableColumnsForAssist(ctx, sess, synOwner, synTable); err2 == nil && len(c2) > 0 {
+					cols = c2
+					break
+				}
+				curOwner, curTable = synOwner, synTable
 			}
 		}
 	}
 
-	m.mu.Lock()
-	m.columns[cacheKey] = cols
-	m.mu.Unlock()
+	if len(cols) > 0 {
+		m.mu.Lock()
+		m.columns[cacheKey] = cols
+		m.mu.Unlock()
 
-	if len(cols) > 0 && m.repo != nil {
-		if raw, merr := json.Marshal(cols); merr == nil {
-			_ = m.repo.Put("cols2:"+cacheKey, string(raw))
+		if m.repo != nil {
+			if raw, merr := json.Marshal(cols); merr == nil {
+				_ = m.repo.Put("cols3:"+cacheKey, string(raw))
+			}
 		}
 	}
 	return cols, nil
@@ -542,7 +571,7 @@ func (m *MetadataService) GetPackageMembers(ctx context.Context, tabID, profileK
 		return nil, err
 	}
 	if len(mems) == 0 && own == "" {
-		synOwner, synObj := resolveSynonymTarget(ctx, sess, targetPkg)
+		synOwner, synObj := m.resolveSynonymTarget(ctx, sess, "", targetPkg)
 		if synObj != "" {
 			if m2, err2 := queryPackageMembersForAssist(ctx, sess, synOwner, synObj); err2 == nil {
 				mems = m2
@@ -562,9 +591,16 @@ func (m *MetadataService) GetPackageMembers(ctx context.Context, tabID, profileK
 	return mems, nil
 }
 
-func queryTableColumnsForAssist(ctx context.Context, sess oracle.RawSession, owner, tableName string) ([]ColumnHint, error) {
-	const query = `
-		SELECT c.column_name,
+func buildTableColumnsAssistSQL(prefix string, includeDefault bool) string {
+	defExpr := "c.data_default"
+	if !includeDefault {
+		defExpr = "CAST(NULL AS VARCHAR2(1))"
+	}
+	return fmt.Sprintf(`
+		SELECT c.column_id,
+		       c.owner,
+		       c.table_name,
+		       c.column_name,
 		       c.data_type ||
 		       CASE
 		         WHEN c.data_type IN ('VARCHAR2','NVARCHAR2','CHAR','NCHAR') THEN
@@ -573,35 +609,107 @@ func queryTableColumnsForAssist(ctx context.Context, sess oracle.RawSession, own
 		         WHEN c.data_type = 'NUMBER' AND c.data_precision IS NOT NULL THEN '(' || c.data_precision || CASE WHEN NVL(c.data_scale,0) > 0 THEN ',' || c.data_scale ELSE '' END || ')'
 		         ELSE ''
 		       END AS fmt_type,
+		       NVL(c.data_length, 0) AS data_len,
+		       NVL(c.char_length, 0) AS char_len,
+		       c.char_used,
+		       c.data_precision,
+		       c.data_scale,
 		       CASE WHEN c.nullable = 'Y' THEN 1 ELSE 0 END AS is_nullable,
 		       CASE WHEN EXISTS (
-		         SELECT 1 FROM all_constraints ac
-		         JOIN all_cons_columns acc ON ac.owner = acc.owner AND ac.constraint_name = acc.constraint_name
+		         SELECT 1 FROM %s_constraints ac
+		         JOIN %s_cons_columns acc ON ac.owner = acc.owner AND ac.constraint_name = acc.constraint_name
 		         WHERE ac.owner = c.owner AND ac.table_name = c.table_name AND ac.constraint_type = 'P' AND acc.column_name = c.column_name
 		       ) THEN 1 ELSE 0 END AS is_pk,
-		       c.data_default,
-		       cm.comments
-		  FROM all_tab_columns c
-		  LEFT JOIN all_col_comments cm ON cm.owner = c.owner AND cm.table_name = c.table_name AND cm.column_name = c.column_name
-		 WHERE c.owner = NVL(:1, USER) AND c.table_name = :2
-		 ORDER BY c.column_id ASC`
+		       CASE WHEN EXISTS (
+		         SELECT 1 FROM %s_constraints ac
+		         JOIN %s_cons_columns acc ON ac.owner = acc.owner AND ac.constraint_name = acc.constraint_name
+		         WHERE ac.owner = c.owner AND ac.table_name = c.table_name AND ac.constraint_type = 'R' AND acc.column_name = c.column_name
+		       ) THEN 1 ELSE 0 END AS is_fk,
+		       CASE WHEN EXISTS (
+		         SELECT 1 FROM %s_constraints ac
+		         JOIN %s_cons_columns acc ON ac.owner = acc.owner AND ac.constraint_name = acc.constraint_name
+		         WHERE ac.owner = c.owner AND ac.table_name = c.table_name AND ac.constraint_type = 'U' AND acc.column_name = c.column_name
+		       ) THEN 1 ELSE 0 END AS is_unique,
+		       CASE WHEN EXISTS (
+		         SELECT 1 FROM %s_ind_columns ic
+		         WHERE ic.table_owner = c.owner AND ic.table_name = c.table_name AND ic.column_name = c.column_name
+		       ) THEN 1 ELSE 0 END AS is_indexed,
+		       cm.comments,
+		       %s AS data_default
+		  FROM %s_tab_columns c
+		  LEFT JOIN %s_col_comments cm ON cm.owner = c.owner AND cm.table_name = c.table_name AND cm.column_name = c.column_name
+		 WHERE c.owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')) AND c.table_name = :2
+		 ORDER BY c.column_id ASC`,
+		prefix, prefix,
+		prefix, prefix,
+		prefix, prefix,
+		prefix,
+		defExpr,
+		prefix, prefix,
+	)
+}
 
-	rows, err := sess.QueryContext(ctx, query, sql.NullString{String: owner, Valid: owner != ""}, tableName)
+func (m *MetadataService) queryTableColumnsForAssist(ctx context.Context, sess oracle.RawSession, owner, tableName string) ([]ColumnHint, error) {
+	ownerBind := sql.NullString{String: owner, Valid: owner != ""}
+	dbaFull := buildTableColumnsAssistSQL("dba", true)
+	allFull := buildTableColumnsAssistSQL("all", true)
+
+	rows, err := m.queryWithDBAFallback(ctx, sess, dbaFull, allFull, ownerBind, tableName)
 	if err != nil {
-		return nil, err
+		// Retry without Oracle LONG data_default in case an older Oracle version/view rejects LONG scanning.
+		applog.Error("META", "queryTableColumnsForAssist (%s.%s) full query failed, retrying without data_default: %v", owner, tableName, err)
+		dbaNoDef := buildTableColumnsAssistSQL("dba", false)
+		allNoDef := buildTableColumnsAssistSQL("all", false)
+		rows, err = m.queryWithDBAFallback(ctx, sess, dbaNoDef, allNoDef, ownerBind, tableName)
+		if err != nil {
+			return nil, err
+		}
 	}
 	defer rows.Close()
 
 	cols := make([]ColumnHint, 0, 16)
 	for rows.Next() {
 		var c ColumnHint
-		var nulInt, pkInt int
-		var defNull, cmtNull sql.NullString
-		if err := rows.Scan(&c.Name, &c.DataType, &nulInt, &pkInt, &defNull, &cmtNull); err != nil {
+		var nulInt, pkInt, fkInt, uqInt, idxInt int
+		var charUsedNull, defNull, cmtNull sql.NullString
+		var precNull, scaleNull sql.NullInt64
+		if err := rows.Scan(
+			&c.ColumnID,
+			&c.Owner,
+			&c.TableName,
+			&c.Name,
+			&c.DataType,
+			&c.DataLength,
+			&c.CharLength,
+			&charUsedNull,
+			&precNull,
+			&scaleNull,
+			&nulInt,
+			&pkInt,
+			&fkInt,
+			&uqInt,
+			&idxInt,
+			&cmtNull,
+			&defNull,
+		); err != nil {
 			return nil, err
+		}
+		if charUsedNull.Valid {
+			c.CharUsed = strings.TrimSpace(charUsedNull.String)
+		}
+		if precNull.Valid {
+			p := int(precNull.Int64)
+			c.DataPrecision = &p
+		}
+		if scaleNull.Valid {
+			s := int(scaleNull.Int64)
+			c.DataScale = &s
 		}
 		c.Nullable = nulInt != 0
 		c.IsPK = pkInt != 0
+		c.IsFK = fkInt != 0
+		c.IsUnique = uqInt != 0
+		c.IsIndexed = idxInt != 0
 		if defNull.Valid {
 			c.DataDefault = strings.TrimSpace(defNull.String)
 		}
@@ -613,13 +721,29 @@ func queryTableColumnsForAssist(ctx context.Context, sess oracle.RawSession, own
 	return cols, rows.Err()
 }
 
-func resolveSynonymTarget(ctx context.Context, sess oracle.RawSession, synName string) (owner, tableName string) {
-	rows, err := sess.QueryContext(ctx, `
-		SELECT table_owner, table_name
-		  FROM all_synonyms
-		 WHERE synonym_name = :1
-		   AND (owner = USER OR owner = 'PUBLIC')
-		 ORDER BY CASE WHEN owner = USER THEN 0 ELSE 1 END`, synName)
+func (m *MetadataService) resolveSynonymTarget(ctx context.Context, sess oracle.RawSession, owner, synName string) (targetOwner, targetName string) {
+	buildSynSQL := func(prefix string) string {
+		return fmt.Sprintf(`
+			SELECT table_owner, table_name
+			  FROM %s_synonyms
+			 WHERE synonym_name = :1
+			   AND (
+			     owner = NVL(:2, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))
+			     OR (:3 IS NULL AND owner = USER)
+			     OR owner = 'PUBLIC'
+			   )
+			 ORDER BY CASE
+			   WHEN owner = NVL(:4, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')) THEN 0
+			   WHEN owner = USER THEN 1
+			   ELSE 2
+			 END`, prefix)
+	}
+	ownerBind := sql.NullString{String: owner, Valid: owner != ""}
+	rows, err := m.queryWithDBAFallback(
+		ctx, sess,
+		buildSynSQL("dba"), buildSynSQL("all"),
+		synName, ownerBind, ownerBind, ownerBind,
+	)
 	if err != nil {
 		return "", ""
 	}

@@ -84,6 +84,7 @@ import { useBrowserStore } from '../../stores/browserStore'
 import { useToastStore } from '../../stores/toastStore'
 import { useDialogStore } from '../../stores/dialogStore'
 import LobModal from './LobModal.vue'
+import ColumnDetailModal, { type ColumnLoadedStats } from './ColumnDetailModal.vue'
 
 const connStore = useConnectionStore()
 const prog = useProgramStore()
@@ -274,6 +275,7 @@ watch(
     totalsInfo.value = null
     ctxMenu.open = false
     exportMenuOpen.value = false
+    columnDetailOpen.value = false
     sortSpecs.value = []
 
     const sig = getColumnSignature(props.result.columns)
@@ -387,13 +389,20 @@ watch(filterColsOnly, () => {
   resetSelection()
 })
 
-// Lazy Column Dictionary Enrichment (type precision, PK, default, comments)
+// Lazy Column Dictionary Enrichment (type precision, PK, FK, unique, index, default, comments)
 const colDictMeta = reactive<Record<string, ColumnHint>>({})
+const resolvedDictOwner = ref('')
+const resolvedDictTable = ref('')
+const columnDetailOpen = ref(false)
+let dictLoadSeq = 0
 
 watch(
   () => [props.result.resultId, props.result.sourceOwner, props.result.sourceTable] as const,
   async ([resId, srcOwner, srcTable]) => {
+    const mySeq = ++dictLoadSeq
     for (const k of Object.keys(colDictMeta)) delete colDictMeta[k]
+    resolvedDictOwner.value = ''
+    resolvedDictTable.value = ''
     if (!resId || !srcTable || !isWailsRuntime()) return
     const owner = srcOwner || props.result.editable?.owner || ''
     try {
@@ -403,11 +412,17 @@ watch(
         owner,
         srcTable
       )
+      if (mySeq !== dictLoadSeq) return
       for (const c of cols) {
         colDictMeta[c.name.toUpperCase()] = c
+        if (!resolvedDictOwner.value && c.owner) resolvedDictOwner.value = c.owner
+        if (!resolvedDictTable.value && c.tableName) resolvedDictTable.value = c.tableName
       }
-    } catch {
-      // Dictionary lookup is best-effort
+    } catch (e) {
+      if (mySeq !== dictLoadSeq) return
+      azurApi
+        .logClientEvent('WARN', 'GRID', 'Load column dictionary failed', e instanceof Error ? e.message : String(e))
+        .catch(() => {})
     }
   },
   { immediate: true }
@@ -421,28 +436,145 @@ const activeRowDisplay = computed(() => {
   return `${cur} of ${total}${props.result.hasMore ? '+' : ''}`
 })
 
-const activeColumnInfo = computed(() => {
+const activeColumnItem = computed(() => {
   if (visibleColumns.value.length === 0) return null
-  const vc = selFocus.value?.vc ?? selAnchor.value?.vc ?? 0
-  const item = visibleColumns.value[Math.min(Math.max(0, vc), visibleColumns.value.length - 1)]
+  const rawVc = selFocus.value?.vc ?? selAnchor.value?.vc ?? 0
+  const vc = Math.min(Math.max(0, rawVc), visibleColumns.value.length - 1)
+  const item = visibleColumns.value[vc]
   if (!item) return null
-  const col = item.col
-  const dict = colDictMeta[col.name.toUpperCase()]
-  const parts: string[] = [col.name.toLowerCase()]
-  const dt = (dict?.dataType || col.databaseType || '').toLowerCase()
-  if (dt) parts.push(dt)
-  const nullable = dict !== undefined ? dict.nullable : col.nullable
-  parts.push(nullable ? 'nullable' : 'mandatory')
-  if (dict?.isPk) parts.push('[PK]')
-  if (dict?.dataDefault) parts.push(`default: ${dict.dataDefault}`)
-  if (dict?.comments) parts.push(dict.comments)
-  return parts.join(', ')
+  return { ...item, vc }
 })
 
+const activeColumnDict = computed<ColumnHint | null>(() => {
+  if (!activeColumnItem.value) return null
+  return colDictMeta[activeColumnItem.value.col.name.toUpperCase()] ?? null
+})
+
+const activeCellSnapshot = computed<{ text: string; isNull: boolean } | null>(() => {
+  if (!activeColumnItem.value || displayRowKeys.value.length === 0) return null
+  const vr = selFocus.value?.vr ?? selAnchor.value?.vr ?? 0
+  const safeVr = Math.min(Math.max(0, vr), displayRowKeys.value.length - 1)
+  const rowKey = displayRowKeys.value[safeVr]
+  if (rowKey === undefined) return null
+  const d = getCellDisplay(rowKey, activeColumnItem.value.origIdx)
+  return { text: d.text, isNull: d.isNull }
+})
+
+const activeColumnStats = computed<ColumnLoadedStats | null>(() => {
+  const item = activeColumnItem.value
+  if (!item) return null
+  const totalRows = displayRowKeys.value.length
+  if (totalRows === 0) {
+    return {
+      totalRows: 0,
+      nonNull: 0,
+      nulls: 0,
+      distinct: 0,
+      numericCount: 0,
+      sum: 0,
+      avg: 0,
+      min: 0,
+      max: 0,
+      minLen: 0,
+      maxLen: 0,
+      topValues: []
+    }
+  }
+
+  let nonNull = 0
+  let nulls = 0
+  let numericCount = 0
+  let sum = 0
+  let min = Infinity
+  let max = -Infinity
+  let minLen = Infinity
+  let maxLen = 0
+  const counts = new Map<string, number>()
+
+  for (const rowKey of displayRowKeys.value) {
+    const d = getCellDisplay(rowKey, item.origIdx)
+    if (d.isNull) {
+      nulls++
+      continue
+    }
+    nonNull++
+    counts.set(d.text, (counts.get(d.text) ?? 0) + 1)
+    if (d.text.length < minLen) minLen = d.text.length
+    if (d.text.length > maxLen) maxLen = d.text.length
+    const trimmed = d.text.trim()
+    if (trimmed !== '' && isPlainNumberString(trimmed)) {
+      const num = Number(trimmed)
+      if (Number.isFinite(num)) {
+        numericCount++
+        sum += num
+        if (num < min) min = num
+        if (num > max) max = num
+      }
+    }
+  }
+
+  const topValues = Array.from(counts.entries())
+    .sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .slice(0, 5)
+    .map(([value, count]) => ({ value, count }))
+
+  return {
+    totalRows,
+    nonNull,
+    nulls,
+    distinct: counts.size,
+    numericCount,
+    sum,
+    avg: numericCount > 0 ? sum / numericCount : 0,
+    min: numericCount > 0 ? min : 0,
+    max: numericCount > 0 ? max : 0,
+    minLen: nonNull > 0 ? minLen : 0,
+    maxLen: nonNull > 0 ? maxLen : 0,
+    topValues
+  }
+})
+
+const activeColumnInfo = computed(() => {
+  const item = activeColumnItem.value
+  if (!item) return null
+  const col = item.col
+  const dict = activeColumnDict.value
+  const parts: string[] = [`Col ${item.vc + 1}/${visibleColumns.value.length}`, col.name.toLowerCase()]
+  const dt = (dict?.dataType || col.databaseType || '').toLowerCase()
+  if (dt) parts.push(dt)
+  const nullable = dict !== undefined && dict !== null ? dict.nullable : col.nullable
+  parts.push(nullable ? 'nullable' : 'mandatory')
+  const badges: string[] = []
+  if (dict?.isPk) badges.push('PK')
+  if (dict?.isFk) badges.push('FK')
+  if (dict?.isUnique) badges.push('UK')
+  if (dict?.isIndexed) badges.push('IDX')
+  if (col.isLob) badges.push(col.isBinary ? 'BLOB' : 'LOB')
+  if (badges.length > 0) parts.push(`[${badges.join(', ')}]`)
+  if (dict?.dataDefault) parts.push(`default: ${dict.dataDefault}`)
+  if (dict?.comments) parts.push(`comment: ${dict.comments}`)
+  const st = activeColumnStats.value
+  if (st && st.totalRows > 0) {
+    let statText = `non-null: ${st.nonNull}/${st.totalRows}, distinct: ${st.distinct}`
+    if (st.numericCount > 0) {
+      statText += `, range: ${st.min.toLocaleString()}..${st.max.toLocaleString()}, sum: ${st.sum.toLocaleString()}`
+    } else if (st.nonNull > 0) {
+      statText += `, len: ${st.minLen === st.maxLen ? st.minLen : `${st.minLen}..${st.maxLen}`}`
+    }
+    parts.push(statText)
+  }
+  return parts.join(' | ')
+})
+
+function openColumnDetailModal() {
+  if (!activeColumnItem.value) return
+  columnDetailOpen.value = true
+}
+
 function openSourceTableInspector() {
-  const tbl = props.result.sourceTable || props.result.editable?.tableName
+  const tbl = resolvedDictTable.value || props.result.sourceTable || props.result.editable?.tableName
   if (!tbl) return
-  let owner = props.result.sourceOwner || props.result.editable?.owner || ''
+  let owner = resolvedDictOwner.value || props.result.sourceOwner || props.result.editable?.owner || ''
   if (!owner) {
     const tabObj = connStore.tabs.find((t) => t.tabId === props.tabId)
     owner = tabObj?.session?.username || ''
@@ -2232,19 +2364,35 @@ function onGridKeyDown(e: KeyboardEvent) {
     </div>
 
     <!-- PL/SQL Developer Style Column Info Status Bar -->
-    <div class="grid-col-bar mono">
+    <div
+      class="grid-col-bar mono"
+      @dblclick="openColumnDetailModal"
+    >
       <span class="gcb-pos">{{ activeRowDisplay }}</span>
       <span class="gcb-sep">|</span>
-      <span class="gcb-info" :title="activeColumnInfo || ''">
+      <span
+        class="gcb-info"
+        :title="(activeColumnInfo ? activeColumnInfo + '\n\n' : '') + 'Double-click for full column metadata & statistics'"
+      >
         {{ activeColumnInfo || 'Select a cell or column to inspect metadata' }}
       </span>
       <button
-        v-if="result.sourceTable"
+        v-if="activeColumnItem"
+        class="gcb-tbl-link"
+        title="Open Column Details Modal (Metadata / Constraints / Indexes / Stats)"
+        @click.stop="openColumnDetailModal"
+        @dblclick.stop
+      >
+        Details
+      </button>
+      <button
+        v-if="result.sourceTable || resolvedDictTable"
         class="gcb-tbl-link"
         title="Open Table Inspector (Columns / Indexes / DDL)"
-        @click="openSourceTableInspector"
+        @click.stop="openSourceTableInspector"
+        @dblclick.stop
       >
-        {{ result.sourceOwner ? result.sourceOwner + '.' : '' }}{{ result.sourceTable }} ↗
+        {{ (resolvedDictOwner || result.sourceOwner) ? (resolvedDictOwner || result.sourceOwner) + '.' : '' }}{{ resolvedDictTable || result.sourceTable }} ↗
       </button>
     </div>
 
@@ -2319,6 +2467,13 @@ function onGridKeyDown(e: KeyboardEvent) {
       </div>
       <div class="ctx-item" @click="computeColumnTotals(); ctxMenu.open = false">
         <span>Column Totals</span>
+      </div>
+      <div
+        class="ctx-item"
+        :class="{ disabled: !activeColumnItem }"
+        @click="activeColumnItem && openColumnDetailModal(); ctxMenu.open = false"
+      >
+        <span>Column Details...</span>
       </div>
       <div
         class="ctx-item"
@@ -2409,6 +2564,21 @@ function onGridKeyDown(e: KeyboardEvent) {
       :editable="editMode && !result.columns[lobState.colIdx]?.isRowId"
       @close="lobState.open = false"
       @save="onLobSave"
+    />
+
+    <ColumnDetailModal
+      :open="columnDetailOpen"
+      :tab-id="tabId"
+      :column="activeColumnItem?.col ?? null"
+      :column-index="activeColumnItem?.vc ?? 0"
+      :total-columns="visibleColumns.length"
+      :dict-meta="activeColumnDict"
+      :source-owner="resolvedDictOwner || result.sourceOwner || result.editable?.owner || ''"
+      :source-table="resolvedDictTable || result.sourceTable || result.editable?.tableName || ''"
+      :current-cell="activeCellSnapshot"
+      :stats="activeColumnStats"
+      @close="columnDetailOpen = false"
+      @open-table-inspector="columnDetailOpen = false; openSourceTableInspector()"
     />
   </div>
 </template>
@@ -2949,6 +3119,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  cursor: pointer;
 }
 .gcb-tbl-link {
   flex-shrink: 0;

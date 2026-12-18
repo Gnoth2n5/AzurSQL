@@ -2236,8 +2236,31 @@ func TestLiveOracle_G11_ColumnMetadataAndObjectResolve(t *testing.T) {
 	if err != nil || len(hints) != 3 {
 		t.Fatalf("MetadataService.GetTableColumns failed: err=%v hints=%+v", err, hints)
 	}
-	if hints[1].Comments != "Item code comment" || !strings.Contains(hints[1].DataDefault, "'N'") {
+	if hints[0].ColumnID != 1 || hints[0].Owner != ownerUpper || hints[0].TableName != tbl || !hints[0].IsPK || !hints[0].IsIndexed {
+		t.Fatalf("unexpected enriched PK hint[0]: %+v", hints[0])
+	}
+	if hints[1].Comments != "Item code comment" || !strings.Contains(hints[1].DataDefault, "'N'") || hints[1].DataLength <= 0 {
 		t.Fatalf("unexpected MetadataService ColumnHint: %+v", hints[1])
+	}
+
+	// 3b. Empty owner direct table AND synonym lookup return enriched metadata
+	directNoOwner, err := ms.GetTableColumns(ctx, "tab-g11", "prof_g11_noowner", "", tbl)
+	if err != nil || len(directNoOwner) != 3 || directNoOwner[0].Owner != ownerUpper || directNoOwner[0].TableName != tbl {
+		t.Fatalf("GetTableColumns(owner='', table) failed: err=%v cols=%+v", err, directNoOwner)
+	}
+	synCols, err := ms.GetTableColumns(ctx, "tab-g11", "prof_g11_syn", "", syn)
+	if err != nil || len(synCols) != 3 || synCols[0].Owner != ownerUpper || synCols[0].TableName != tbl || synCols[1].Comments != "Item code comment" {
+		t.Fatalf("GetTableColumns(owner='', synonym) failed: err=%v cols=%+v", err, synCols)
+	}
+
+	// 3c. QueryService.Execute with GROUP BY and subquery JOIN detects SourceTable
+	grpSQL := fmt.Sprintf("SELECT ITEM_CODE, COUNT(*) AS CNT FROM %s.%s t WHERE EXISTS (SELECT 1 FROM DUAL d1 JOIN DUAL d2 ON d1.DUMMY = d2.DUMMY) GROUP BY ITEM_CODE", ownerUpper, tbl)
+	grpRes, err := qs.Execute(ctx, services.ExecuteRequest{TabID: "tab-g11", SQL: grpSQL})
+	if err != nil || len(grpRes.Results) != 1 || grpRes.Results[0].Error != "" {
+		t.Fatalf("GROUP BY Execute failed: err=%v res=%+v", err, grpRes)
+	}
+	if grpRes.Results[0].SourceOwner != ownerUpper || grpRes.Results[0].SourceTable != tbl {
+		t.Fatalf("GROUP BY query expected SourceOwner=%s SourceTable=%s, got %s.%s", ownerUpper, tbl, grpRes.Results[0].SourceOwner, grpRes.Results[0].SourceTable)
 	}
 
 	// 4. ResolveObject resolves direct table AND unwraps synonym to underlying TABLE
