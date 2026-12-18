@@ -20,6 +20,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"azursql/internal/applog"
 )
 
 var reHeadClose = regexp.MustCompile(`(?i)</head>`)
@@ -166,6 +168,7 @@ func (m *Manager) EnsureStarted() (string, error) {
 	mux.HandleFunc("/api/proxy-opts/", m.handleProxyOpts)
 	mux.HandleFunc("/api/extensions/", m.handleExtensionsAPI)
 	mux.HandleFunc("/api/ext-storage/", m.handleExtStorage)
+	mux.HandleFunc("/api/log/", m.handlePluginLog)
 	mux.HandleFunc("/ext-raw/", m.handleExtRaw)
 	mux.HandleFunc("/ext-bg/", m.handleExtBackground)
 	mux.HandleFunc("/ext-content/", m.handleExtContent)
@@ -175,6 +178,7 @@ func (m *Manager) EnsureStarted() (string, error) {
 	srv := &http.Server{Handler: mux}
 	m.server = srv
 	m.baseURL = "http://" + ln.Addr().String()
+	applog.Info("MINIWEB", "PluginHost HTTP server started at %s", m.baseURL)
 	go func() {
 		_ = srv.Serve(ln)
 	}()
@@ -315,6 +319,34 @@ func (m *Manager) handlePluginStorage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	m.handleJSONFileStorage(w, r, filepath.Join(m.dataDir, "plugins", pluginID, "state.json"))
+}
+
+func (m *Manager) handlePluginLog(w http.ResponseWriter, r *http.Request) {
+	if !m.authorizeQueryOrHeader(r) {
+		http.Error(w, "forbidden", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	pluginID := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/log/"), "/")
+	if !isSafeID(pluginID) {
+		http.NotFound(w, r)
+		return
+	}
+	var req struct {
+		Level   string `json:"level"`
+		Message string `json:"message"`
+		Detail  string `json:"detail"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 32*1024)).Decode(&req); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	source := strings.ToUpper(strings.ReplaceAll(pluginID, "-", ""))
+	applog.LogClient(req.Level, source, req.Message, req.Detail)
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 func (m *Manager) handleProxyOpts(w http.ResponseWriter, r *http.Request) {

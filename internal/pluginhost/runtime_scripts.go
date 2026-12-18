@@ -441,6 +441,16 @@ const pageBridgeJS = `(function() {
     }
   }, true);
 
+  // Route window.open calls inside the proxy sandbox back into the same tab
+  try {
+    window.open = function(u) {
+      if (u && typeof u === 'string' && !/^(javascript|about|blob):/i.test(u)) {
+        window.location.href = toProxyUrl(u);
+      }
+      return window;
+    };
+  } catch (e) {}
+
   // Sync current page URL/title to Mini-Web toolbar & extension popup
   var pageBc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('azur-miniweb-page:' + pluginId) : null;
   function notifyHostNav() {
@@ -496,17 +506,6 @@ const pageBridgeJS = `(function() {
     if (!ev.data) return;
     if (ev.data.type === 'miniweb:style') {
       applyReaderStyle(ev.data);
-    } else if (ev.data.type === 'miniweb:eval-nav') {
-      if (ev.data.dir === 'prev' || ev.data.dir === 'next') {
-        var links = document.querySelectorAll('a[href]');
-        var re = ev.data.dir === 'prev' ? /(trước|prev|previous|chương trước|上一章)/i : /(sau|tiếp|next|chương sau|下一章)/i;
-        for (var i = 0; i < links.length; i++) {
-          if (re.test(links[i].textContent || '') || re.test(links[i].id || '') || re.test(links[i].className || '')) {
-            links[i].click();
-            break;
-          }
-        }
-      }
     }
   });
 

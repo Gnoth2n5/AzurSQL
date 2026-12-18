@@ -12,10 +12,8 @@
       <button id="btn-back" class="mw-btn" title="Back (Alt+Left)">◀</button>
       <button id="btn-fwd" class="mw-btn" title="Forward (Alt+Right)">▶</button>
       <button id="btn-reload" class="mw-btn" title="Reload">↻</button>
-      <button id="btn-prev-ch" class="mw-btn" title="Previous Chapter">‹Ch</button>
-      <button id="btn-next-ch" class="mw-btn" title="Next Chapter">Ch›</button>
 
-      <input id="url-input" class="mw-url" type="text" list="url-history" placeholder="https://sangtacviet.com/" />
+      <input id="url-input" class="mw-url" type="text" list="url-history" placeholder="Enter URL (e.g. https://example.com)" />
       <datalist id="url-history"></datalist>
       <button id="btn-go" class="mw-btn mw-primary">Go</button>
 
@@ -56,11 +54,23 @@
     <!-- Zen Mode Exit Pill -->
     <button id="btn-zen-exit" class="mw-zen-exit hidden" title="Show toolbar (Alt+Z)">☰ Bar</button>
 
-    <!-- Status Notice (non-blocking) -->
+    <!-- Status & Loading -->
     <div id="status-bar" class="mw-status hidden"></div>
+    <div id="loading-bar" class="mw-loading hidden"></div>
 
     <!-- Main Proxied Content Frame -->
     <div class="mw-stage">
+      <div id="start-view" class="mw-start hidden">
+        <div class="mw-start-card">
+          <div class="mw-start-title">Mini-Web Reader</div>
+          <div class="mw-start-sub">Enter any URL above and click <b>Go</b> (supports Windows System Proxy / PAC, No-Img, AdBlock, Reader CSS &amp; unpacked Chrome extensions).</div>
+          <div id="start-history-wrap" class="mw-start-sec hidden">
+            <div class="mw-start-lbl">Recent Pages</div>
+            <div id="start-history" class="mw-start-hist"></div>
+          </div>
+          <div id="start-ext-hint" class="mw-start-ext"></div>
+        </div>
+      </div>
       <iframe id="page-frame" class="mw-frame" src="about:blank"></iframe>
     </div>
 

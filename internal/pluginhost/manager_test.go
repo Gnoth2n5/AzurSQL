@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -11,6 +12,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"azursql/internal/applog"
 )
 
 func TestPluginDiscoveryAndTraversalProtection(t *testing.T) {
@@ -196,5 +199,105 @@ func TestAdBlockMediaAndHTMLProxyInjection(t *testing.T) {
 		!strings.Contains(htmlOut, "/ext-content/mini-web/demo/inj.js") ||
 		!strings.Contains(htmlOut, "/p/mini-web/http/"+u.Host+"/chap/2") {
 		t.Fatalf("proxy HTML rewrite/injection missing expected markers:\n%s", htmlOut)
+	}
+}
+
+func TestWindowsProxyStringAndBypass(t *testing.T) {
+	if got := parseWindowsProxyString("127.0.0.1:8080", "https"); got != "http://127.0.0.1:8080" {
+		t.Fatalf("unexpected simple proxy: %q", got)
+	}
+	if got := parseWindowsProxyString("http=p1:8080;https=p2:8443", "https"); got != "http://p2:8443" {
+		t.Fatalf("unexpected per-protocol proxy: %q", got)
+	}
+	if got := parseWindowsProxyString("PROXY corp-proxy:3128; DIRECT", "https"); got != "http://corp-proxy:3128" {
+		t.Fatalf("unexpected PAC proxy: %q", got)
+	}
+	if got := parseWindowsProxyString("DIRECT", "https"); got != "" {
+		t.Fatalf("expected DIRECT to yield empty string, got %q", got)
+	}
+
+	uLocal, _ := url.Parse("http://intranet/home")
+	uCorp, _ := url.Parse("https://api.corp.local/v1")
+	uExt, _ := url.Parse("https://example.com/")
+	bypass := "*.corp.local;<local>"
+	if !shouldBypassProxy(uLocal, bypass) {
+		t.Fatal("expected <local> to bypass intranet")
+	}
+	if !shouldBypassProxy(uCorp, bypass) {
+		t.Fatal("expected *.corp.local to bypass api.corp.local")
+	}
+	if shouldBypassProxy(uExt, bypass) {
+		t.Fatal("did not expect example.com to be bypassed")
+	}
+}
+
+func TestPluginLogAndErrorHTML(t *testing.T) {
+	if strings.Contains(pageBridgeJS, "miniweb:eval-nav") {
+		t.Fatal("expected sangtacviet-specific miniweb:eval-nav to be removed from pageBridgeJS")
+	}
+
+	logDir := t.TempDir()
+	if _, err := applog.Init(logDir); err != nil {
+		t.Fatal(err)
+	}
+	defer applog.Close()
+
+	mgr := NewManager(t.TempDir(), t.TempDir())
+	defer mgr.Close()
+	base, err := mgr.EnsureStarted()
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	// Token required for /api/log/mini-web
+	unauthResp, err := http.Post(base+"/api/log/mini-web", "application/json", bytes.NewBufferString(`{"level":"INFO","message":"test"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	unauthResp.Body.Close()
+	if unauthResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("expected 403 without token, got %d", unauthResp.StatusCode)
+	}
+
+	logResp, err := http.Post(base+"/api/log/mini-web?token="+mgr.token, "application/json", bytes.NewBufferString(`{"level":"ERROR","message":"frame failed","detail":"timeout"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	logResp.Body.Close()
+	if logResp.StatusCode != http.StatusOK {
+		t.Fatalf("expected 200 with token, got %d", logResp.StatusCode)
+	}
+
+	entries, err := os.ReadDir(logDir)
+	if err != nil || len(entries) == 0 {
+		t.Fatalf("expected log file written in %s, err=%v", logDir, err)
+	}
+	logBytes, err := os.ReadFile(filepath.Join(logDir, entries[0].Name()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(logBytes), "[UI:MINIWEB] frame failed | timeout") {
+		t.Fatalf("expected client miniweb log line in file, got:\n%s", string(logBytes))
+	}
+
+	// Unreachable port triggers styled 502 error HTML with miniweb:error postMessage
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	deadAddr := ln.Addr().String()
+	_ = ln.Close()
+
+	errResp, err := http.Get(base + "/p/mini-web/http/" + deadAddr + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	errHTML, _ := io.ReadAll(errResp.Body)
+	errResp.Body.Close()
+	if errResp.StatusCode != http.StatusBadGateway {
+		t.Fatalf("expected 502 for dead upstream, got %d", errResp.StatusCode)
+	}
+	if !strings.Contains(string(errHTML), "miniweb:error") || !strings.Contains(string(errHTML), "Cannot load page (HTTP 502)") {
+		t.Fatalf("expected styled error page with miniweb:error postMessage, got:\n%s", string(errHTML))
 	}
 }

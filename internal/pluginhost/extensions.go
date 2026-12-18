@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"sort"
 	"strings"
+
+	"azursql/internal/applog"
 )
 
 type rawChromeManifest struct {
@@ -202,7 +204,11 @@ func (m *Manager) SetExtensionEnabled(pluginID, extID string, enabled bool) erro
 	defer m.mu.Unlock()
 	states := m.loadExtState(pluginID)
 	states[extID] = enabled
-	return m.saveExtState(pluginID, states)
+	if err := m.saveExtState(pluginID, states); err != nil {
+		return err
+	}
+	applog.Info("MINIWEB", "Extension %s (%s) enabled=%v", extID, pluginID, enabled)
+	return nil
 }
 
 func sanitizeFolderID(name string) string {
@@ -247,7 +253,12 @@ func (m *Manager) InstallExtensionDir(pluginID, srcDir string) (ExtensionInfo, e
 		return ExtensionInfo{}, err
 	}
 	_ = m.SetExtensionEnabled(pluginID, extID, true)
-	return parseExtensionDir(extID, destDir, true)
+	info, err := parseExtensionDir(extID, destDir, true)
+	if err != nil {
+		return ExtensionInfo{}, err
+	}
+	applog.Info("MINIWEB", "Installed extension %q (%s) into %s (content_scripts=%d)", info.Name, info.ID, pluginID, len(info.ContentScripts))
+	return info, nil
 }
 
 func copyDirFiltered(src, dst string) error {

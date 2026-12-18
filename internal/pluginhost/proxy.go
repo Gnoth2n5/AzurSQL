@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"html"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -16,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"azursql/internal/applog"
 	"golang.org/x/net/html/charset"
 )
 
@@ -56,7 +58,7 @@ func newPluginHTTPClient(cookiePath string) *pluginHTTPClient {
 			Jar:     jar,
 			Timeout: 25 * time.Second,
 			Transport: &http.Transport{
-				Proxy: http.ProxyFromEnvironment,
+				Proxy: systemProxyFunc,
 			},
 			CheckRedirect: func(req *http.Request, via []*http.Request) error {
 				return http.ErrUseLastResponse
@@ -130,7 +132,7 @@ func (m *Manager) getProxyOptions(pluginID string) ProxyOptions {
 	if o, ok := m.proxyOpts[pluginID]; ok {
 		return o
 	}
-	return ProxyOptions{NoImg: true, AdBlock: true}
+	return ProxyOptions{NoImg: false, AdBlock: true}
 }
 
 func (m *Manager) setProxyOptions(pluginID string, o ProxyOptions) {
@@ -238,19 +240,26 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 	if ct := r.Header.Get("Content-Type"); ct != "" {
 		upReq.Header.Set("Content-Type", ct)
 	}
+	startedAt := time.Now()
 	if acc := r.Header.Get("Accept"); acc != "" {
 		upReq.Header.Set("Accept", acc)
+	} else {
+		upReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
 	}
 	if xr := r.Header.Get("X-Requested-With"); xr != "" {
 		upReq.Header.Set("X-Requested-With", xr)
 	}
 	upReq.Header.Set("Referer", targetURL.Scheme+"://"+targetURL.Host+"/")
-	upReq.Header.Set("Origin", targetURL.Scheme+"://"+targetURL.Host)
+	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+		upReq.Header.Set("Origin", targetURL.Scheme+"://"+targetURL.Host)
+	}
 
 	pc := m.getProxyClient(pluginID)
 	resp, err := pc.client.Do(upReq)
 	if err != nil {
-		http.Error(w, "Proxy request failed: "+err.Error(), http.StatusBadGateway)
+		msg := "Proxy request failed: " + err.Error()
+		applog.Error("MINIWEB", "Proxy %s %s failed (%dms): %v", r.Method, targetURL.String(), time.Since(startedAt).Milliseconds(), err)
+		m.renderProxyErrorHTML(w, http.StatusBadGateway, targetURL.String(), msg)
 		return
 	}
 	defer resp.Body.Close()
@@ -268,6 +277,7 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 	// Handle 3xx redirect by rewriting Location through /p/<pluginId>/...
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
 		if loc := resp.Header.Get("Location"); loc != "" {
+			applog.Info("MINIWEB", "Proxy redirect %d %s -> %s", resp.StatusCode, targetURL.String(), loc)
 			w.Header().Set("Location", rewriteRelativeOrAbsURL(pluginID, targetURL, loc))
 		}
 		w.WriteHeader(resp.StatusCode)
@@ -289,14 +299,22 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 12*1024*1024))
 	if err != nil {
-		http.Error(w, "Read upstream failed: "+err.Error(), http.StatusBadGateway)
+		msg := "Read upstream failed: " + err.Error()
+		applog.Error("MINIWEB", "Read upstream %s failed (%dms): %v", targetURL.String(), time.Since(startedAt).Milliseconds(), err)
+		m.renderProxyErrorHTML(w, http.StatusBadGateway, targetURL.String(), msg)
 		return
 	}
 
 	ctLower := strings.ToLower(ct)
 	if strings.Contains(ctLower, "text/html") || strings.Contains(ctLower, "application/xhtml+xml") {
 		utf8HTML := decodeHTMLToUTF8(bodyBytes, ct)
-		rewritten := m.rewriteAndInjectHTML(pluginID, targetURL, utf8HTML)
+		rewritten, extCount := m.rewriteAndInjectHTML(pluginID, targetURL, utf8HTML)
+		elapsedMs := time.Since(startedAt).Milliseconds()
+		if resp.StatusCode >= 400 {
+			applog.Warn("MINIWEB", "Loaded HTML %s (status=%d, bytes=%d, ext=%d, %dms)", targetURL.String(), resp.StatusCode, len(rewritten), extCount, elapsedMs)
+		} else {
+			applog.Info("MINIWEB", "Loaded HTML %s (status=%d, bytes=%d, ext=%d, %dms)", targetURL.String(), resp.StatusCode, len(rewritten), extCount, elapsedMs)
+		}
 		w.Header().Set("Content-Type", "text/html; charset=utf-8")
 		w.Header().Set("Cache-Control", "no-store")
 		w.WriteHeader(resp.StatusCode)
@@ -335,7 +353,7 @@ func decodeHTMLToUTF8(raw []byte, contentType string) string {
 	return string(raw)
 }
 
-func (m *Manager) rewriteAndInjectHTML(pluginID string, targetURL *url.URL, htmlText string) []byte {
+func (m *Manager) rewriteAndInjectHTML(pluginID string, targetURL *url.URL, htmlText string) ([]byte, int) {
 	// Normalize charset meta so WebView2 renders UTF-8 properly after decoding
 	htmlText = reMetaCharset.ReplaceAllString(htmlText, `<meta charset="utf-8">`)
 
@@ -362,6 +380,7 @@ func (m *Manager) rewriteAndInjectHTML(pluginID string, targetURL *url.URL, html
 
 	// Discover enabled extensions matching this targetURL
 	exts, _ := m.ListExtensions(pluginID)
+	extInjectCount := 0
 	var bodyInject strings.Builder
 	for _, ext := range exts {
 		if !ext.Enabled {
@@ -393,6 +412,7 @@ func (m *Manager) rewriteAndInjectHTML(pluginID string, targetURL *url.URL, html
 		if len(extScripts) == 0 && len(extStyles) == 0 {
 			continue
 		}
+		extInjectCount++
 		headInject.WriteString(`<script>window.__AZUR_SHIM_CFG__=`)
 		headInject.Write(shimCfgJSON)
 		headInject.WriteString(`;</script><script src="/runtime/ext-shim.js"></script>`)
@@ -436,7 +456,34 @@ func (m *Manager) rewriteAndInjectHTML(pluginID string, targetURL *url.URL, html
 			htmlText += bodyInject.String()
 		}
 	}
-	return []byte(htmlText)
+	return []byte(htmlText), extInjectCount
+}
+
+func (m *Manager) renderProxyErrorHTML(w http.ResponseWriter, status int, targetURL, errMsg string) {
+	payloadJSON, _ := json.Marshal(map[string]string{
+		"type":  "miniweb:error",
+		"url":   targetURL,
+		"error": errMsg,
+	})
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(status)
+	_, _ = fmt.Fprintf(w, `<!doctype html><html><head><meta charset="utf-8"><title>Load Failed</title>
+<style>
+body{margin:0;padding:28px;font-family:"Segoe UI",Tahoma,Arial,sans-serif;background:#1B2226;color:#D4DCE2;display:flex;align-items:center;justify-content:center;min-height:80vh;box-sizing:border-box}
+.card{max-width:600px;width:100%%;background:#232C31;border:1px solid #334047;border-radius:4px;padding:18px 20px}
+.title{font-size:15px;font-weight:600;color:#F87171;margin:0 0 8px}
+.url{font-size:12px;color:#8EA1AE;word-break:break-all;margin:0 0 10px}
+.msg{font-family:Consolas,monospace;font-size:12px;background:#161C20;border:1px solid #2D3940;padding:10px;border-radius:3px;white-space:pre-wrap;word-break:break-word;color:#E2E8F0;margin:0 0 14px}
+.btn{background:#11769C;border:1px solid #158AB6;color:#FFF;padding:5px 14px;border-radius:3px;cursor:pointer;font-size:12px}
+.btn:hover{background:#1486B0}
+</style></head><body><div class="card">
+<div class="title">Cannot load page (HTTP %d)</div>
+<div class="url">%s</div>
+<pre class="msg">%s</pre>
+<button class="btn" onclick="location.reload()">Retry</button>
+</div><script>try{window.parent.postMessage(%s,'*');}catch(e){}</script></body></html>`,
+		status, html.EscapeString(targetURL), html.EscapeString(errMsg), string(payloadJSON))
 }
 
 func (m *Manager) handleExtFetch(w http.ResponseWriter, r *http.Request) {
@@ -470,14 +517,19 @@ func (m *Manager) handleExtFetch(w http.ResponseWriter, r *http.Request) {
 
 	client := &http.Client{
 		Timeout:   20 * time.Second,
-		Transport: &http.Transport{Proxy: http.ProxyFromEnvironment},
+		Transport: &http.Transport{Proxy: systemProxyFunc},
 	}
 	resp, err := client.Do(upReq)
 	if err != nil {
+		applog.Error("MINIWEB", "ext-fetch %s %s failed: %v", r.Method, u.String(), err)
 		http.Error(w, err.Error(), http.StatusBadGateway)
 		return
 	}
 	defer resp.Body.Close()
+
+	if resp.StatusCode >= 400 {
+		applog.Warn("MINIWEB", "ext-fetch %s %s returned status=%d", r.Method, u.String(), resp.StatusCode)
+	}
 
 	if ct := resp.Header.Get("Content-Type"); ct != "" {
 		w.Header().Set("Content-Type", ct)

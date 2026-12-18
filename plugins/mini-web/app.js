@@ -5,13 +5,13 @@
   var origin = window.location.origin;
 
   var state = {
-    currentUrl: 'https://sangtacviet.com/',
-    history: ['https://sangtacviet.com/'],
-    noImg: true,
+    currentUrl: '',
+    history: [],
+    noImg: false,
     adBlock: true,
-    readerCss: true,
+    readerCss: false,
     theme: 'ide',
-    fontSize: 15,
+    fontSize: 14,
     contrast: 1.0,
     zen: false
   };
@@ -21,6 +21,11 @@
   var toolbar = $('toolbar');
   var btnZenExit = $('btn-zen-exit');
   var statusBar = $('status-bar');
+  var loadingBar = $('loading-bar');
+  var startView = $('start-view');
+  var startHistoryWrap = $('start-history-wrap');
+  var startHistory = $('start-history');
+  var startExtHint = $('start-ext-hint');
   var urlInput = $('url-input');
   var urlHistoryList = $('url-history');
   var pageFrame = $('page-frame');
@@ -40,17 +45,45 @@
   var extSubFrame = $('ext-sub-frame');
   var bgHosts = $('bg-hosts');
 
+  var noticeTimer = null;
   function showNotice(msg, ms) {
     if (!msg) return;
+    if (noticeTimer) clearTimeout(noticeTimer);
     statusBar.textContent = msg;
     statusBar.classList.remove('hidden');
-    setTimeout(function () { statusBar.classList.add('hidden'); }, ms || 2600);
+    noticeTimer = setTimeout(function () { statusBar.classList.add('hidden'); }, ms || 3000);
+  }
+
+  function setLoading(on) {
+    loadingBar.classList.toggle('hidden', !on);
   }
 
   function apiUrl(path) {
     var sep = path.indexOf('?') >= 0 ? '&' : '?';
     return origin + path + sep + 'token=' + encodeURIComponent(token);
   }
+
+  function pluginLog(level, message, detail) {
+    try {
+      fetch(apiUrl('/api/log/' + encodeURIComponent(pluginId)), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          level: level || 'INFO',
+          message: String(message || ''),
+          detail: detail ? String(detail) : ''
+        })
+      }).catch(function () {});
+    } catch (e) {}
+  }
+
+  window.addEventListener('error', function (ev) {
+    pluginLog('ERROR', 'Unhandled plugin error', (ev.message || 'unknown') + ' @ ' + (ev.filename || '') + ':' + (ev.lineno || 0));
+  });
+  window.addEventListener('unhandledrejection', function (ev) {
+    var reason = ev && ev.reason ? (ev.reason.stack || ev.reason.message || String(ev.reason)) : 'unknown';
+    pluginLog('ERROR', 'Unhandled plugin rejection', reason);
+  });
 
   function toProxyUrl(target) {
     var raw = String(target || '').trim();
@@ -78,7 +111,9 @@
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ noImg: !!state.noImg, adBlock: !!state.adBlock })
-    }).catch(function () {});
+    }).catch(function (err) {
+      pluginLog('WARN', 'syncProxyOpts failed', err && err.message);
+    });
   }
 
   function pushStyleToPage() {
@@ -93,6 +128,28 @@
         contrast: state.contrast
       }, '*');
     } catch (e) {}
+  }
+
+  function renderStartView() {
+    var hasUrl = !!(state.currentUrl && state.currentUrl.trim());
+    startView.classList.toggle('hidden', hasUrl);
+    startHistory.innerHTML = '';
+    var hist = (state.history || []).slice(0, 12);
+    startHistoryWrap.classList.toggle('hidden', hist.length === 0);
+    hist.forEach(function (u) {
+      var btn = document.createElement('button');
+      btn.className = 'mw-hist-chip';
+      btn.textContent = u.replace(/^https?:\/\//i, '');
+      btn.title = u;
+      btn.addEventListener('click', function () {
+        navigate(u);
+      });
+      startHistory.appendChild(btn);
+    });
+    var enabledCount = extensions.filter(function (x) { return x.enabled; }).length;
+    startExtHint.textContent = extensions.length > 0
+      ? ('Extensions loaded: ' + enabledCount + '/' + extensions.length + ' enabled.')
+      : 'No unpacked Chrome extensions installed yet (open Ext to add one).';
   }
 
   function renderToolbarState() {
@@ -110,6 +167,7 @@
       opt.value = u;
       urlHistoryList.appendChild(opt);
     });
+    renderStartView();
   }
 
   function recordUrl(u) {
@@ -124,12 +182,23 @@
   }
 
   function navigate(targetUrl) {
-    var proxied = toProxyUrl(targetUrl);
-    if (!proxied) {
-      showNotice('Invalid URL: ' + targetUrl);
+    var raw = String(targetUrl || '').trim();
+    if (!raw) {
+      state.currentUrl = '';
+      setLoading(false);
+      renderToolbarState();
+      urlInput.focus();
       return;
     }
-    var clean = /^https?:\/\//i.test(targetUrl.trim()) ? targetUrl.trim() : 'https://' + targetUrl.trim();
+    var proxied = toProxyUrl(raw);
+    if (!proxied) {
+      showNotice('Invalid URL: ' + raw);
+      pluginLog('WARN', 'Invalid URL entered', raw);
+      return;
+    }
+    var clean = /^https?:\/\//i.test(raw) ? raw : 'https://' + raw;
+    pluginLog('INFO', 'Navigate requested', clean);
+    setLoading(true);
     recordUrl(clean);
     syncProxyOpts().then(function () {
       pageFrame.src = proxied;
@@ -173,7 +242,7 @@
             extPopupTitle.textContent = ext.name;
             extPopupFrame.src =
               origin + '/ext-raw/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(ext.id) + '/' + ext.popupPath +
-              '?target=' + encodeURIComponent(state.currentUrl);
+              '?target=' + encodeURIComponent(state.currentUrl || '');
             extPopupBox.classList.remove('hidden');
           }
         });
@@ -198,6 +267,7 @@
       chk.checked = !!ext.enabled;
       chk.title = 'Enable / Disable extension';
       chk.addEventListener('change', function () {
+        pluginLog('INFO', 'Toggle extension', ext.id + ' -> ' + chk.checked);
         fetch(apiUrl('/api/extensions/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(ext.id) + '/toggle'), {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -220,6 +290,7 @@
       empty.textContent = 'No extensions installed yet.';
       extList.appendChild(empty);
     }
+    renderStartView();
   }
 
   function loadExtensions() {
@@ -227,20 +298,21 @@
       .then(function (r) { return r.json(); })
       .then(function (list) {
         extensions = Array.isArray(list) ? list : [];
+        pluginLog('INFO', 'Loaded extensions list', 'count=' + extensions.length);
         renderExtensions();
       })
-      .catch(function () {});
+      .catch(function (err) {
+        pluginLog('ERROR', 'Failed loading extensions list', err && err.message);
+      });
   }
 
   // Event wiring
   $('btn-back').addEventListener('click', function () { try { pageFrame.contentWindow.history.back(); } catch (e) {} });
   $('btn-fwd').addEventListener('click', function () { try { pageFrame.contentWindow.history.forward(); } catch (e) {} });
-  $('btn-reload').addEventListener('click', function () { try { pageFrame.contentWindow.location.reload(); } catch (e) {} });
-  $('btn-prev-ch').addEventListener('click', function () {
-    try { pageFrame.contentWindow.postMessage({ type: 'miniweb:eval-nav', dir: 'prev' }, '*'); } catch (e) {}
-  });
-  $('btn-next-ch').addEventListener('click', function () {
-    try { pageFrame.contentWindow.postMessage({ type: 'miniweb:eval-nav', dir: 'next' }, '*'); } catch (e) {}
+  $('btn-reload').addEventListener('click', function () {
+    if (!state.currentUrl) return;
+    setLoading(true);
+    try { pageFrame.contentWindow.location.reload(); } catch (e) { setLoading(false); }
   });
   $('btn-go').addEventListener('click', function () { navigate(urlInput.value); });
   urlInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') navigate(urlInput.value); });
@@ -269,12 +341,12 @@
     pushStyleToPage();
   });
   $('btn-font-dec').addEventListener('click', function () {
-    state.fontSize = Math.max(11, (state.fontSize || 15) - 1);
+    state.fontSize = Math.max(11, (state.fontSize || 14) - 1);
     saveState();
     pushStyleToPage();
   });
   $('btn-font-inc').addEventListener('click', function () {
-    state.fontSize = Math.min(26, (state.fontSize || 15) + 1);
+    state.fontSize = Math.min(26, (state.fontSize || 14) + 1);
     saveState();
     pushStyleToPage();
   });
@@ -319,7 +391,10 @@
   });
 
   pageFrame.addEventListener('load', function () {
-    pushStyleToPage();
+    setLoading(false);
+    if (state.currentUrl) {
+      pushStyleToPage();
+    }
   });
 
   window.addEventListener('message', function (ev) {
@@ -331,19 +406,26 @@
     } else if (d.type === 'miniweb:zen') {
       toggleZen();
     } else if (d.type === 'miniweb:nav' && d.url) {
+      setLoading(false);
       recordUrl(d.url);
       pushStyleToPage();
+    } else if (d.type === 'miniweb:error') {
+      setLoading(false);
+      showNotice(d.error || 'Cannot load page', 5000);
+      pluginLog('ERROR', 'Proxied page failed to load', (d.url || '') + ' :: ' + (d.error || ''));
     } else if (d.type === 'miniweb:open-ext-subwindow' && d.url) {
       extSubTitle.textContent = d.title || 'Extension Options';
       extSubFrame.src = d.url;
       extSubBg.classList.remove('hidden');
     } else if (d.type === 'azur:extension-installed') {
       if (d.ok && d.info && d.info.id) {
+        pluginLog('INFO', 'Installed extension via UI', d.info.name + ' (' + d.info.id + ')');
         loadExtensions().then(function () {
           showNotice('Installed extension: ' + d.info.name);
           if (pageFrame.src && pageFrame.src !== 'about:blank') pageFrame.contentWindow.location.reload();
         });
       } else if (d.error) {
+        pluginLog('ERROR', 'Install extension failed', d.error);
         showNotice('Install failed: ' + d.error, 4000);
       }
     }
@@ -362,7 +444,7 @@
     }
   });
 
-  // Boot: restore state, load extensions, open last URL
+  // Boot: restore saved state & extensions; navigate only if user had a saved URL
   fetch(apiUrl('/api/storage/' + encodeURIComponent(pluginId)))
     .then(function (r) { return r.json(); })
     .then(function (saved) {
@@ -372,9 +454,14 @@
     })
     .catch(function () {})
     .finally(function () {
+      pluginLog('INFO', 'Mini-Web UI booted', state.currentUrl ? ('lastUrl=' + state.currentUrl) : 'start-view');
       renderToolbarState();
-      urlInput.value = state.currentUrl || 'https://sangtacviet.com/';
+      urlInput.value = state.currentUrl || '';
       loadExtensions();
-      navigate(urlInput.value);
+      if (state.currentUrl) {
+        navigate(state.currentUrl);
+      } else {
+        urlInput.focus();
+      }
     });
 })();
