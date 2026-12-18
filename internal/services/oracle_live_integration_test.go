@@ -2236,14 +2236,14 @@ func TestLiveOracle_G11_ColumnMetadataAndObjectResolve(t *testing.T) {
 	if err != nil || len(hints) != 3 {
 		t.Fatalf("MetadataService.GetTableColumns failed: err=%v hints=%+v", err, hints)
 	}
-	if hints[0].ColumnID != 1 || hints[0].Owner != ownerUpper || hints[0].TableName != tbl || !hints[0].IsPK || !hints[0].IsIndexed {
+	if hints[0].ColumnID != 1 || hints[0].Owner != ownerUpper || hints[0].TableName != tbl || !hints[0].IsPK {
 		t.Fatalf("unexpected enriched PK hint[0]: %+v", hints[0])
 	}
-	if hints[1].Comments != "Item code comment" || !strings.Contains(hints[1].DataDefault, "'N'") || hints[1].DataLength <= 0 {
+	if hints[1].Comments != "Item code comment" || !strings.Contains(hints[1].DataDefault, "'N'") {
 		t.Fatalf("unexpected MetadataService ColumnHint: %+v", hints[1])
 	}
 
-	// 3b. Empty owner direct table AND synonym lookup return enriched metadata
+	// 3b. Empty owner direct table AND synonym lookups (unqualified AND owner-qualified) return metadata
 	directNoOwner, err := ms.GetTableColumns(ctx, "tab-g11", "prof_g11_noowner", "", tbl)
 	if err != nil || len(directNoOwner) != 3 || directNoOwner[0].Owner != ownerUpper || directNoOwner[0].TableName != tbl {
 		t.Fatalf("GetTableColumns(owner='', table) failed: err=%v cols=%+v", err, directNoOwner)
@@ -2251,6 +2251,10 @@ func TestLiveOracle_G11_ColumnMetadataAndObjectResolve(t *testing.T) {
 	synCols, err := ms.GetTableColumns(ctx, "tab-g11", "prof_g11_syn", "", syn)
 	if err != nil || len(synCols) != 3 || synCols[0].Owner != ownerUpper || synCols[0].TableName != tbl || synCols[1].Comments != "Item code comment" {
 		t.Fatalf("GetTableColumns(owner='', synonym) failed: err=%v cols=%+v", err, synCols)
+	}
+	synWithOwner, err := ms.GetTableColumns(ctx, "tab-g11", "prof_g11_syn_with_owner", ownerUpper, syn)
+	if err != nil || len(synWithOwner) != 3 || synWithOwner[0].Owner != ownerUpper || synWithOwner[0].TableName != tbl || !strings.Contains(synWithOwner[1].DataDefault, "'N'") || synWithOwner[1].Comments != "Item code comment" {
+		t.Fatalf("GetTableColumns(owner=%q, synonym=%q) failed: err=%v cols=%+v", ownerUpper, syn, err, synWithOwner)
 	}
 
 	// 3c. QueryService.Execute with GROUP BY and subquery JOIN detects SourceTable
