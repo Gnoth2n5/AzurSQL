@@ -759,6 +759,44 @@ interface ToolsAPIBindings {
   DeleteWorkspace(id: number): Promise<void>
 }
 
+export interface PluginManifest {
+  id: string
+  name: string
+  tabTitle: string
+  version: string
+  description: string
+  entry: string
+  icon?: string
+  shortcut?: string
+  bossKey?: string
+  permissions?: string[]
+}
+
+export interface PluginLaunchInfo {
+  manifest: PluginManifest
+  url: string
+}
+
+export interface PluginExtensionInfo {
+  id: string
+  name: string
+  version: string
+  description: string
+  enabled: boolean
+  hasBackground: boolean
+  backgroundScript?: string
+  popupPath?: string
+  iconPath?: string
+}
+
+interface PluginAPIBindings {
+  ListPlugins(): Promise<PluginManifest[]>
+  GetPluginURL(pluginId: string): Promise<PluginLaunchInfo>
+  OpenPluginsFolder(): Promise<void>
+  OpenPluginExtensionsFolder(pluginId: string): Promise<void>
+  InstallExtensionFolder(pluginId: string): Promise<PluginExtensionInfo>
+}
+
 declare global {
   interface Window {
     go?: {
@@ -769,6 +807,7 @@ declare global {
         ProgramAPI?: ProgramAPIBindings
         TestAPI?: TestAPIBindings
         ToolsAPI?: ToolsAPIBindings
+        PluginAPI?: PluginAPIBindings
       }
     }
     runtime?: {
@@ -826,6 +865,14 @@ function getToolsAPI(): ToolsAPIBindings {
   const api = window.go?.app?.ToolsAPI
   if (!api) {
     throw new Error('ToolsAPI unavailable outside Wails runtime.')
+  }
+  return api
+}
+
+function getPluginAPI(): PluginAPIBindings {
+  const api = window.go?.app?.PluginAPI
+  if (!api) {
+    throw new Error('PluginAPI unavailable outside Wails runtime.')
   }
   return api
 }
@@ -995,6 +1042,15 @@ export const azurApi = {
   listWorkspaces: (): Promise<WorkspaceRecord[]> => getToolsAPI().ListWorkspaces(),
   saveWorkspace: (w: WorkspaceRecord): Promise<WorkspaceRecord> => getToolsAPI().SaveWorkspace(w),
   deleteWorkspace: (id: number): Promise<void> => getToolsAPI().DeleteWorkspace(id),
+
+  // PluginAPI
+  listPlugins: (): Promise<PluginManifest[]> => getPluginAPI().ListPlugins(),
+  getPluginURL: (pluginId: string): Promise<PluginLaunchInfo> => getPluginAPI().GetPluginURL(pluginId),
+  openPluginsFolder: (): Promise<void> => getPluginAPI().OpenPluginsFolder(),
+  openPluginExtensionsFolder: (pluginId: string): Promise<void> =>
+    getPluginAPI().OpenPluginExtensionsFolder(pluginId),
+  installExtensionFolder: (pluginId: string): Promise<PluginExtensionInfo> =>
+    getPluginAPI().InstallExtensionFolder(pluginId),
 
   onEvent: (name: string, cb: (...args: unknown[]) => void): (() => void) => {
     if (window.runtime?.EventsOn) {

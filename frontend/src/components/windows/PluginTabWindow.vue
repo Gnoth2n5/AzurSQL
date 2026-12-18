@@ -1,0 +1,113 @@
+<script setup lang="ts">
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { azurApi } from '../../api/azursql'
+import { useConnectionStore } from '../../stores/connectionStore'
+import { useToastStore } from '../../stores/toastStore'
+
+const props = defineProps<{
+  tabId: string
+}>()
+
+const connStore = useConnectionStore()
+const toast = useToastStore()
+const frameRef = ref<HTMLIFrameElement | null>(null)
+
+const tabObj = computed(() => connStore.tabs.find((t) => t.tabId === props.tabId) ?? null)
+
+function syncThemeToFrame() {
+  try {
+    frameRef.value?.contentWindow?.postMessage(
+      { type: 'azur:theme', theme: connStore.settings.theme },
+      '*'
+    )
+  } catch {
+    // ignore cross-origin before load
+  }
+}
+
+async function onMessage(ev: MessageEvent) {
+  if (!frameRef.value || ev.source !== frameRef.value.contentWindow) return
+  const d = ev.data || {}
+  const pid = tabObj.value?.pluginId || ''
+
+  if (d.type === 'azur:boss-key') {
+    connStore.togglePluginBossKey()
+  } else if (d.type === 'azur:set-tab-title' && typeof d.title === 'string' && tabObj.value) {
+    const clean = d.title.trim()
+    if (clean) tabObj.value.title = clean
+  } else if (d.type === 'azur:open-extensions-folder' && pid) {
+    try {
+      await azurApi.openPluginExtensionsFolder(pid)
+    } catch (e) {
+      toast.error(e instanceof Error ? e.message : String(e))
+    }
+  } else if (d.type === 'azur:install-extension' && pid) {
+    try {
+      const info = await azurApi.installExtensionFolder(pid)
+      frameRef.value?.contentWindow?.postMessage(
+        { type: 'azur:extension-installed', ok: true, info },
+        '*'
+      )
+      if (info?.id) {
+        toast.success(`Installed extension: ${info.name}`)
+      }
+    } catch (e) {
+      const errMsg = e instanceof Error ? e.message : String(e)
+      toast.error('Install extension failed: ' + errMsg)
+      frameRef.value?.contentWindow?.postMessage(
+        { type: 'azur:extension-installed', ok: false, error: errMsg },
+        '*'
+      )
+    }
+  }
+}
+
+watch(
+  () => connStore.settings.theme,
+  () => {
+    syncThemeToFrame()
+  }
+)
+
+onMounted(() => {
+  window.addEventListener('message', onMessage)
+})
+
+onUnmounted(() => {
+  window.removeEventListener('message', onMessage)
+})
+</script>
+
+<template>
+  <div class="plugin-tab-wrap">
+    <iframe
+      v-if="tabObj?.pluginUrl"
+      ref="frameRef"
+      :src="tabObj.pluginUrl"
+      class="plugin-iframe"
+      @load="syncThemeToFrame"
+    ></iframe>
+    <div v-else class="plugin-empty mono">Plug-in URL unavailable.</div>
+  </div>
+</template>
+
+<style scoped>
+.plugin-tab-wrap {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+}
+.plugin-iframe {
+  width: 100%;
+  height: 100%;
+  flex: 1;
+  border: none;
+  background: var(--bg-surface);
+}
+.plugin-empty {
+  padding: 16px;
+  color: var(--text-muted);
+}
+</style>

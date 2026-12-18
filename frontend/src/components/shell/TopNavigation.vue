@@ -39,7 +39,7 @@ function keyHint(action: string, fallback: string): string {
   return formatShortcutBadge(store.settings.keyBindings?.[action], fallback)
 }
 
-type MenuName = 'file' | 'session' | 'tools' | 'configure' | null
+type MenuName = 'file' | 'session' | 'tools' | 'configure' | 'plugins' | null
 const openMenu = ref<MenuName>(null)
 const navRoot = ref<HTMLElement | null>(null)
 const actionBarCollapsed = ref(false)
@@ -168,6 +168,15 @@ async function openLogFolder() {
     await azurApi.openLogFolder()
   } catch (e) {
     toast.error('Cannot open log folder: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
+async function openPluginsFolder() {
+  openMenu.value = null
+  try {
+    await azurApi.openPluginsFolder()
+  } catch (e) {
+    toast.error('Cannot open plug-ins folder: ' + (e instanceof Error ? e.message : String(e)))
   }
 }
 </script>
@@ -380,6 +389,39 @@ async function openLogFolder() {
           <div class="m-sep"></div>
           <div class="m-item" @click="runAndClose(() => emit('toggleSidebar'))">
             <span>{{ sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar' }}</span><span class="m-key">{{ keyHint('toggleSidebar', 'Ctrl+B') }}</span>
+          </div>
+        </div>
+      </div>
+
+      <!-- Plug-Ins Menu -->
+      <div class="menu-wrap">
+        <button
+          class="menu-btn"
+          :class="{ open: openMenu === 'plugins' }"
+          @click="toggleMenu('plugins')"
+          @mouseenter="hoverMenu('plugins')"
+        >
+          Plug-Ins
+        </button>
+        <div v-if="openMenu === 'plugins'" class="menu-drop">
+          <div v-if="store.plugins.length === 0" class="m-item disabled">
+            <span>No plug-ins in .\plugins\</span>
+          </div>
+          <div
+            v-for="p in store.plugins"
+            :key="p.id"
+            class="m-item"
+            :title="p.description || p.name"
+            @click="runAndClose(() => store.openPluginTab(p.id))"
+          >
+            <span>{{ p.name }}</span><span class="m-key">{{ p.shortcut || '' }}</span>
+          </div>
+          <div class="m-sep"></div>
+          <div class="m-item" @click="runAndClose(() => store.refreshPlugins(true))">
+            <span>Reload Plug-Ins</span>
+          </div>
+          <div class="m-item" @click="openPluginsFolder()">
+            <span>Open Plug-Ins Folder...</span>
           </div>
         </div>
       </div>

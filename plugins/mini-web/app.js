@@ -1,0 +1,380 @@
+(function () {
+  var cfg = window.__AZUR_PLUGIN_CFG__ || {};
+  var pluginId = cfg.pluginId || 'mini-web';
+  var token = cfg.token || '';
+  var origin = window.location.origin;
+
+  var state = {
+    currentUrl: 'https://sangtacviet.com/',
+    history: ['https://sangtacviet.com/'],
+    noImg: true,
+    adBlock: true,
+    readerCss: true,
+    theme: 'ide',
+    fontSize: 15,
+    contrast: 1.0,
+    zen: false
+  };
+  var extensions = [];
+
+  var $ = function (id) { return document.getElementById(id); };
+  var toolbar = $('toolbar');
+  var btnZenExit = $('btn-zen-exit');
+  var statusBar = $('status-bar');
+  var urlInput = $('url-input');
+  var urlHistoryList = $('url-history');
+  var pageFrame = $('page-frame');
+  var btnNoImg = $('btn-noimg');
+  var btnAdBlock = $('btn-adblock');
+  var btnReader = $('btn-reader');
+  var selTheme = $('sel-theme');
+  var rngContrast = $('rng-contrast');
+  var extStrip = $('ext-strip');
+  var extPopupBox = $('ext-popup-box');
+  var extPopupTitle = $('ext-popup-title');
+  var extPopupFrame = $('ext-popup-frame');
+  var extMgrBox = $('ext-mgr-box');
+  var extList = $('ext-list');
+  var extSubBg = $('ext-sub-backdrop');
+  var extSubTitle = $('ext-sub-title');
+  var extSubFrame = $('ext-sub-frame');
+  var bgHosts = $('bg-hosts');
+
+  function showNotice(msg, ms) {
+    if (!msg) return;
+    statusBar.textContent = msg;
+    statusBar.classList.remove('hidden');
+    setTimeout(function () { statusBar.classList.add('hidden'); }, ms || 2600);
+  }
+
+  function apiUrl(path) {
+    var sep = path.indexOf('?') >= 0 ? '&' : '?';
+    return origin + path + sep + 'token=' + encodeURIComponent(token);
+  }
+
+  function toProxyUrl(target) {
+    var raw = String(target || '').trim();
+    if (!raw) return '';
+    if (!/^https?:\/\//i.test(raw)) raw = 'https://' + raw;
+    try {
+      var u = new URL(raw);
+      var sc = u.protocol.replace(':', '');
+      return origin + '/p/' + encodeURIComponent(pluginId) + '/' + sc + '/' + u.host + u.pathname + u.search + u.hash;
+    } catch (e) {
+      return '';
+    }
+  }
+
+  function saveState() {
+    fetch(apiUrl('/api/storage/' + encodeURIComponent(pluginId)), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(state)
+    }).catch(function () {});
+  }
+
+  function syncProxyOpts() {
+    return fetch(apiUrl('/api/proxy-opts/' + encodeURIComponent(pluginId)), {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ noImg: !!state.noImg, adBlock: !!state.adBlock })
+    }).catch(function () {});
+  }
+
+  function pushStyleToPage() {
+    try {
+      pageFrame.contentWindow.postMessage({
+        type: 'miniweb:style',
+        noImg: !!state.noImg,
+        adblock: !!state.adBlock,
+        readerCss: !!state.readerCss,
+        theme: state.theme,
+        fontSize: state.fontSize,
+        contrast: state.contrast
+      }, '*');
+    } catch (e) {}
+  }
+
+  function renderToolbarState() {
+    btnNoImg.classList.toggle('active', !!state.noImg);
+    btnAdBlock.classList.toggle('active', !!state.adBlock);
+    btnReader.classList.toggle('active', !!state.readerCss);
+    selTheme.value = state.theme || 'ide';
+    rngContrast.value = String(state.contrast ?? 1);
+    toolbar.classList.toggle('hidden', !!state.zen);
+    btnZenExit.classList.toggle('hidden', !state.zen);
+
+    urlHistoryList.innerHTML = '';
+    (state.history || []).slice(0, 30).forEach(function (u) {
+      var opt = document.createElement('option');
+      opt.value = u;
+      urlHistoryList.appendChild(opt);
+    });
+  }
+
+  function recordUrl(u) {
+    if (!u || !/^https?:\/\//i.test(u)) return;
+    state.currentUrl = u;
+    urlInput.value = u;
+    var hist = (state.history || []).filter(function (x) { return x !== u; });
+    hist.unshift(u);
+    state.history = hist.slice(0, 40);
+    renderToolbarState();
+    saveState();
+  }
+
+  function navigate(targetUrl) {
+    var proxied = toProxyUrl(targetUrl);
+    if (!proxied) {
+      showNotice('Invalid URL: ' + targetUrl);
+      return;
+    }
+    var clean = /^https?:\/\//i.test(targetUrl.trim()) ? targetUrl.trim() : 'https://' + targetUrl.trim();
+    recordUrl(clean);
+    syncProxyOpts().then(function () {
+      pageFrame.src = proxied;
+    });
+  }
+
+  function closePopovers() {
+    extPopupBox.classList.add('hidden');
+    extMgrBox.classList.add('hidden');
+  }
+
+  function renderExtensions() {
+    extStrip.innerHTML = '';
+    extList.innerHTML = '';
+    bgHosts.innerHTML = '';
+
+    extensions.forEach(function (ext) {
+      if (ext.enabled && ext.hasBackground) {
+        var bg = document.createElement('iframe');
+        bg.src = apiUrl('/ext-bg/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(ext.id));
+        bgHosts.appendChild(bg);
+      }
+      if (ext.enabled && ext.popupPath) {
+        var btn = document.createElement('button');
+        btn.className = 'mw-ext-btn';
+        btn.title = ext.name + ' v' + (ext.version || '') + ' — Click to open extension settings';
+        if (ext.iconPath) {
+          var img = document.createElement('img');
+          img.className = 'mw-ext-ico';
+          img.src = origin + '/ext-raw/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(ext.id) + '/' + ext.iconPath;
+          btn.appendChild(img);
+        }
+        var lbl = document.createElement('span');
+        lbl.textContent = ext.name.length > 14 ? ext.name.slice(0, 12) + '..' : ext.name;
+        btn.appendChild(lbl);
+        btn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          var wasOpen = !extPopupBox.classList.contains('hidden') && extPopupTitle.textContent === ext.name;
+          closePopovers();
+          if (!wasOpen) {
+            extPopupTitle.textContent = ext.name;
+            extPopupFrame.src =
+              origin + '/ext-raw/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(ext.id) + '/' + ext.popupPath +
+              '?target=' + encodeURIComponent(state.currentUrl);
+            extPopupBox.classList.remove('hidden');
+          }
+        });
+        extStrip.appendChild(btn);
+      }
+
+      var card = document.createElement('div');
+      card.className = 'mw-ext-card';
+      var infoDiv = document.createElement('div');
+      infoDiv.className = 'mw-ext-info';
+      var n = document.createElement('div');
+      n.className = 'mw-ext-name';
+      n.textContent = ext.name + (ext.version ? ' (v' + ext.version + ')' : '');
+      var d = document.createElement('div');
+      d.className = 'mw-ext-desc';
+      d.textContent = ext.description || ext.id;
+      infoDiv.appendChild(n);
+      infoDiv.appendChild(d);
+
+      var chk = document.createElement('input');
+      chk.type = 'checkbox';
+      chk.checked = !!ext.enabled;
+      chk.title = 'Enable / Disable extension';
+      chk.addEventListener('change', function () {
+        fetch(apiUrl('/api/extensions/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(ext.id) + '/toggle'), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ enabled: chk.checked })
+        }).then(function () {
+          loadExtensions().then(function () {
+            if (pageFrame.src && pageFrame.src !== 'about:blank') pageFrame.contentWindow.location.reload();
+          });
+        });
+      });
+
+      card.appendChild(infoDiv);
+      card.appendChild(chk);
+      extList.appendChild(card);
+    });
+
+    if (extensions.length === 0) {
+      var empty = document.createElement('div');
+      empty.className = 'mw-ext-desc';
+      empty.textContent = 'No extensions installed yet.';
+      extList.appendChild(empty);
+    }
+  }
+
+  function loadExtensions() {
+    return fetch(apiUrl('/api/extensions/' + encodeURIComponent(pluginId)))
+      .then(function (r) { return r.json(); })
+      .then(function (list) {
+        extensions = Array.isArray(list) ? list : [];
+        renderExtensions();
+      })
+      .catch(function () {});
+  }
+
+  // Event wiring
+  $('btn-back').addEventListener('click', function () { try { pageFrame.contentWindow.history.back(); } catch (e) {} });
+  $('btn-fwd').addEventListener('click', function () { try { pageFrame.contentWindow.history.forward(); } catch (e) {} });
+  $('btn-reload').addEventListener('click', function () { try { pageFrame.contentWindow.location.reload(); } catch (e) {} });
+  $('btn-prev-ch').addEventListener('click', function () {
+    try { pageFrame.contentWindow.postMessage({ type: 'miniweb:eval-nav', dir: 'prev' }, '*'); } catch (e) {}
+  });
+  $('btn-next-ch').addEventListener('click', function () {
+    try { pageFrame.contentWindow.postMessage({ type: 'miniweb:eval-nav', dir: 'next' }, '*'); } catch (e) {}
+  });
+  $('btn-go').addEventListener('click', function () { navigate(urlInput.value); });
+  urlInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') navigate(urlInput.value); });
+
+  btnNoImg.addEventListener('click', function () {
+    state.noImg = !state.noImg;
+    renderToolbarState();
+    saveState();
+    syncProxyOpts().then(pushStyleToPage);
+  });
+  btnAdBlock.addEventListener('click', function () {
+    state.adBlock = !state.adBlock;
+    renderToolbarState();
+    saveState();
+    syncProxyOpts().then(pushStyleToPage);
+  });
+  btnReader.addEventListener('click', function () {
+    state.readerCss = !state.readerCss;
+    renderToolbarState();
+    saveState();
+    pushStyleToPage();
+  });
+  selTheme.addEventListener('change', function () {
+    state.theme = selTheme.value;
+    saveState();
+    pushStyleToPage();
+  });
+  $('btn-font-dec').addEventListener('click', function () {
+    state.fontSize = Math.max(11, (state.fontSize || 15) - 1);
+    saveState();
+    pushStyleToPage();
+  });
+  $('btn-font-inc').addEventListener('click', function () {
+    state.fontSize = Math.min(26, (state.fontSize || 15) + 1);
+    saveState();
+    pushStyleToPage();
+  });
+  rngContrast.addEventListener('input', function () {
+    state.contrast = parseFloat(rngContrast.value) || 1;
+    saveState();
+    pushStyleToPage();
+  });
+
+  function toggleZen() {
+    state.zen = !state.zen;
+    renderToolbarState();
+    saveState();
+  }
+  $('btn-zen').addEventListener('click', toggleZen);
+  btnZenExit.addEventListener('click', toggleZen);
+
+  $('btn-boss').addEventListener('click', function () {
+    window.parent.postMessage({ type: 'azur:boss-key' }, '*');
+  });
+
+  $('btn-ext-mgr').addEventListener('click', function (ev) {
+    ev.stopPropagation();
+    var wasOpen = !extMgrBox.classList.contains('hidden');
+    closePopovers();
+    if (!wasOpen) {
+      loadExtensions();
+      extMgrBox.classList.remove('hidden');
+    }
+  });
+  $('btn-close-popup').addEventListener('click', function () { extPopupBox.classList.add('hidden'); });
+  $('btn-close-mgr').addEventListener('click', function () { extMgrBox.classList.add('hidden'); });
+  $('btn-close-sub').addEventListener('click', function () { extSubBg.classList.add('hidden'); extSubFrame.src = 'about:blank'; });
+  $('btn-reload-ext').addEventListener('click', function () {
+    loadExtensions().then(function () { showNotice('Reloaded extensions list.'); });
+  });
+  $('btn-open-ext-dir').addEventListener('click', function () {
+    window.parent.postMessage({ type: 'azur:open-extensions-folder' }, '*');
+  });
+  $('btn-add-ext').addEventListener('click', function () {
+    window.parent.postMessage({ type: 'azur:install-extension' }, '*');
+  });
+
+  pageFrame.addEventListener('load', function () {
+    pushStyleToPage();
+  });
+
+  window.addEventListener('message', function (ev) {
+    var d = ev.data || {};
+    if (d.type === 'azur:theme') {
+      document.documentElement.setAttribute('data-ide-theme', d.theme === 'night' ? 'night' : 'classic');
+    } else if (d.type === 'azur:boss-key') {
+      window.parent.postMessage({ type: 'azur:boss-key' }, '*');
+    } else if (d.type === 'miniweb:zen') {
+      toggleZen();
+    } else if (d.type === 'miniweb:nav' && d.url) {
+      recordUrl(d.url);
+      pushStyleToPage();
+    } else if (d.type === 'miniweb:open-ext-subwindow' && d.url) {
+      extSubTitle.textContent = d.title || 'Extension Options';
+      extSubFrame.src = d.url;
+      extSubBg.classList.remove('hidden');
+    } else if (d.type === 'azur:extension-installed') {
+      if (d.ok && d.info && d.info.id) {
+        loadExtensions().then(function () {
+          showNotice('Installed extension: ' + d.info.name);
+          if (pageFrame.src && pageFrame.src !== 'about:blank') pageFrame.contentWindow.location.reload();
+        });
+      } else if (d.error) {
+        showNotice('Install failed: ' + d.error, 4000);
+      }
+    }
+  });
+
+  window.addEventListener('keydown', function (e) {
+    if (e.altKey && !e.ctrlKey && !e.metaKey) {
+      var k = (e.key || '').toLowerCase();
+      if (k === 'q') {
+        e.preventDefault();
+        window.parent.postMessage({ type: 'azur:boss-key' }, '*');
+      } else if (k === 'z') {
+        e.preventDefault();
+        toggleZen();
+      }
+    }
+  });
+
+  // Boot: restore state, load extensions, open last URL
+  fetch(apiUrl('/api/storage/' + encodeURIComponent(pluginId)))
+    .then(function (r) { return r.json(); })
+    .then(function (saved) {
+      if (saved && typeof saved === 'object') {
+        Object.assign(state, saved);
+      }
+    })
+    .catch(function () {})
+    .finally(function () {
+      renderToolbarState();
+      urlInput.value = state.currentUrl || 'https://sangtacviet.com/';
+      loadExtensions();
+      navigate(urlInput.value);
+    });
+})();

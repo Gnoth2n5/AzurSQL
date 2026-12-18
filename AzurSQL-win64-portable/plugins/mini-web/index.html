@@ -1,0 +1,110 @@
+<!doctype html>
+<html lang="en" data-ide-theme="classic">
+<head>
+  <meta charset="utf-8" />
+  <title>SQL Notes</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="mw-root">
+    <!-- Top Stealth Toolbar -->
+    <div id="toolbar" class="mw-toolbar">
+      <button id="btn-back" class="mw-btn" title="Back (Alt+Left)">◀</button>
+      <button id="btn-fwd" class="mw-btn" title="Forward (Alt+Right)">▶</button>
+      <button id="btn-reload" class="mw-btn" title="Reload">↻</button>
+      <button id="btn-prev-ch" class="mw-btn" title="Previous Chapter">‹Ch</button>
+      <button id="btn-next-ch" class="mw-btn" title="Next Chapter">Ch›</button>
+
+      <input id="url-input" class="mw-url" type="text" list="url-history" placeholder="https://sangtacviet.com/" />
+      <datalist id="url-history"></datalist>
+      <button id="btn-go" class="mw-btn mw-primary">Go</button>
+
+      <div class="mw-sep"></div>
+
+      <button id="btn-noimg" class="mw-btn mw-tog" title="Block images/media at network level">No-Img</button>
+      <button id="btn-adblock" class="mw-btn mw-tog" title="Block common ad/tracker hosts & banners">AdBlock</button>
+      <button id="btn-reader" class="mw-btn mw-tog" title="Minimalist text-only Reader CSS">Reader</button>
+
+      <select id="sel-theme" class="mw-sel" title="Reader Theme">
+        <option value="ide">IDE</option>
+        <option value="light">Light</option>
+        <option value="sepia">Sepia</option>
+        <option value="dark">Dark</option>
+        <option value="mono">Mono</option>
+      </select>
+
+      <button id="btn-font-dec" class="mw-btn" title="Smaller text">A-</button>
+      <button id="btn-font-inc" class="mw-btn" title="Larger text">A+</button>
+
+      <label class="mw-slider-wrap" title="Text contrast / opacity (Stealth)">
+        <span>Ink</span>
+        <input id="rng-contrast" type="range" min="0.30" max="1.00" step="0.05" value="1.00" />
+      </label>
+
+      <div class="mw-sep"></div>
+
+      <!-- Installed Extension Action Buttons + Manager -->
+      <div id="ext-strip" class="mw-ext-strip"></div>
+      <button id="btn-ext-mgr" class="mw-btn" title="Manage Unpacked Extensions (Chrome MV2/MV3)">Ext</button>
+
+      <div class="mw-sep"></div>
+
+      <button id="btn-zen" class="mw-btn" title="Zen Mode (Alt+Z)">Zen</button>
+      <button id="btn-boss" class="mw-btn mw-boss" title="Boss Key: Hide tab & return to SQL (Alt+Q)">Hide</button>
+    </div>
+
+    <!-- Zen Mode Exit Pill -->
+    <button id="btn-zen-exit" class="mw-zen-exit hidden" title="Show toolbar (Alt+Z)">☰ Bar</button>
+
+    <!-- Status Notice (non-blocking) -->
+    <div id="status-bar" class="mw-status hidden"></div>
+
+    <!-- Main Proxied Content Frame -->
+    <div class="mw-stage">
+      <iframe id="page-frame" class="mw-frame" src="about:blank"></iframe>
+    </div>
+
+    <!-- Extension Popup Popover -->
+    <div id="ext-popup-box" class="mw-popover hidden">
+      <div class="mw-pop-hdr">
+        <span id="ext-popup-title">Extension</span>
+        <button id="btn-close-popup" class="mw-x">×</button>
+      </div>
+      <iframe id="ext-popup-frame" class="mw-pop-frame" src="about:blank"></iframe>
+    </div>
+
+    <!-- Extension Sub-Window Modal (e.g. Name Manager / Exclude / Cache) -->
+    <div id="ext-sub-backdrop" class="mw-modal-bg hidden">
+      <div class="mw-modal">
+        <div class="mw-pop-hdr">
+          <span id="ext-sub-title">Extension Window</span>
+          <button id="btn-close-sub" class="mw-x">×</button>
+        </div>
+        <iframe id="ext-sub-frame" class="mw-sub-frame" src="about:blank"></iframe>
+      </div>
+    </div>
+
+    <!-- Extensions Manager Popover -->
+    <div id="ext-mgr-box" class="mw-popover mw-mgr-box hidden">
+      <div class="mw-pop-hdr">
+        <span>Extensions (Unpacked Chrome)</span>
+        <button id="btn-close-mgr" class="mw-x">×</button>
+      </div>
+      <div class="mw-mgr-actions">
+        <button id="btn-add-ext" class="mw-btn mw-primary">+ Add Folder...</button>
+        <button id="btn-open-ext-dir" class="mw-btn">Open Folder</button>
+        <button id="btn-reload-ext" class="mw-btn">Reload</button>
+      </div>
+      <div id="ext-list" class="mw-ext-list"></div>
+      <div class="mw-mgr-hint">
+        Drop any unpacked Chrome extension folder (with manifest.json) into <code>plugins/mini-web/extensions/</code> or click <b>+ Add Folder...</b>
+      </div>
+    </div>
+
+    <!-- Hidden Extension Background Workers -->
+    <div id="bg-hosts" class="mw-bg-hosts"></div>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>

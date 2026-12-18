@@ -32,6 +32,7 @@ package-win: winres build-win
 	rm -rf $(PORTABLE_DIR)
 	mkdir -p $(PORTABLE_DIR)
 	cp $(OUT_DIR)/$(APP_NAME) $(PORTABLE_DIR)/$(APP_NAME)
+	if [ -d plugins ]; then cp -r plugins $(PORTABLE_DIR)/plugins; fi
 	printf '%s\n' \
 		'AzurSQL Portable v1.5.0 (Windows x64)' \
 		'=====================================' \

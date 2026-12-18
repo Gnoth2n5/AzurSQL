@@ -18,6 +18,7 @@ import (
 	"azursql/internal/config"
 	"azursql/internal/crypto"
 	"azursql/internal/oracle"
+	"azursql/internal/pluginhost"
 	"azursql/internal/services"
 	"azursql/internal/storage"
 
@@ -159,6 +160,8 @@ func main() {
 	programAPI := app.NewProgramAPI(paths, repo, drv, programSvc, metadataSvc)
 	testAPI := app.NewTestAPI(testSvc, planSvc)
 	toolsAPI := app.NewToolsAPI(searchSvc, monitorSvc, toolsRepo)
+	pluginMgr := pluginhost.NewManager(paths.PluginsDir, paths.DataDir)
+	pluginAPI := app.NewPluginAPI(pluginMgr)
 
 	if err := wails.Run(&options.App{
 		Title:            "AzurSQL",
@@ -192,6 +195,7 @@ func main() {
 			programAPI.SetContext(ctx)
 			testAPI.SetContext(ctx)
 			toolsAPI.SetContext(ctx)
+			pluginAPI.SetContext(ctx)
 			sessMgr.Start()
 
 			runtime.OnFileDrop(ctx, func(x, y int, dropped []string) {
@@ -243,6 +247,7 @@ func main() {
 				searchSvc.CancelTab(s.TabID)
 			}
 			sessMgr.Stop()
+			pluginMgr.Close()
 			_ = db.Close()
 			applog.Close()
 		},
@@ -253,6 +258,7 @@ func main() {
 			programAPI,
 			testAPI,
 			toolsAPI,
+			pluginAPI,
 		},
 	}); err != nil {
 		log.Fatalf("wails run error: %v", err)

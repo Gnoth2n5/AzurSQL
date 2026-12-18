@@ -25,6 +25,7 @@ import TestWindow from './components/windows/TestWindow.vue'
 import PlanWindow from './components/windows/PlanWindow.vue'
 import QuickSearchWindow from './components/windows/QuickSearchWindow.vue'
 import SessionMonitorWindow from './components/windows/SessionMonitorWindow.vue'
+import PluginTabWindow from './components/windows/PluginTabWindow.vue'
 import HistoryRecallModal from './components/windows/HistoryRecallModal.vue'
 import WorkspaceModal from './components/windows/WorkspaceModal.vue'
 import CompileInvalidModal from './components/windows/CompileInvalidModal.vue'
@@ -44,6 +45,7 @@ const sidebarCollapsed = ref(false)
 const dragOverActive = ref(false)
 const connMenuOpen = ref(false)
 const winMenuOpen = ref(false)
+const visibleTabs = computed(() => store.tabs.filter((t) => !t.hidden))
 
 function onResizeSidebar(e: MouseEvent) {
   e.preventDefault()
@@ -286,12 +288,25 @@ function onKeyDown(e: KeyboardEvent) {
   } else if (matchesShortcut(e, kb.toggleSidebar)) {
     e.preventDefault()
     sidebarCollapsed.value = !sidebarCollapsed.value
+  } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'q') {
+    if (store.togglePluginBossKey()) {
+      e.preventDefault()
+      e.stopPropagation()
+    }
+  } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'w') {
+    const mini = store.plugins.find((p) => p.id === 'mini-web') ?? store.plugins[0]
+    if (mini) {
+      e.preventDefault()
+      e.stopPropagation()
+      void store.openPluginTab(mini.id)
+    }
   } else if (e.ctrlKey && e.key === 'Tab') {
     e.preventDefault()
-    const idx = store.tabs.findIndex((t) => t.tabId === store.activeTabId)
-    if (idx >= 0 && store.tabs.length > 1) {
-      const nextIdx = (idx + (e.shiftKey ? store.tabs.length - 1 : 1)) % store.tabs.length
-      store.activeTabId = store.tabs[nextIdx].tabId
+    const vis = visibleTabs.value
+    const idx = vis.findIndex((t) => t.tabId === store.activeTabId)
+    if (idx >= 0 && vis.length > 1) {
+      const nextIdx = (idx + (e.shiftKey ? vis.length - 1 : 1)) % vis.length
+      store.activeTabId = vis[nextIdx].tabId
     }
   }
 }
@@ -347,7 +362,11 @@ watch(
 
 watch(
   () => store.activeTabId,
-  () => {
+  (id) => {
+    const t = store.tabs.find((x) => x.tabId === id)
+    if (t && t.kind !== 'plugin') {
+      store.lastNonPluginTabId = id
+    }
     tools.saveRecoveryNow()
   }
 )
@@ -512,7 +531,7 @@ const activeGridRowCount = computed(() => {
         <div class="tab-strip-wrap">
           <div class="tab-strip">
             <div
-              v-for="tab in store.tabs"
+              v-for="tab in visibleTabs"
               :key="tab.tabId"
               class="tab-item"
               :class="[
@@ -573,12 +592,12 @@ const activeGridRowCount = computed(() => {
                 title="Open Windows List"
                 @click="winMenuOpen = !winMenuOpen; connMenuOpen = false"
               >
-                <span>{{ store.tabs.length }}</span> ▾
+                <span>{{ visibleTabs.length }}</span> ▾
               </button>
               <div v-if="winMenuOpen" class="strip-drop">
-                <div class="sd-hdr-static">Open Windows ({{ store.tabs.length }})</div>
+                <div class="sd-hdr-static">Open Windows ({{ visibleTabs.length }})</div>
                 <div
-                  v-for="t in store.tabs"
+                  v-for="t in visibleTabs"
                   :key="t.tabId"
                   class="sd-item"
                   :class="{ active: t.tabId === store.activeTabId }"
@@ -645,6 +664,11 @@ const activeGridRowCount = computed(() => {
             />
             <SessionMonitorWindow
               v-else-if="tab.kind === 'monitor'"
+              v-show="tab.tabId === store.activeTabId"
+              :tab-id="tab.tabId"
+            />
+            <PluginTabWindow
+              v-else-if="tab.kind === 'plugin'"
               v-show="tab.tabId === store.activeTabId"
               :tab-id="tab.tabId"
             />

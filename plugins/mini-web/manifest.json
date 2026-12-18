@@ -1,0 +1,12 @@
+{
+  "id": "mini-web",
+  "name": "Mini Web Reader",
+  "tabTitle": "SQL Notes",
+  "version": "2.0.0",
+  "description": "Stealth text-focused web reader with ad-block and Chrome extension loader",
+  "entry": "index.html",
+  "icon": "globe",
+  "shortcut": "Alt+W",
+  "bossKey": "Alt+Q",
+  "permissions": ["web-proxy", "extensions", "storage"]
+}

@@ -7,10 +7,11 @@ import (
 
 // Paths holds resolved portable directories relative to the executable.
 type Paths struct {
-	ExeDir  string
-	DataDir string
-	DBPath  string
-	LogDir  string
+	ExeDir     string
+	DataDir    string
+	DBPath     string
+	LogDir     string
+	PluginsDir string
 }
 
 // ResolvePaths locates <exeDir>/data (or uses overrideDataDir when provided)
@@ -38,9 +39,10 @@ func ResolvePaths(overrideDataDir string) (Paths, error) {
 	}
 
 	return Paths{
-		ExeDir:  exeDir,
-		DataDir: absData,
-		DBPath:  filepath.Join(absData, "azursql.db"),
-		LogDir:  logDir,
+		ExeDir:     exeDir,
+		DataDir:    absData,
+		DBPath:     filepath.Join(absData, "azursql.db"),
+		LogDir:     logDir,
+		PluginsDir: filepath.Join(exeDir, "plugins"),
 	}, nil
 }

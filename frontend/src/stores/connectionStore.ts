@@ -7,6 +7,7 @@ import {
   type AppSettings,
   type ConnectionProfile,
   type Folder,
+  type PluginManifest,
   type TabSessionInfo,
   type TNSDiscovery,
   type TNSEntry
@@ -19,8 +20,11 @@ import { setCodeAssistantPrefs } from '../components/editor/codeAssistant'
 export interface WorkspaceTab {
   tabId: string
   title: string
-  kind: 'sql' | 'program' | 'table' | 'diff' | 'test' | 'plan' | 'search' | 'monitor' | 'welcome'
+  kind: 'sql' | 'program' | 'table' | 'diff' | 'test' | 'plan' | 'search' | 'monitor' | 'plugin' | 'welcome'
   session: TabSessionInfo | null
+  pluginId?: string
+  pluginUrl?: string
+  hidden?: boolean
 }
 
 export interface UncommittedTxState {
@@ -131,6 +135,9 @@ export const useConnectionStore = defineStore('connection', () => {
   const targetTabForConnect = ref<string>('sql-1')
   const lastBannerError = ref<string>('')
   const uncommittedTxMap = reactive<Record<string, UncommittedTxState>>({})
+  const plugins = ref<PluginManifest[]>([])
+  const pluginsHidden = ref(false)
+  const lastNonPluginTabId = ref<string>('sql-1')
 
   const activeTab = computed(() => tabs.value.find((t) => t.tabId === activeTabId.value) ?? null)
 
@@ -206,12 +213,13 @@ export const useConnectionStore = defineStore('connection', () => {
       return
     }
     try {
-      const [info, st, flds, conns, tns] = await Promise.all([
+      const [info, st, flds, conns, tns, plgs] = await Promise.all([
         azurApi.getAppInfo(),
         azurApi.getSettings(),
         azurApi.listFolders(),
         azurApi.listConnections(),
-        azurApi.discoverTNS('')
+        azurApi.discoverTNS(''),
+        azurApi.listPlugins().catch(() => [])
       ])
       appInfo.value = info
       settings.value = st
@@ -220,6 +228,7 @@ export const useConnectionStore = defineStore('connection', () => {
       connections.value = conns
       tnsDiscovery.value = tns
       tnsEntries.value = tns.entries
+      plugins.value = plgs
 
       azurApi.onEvent('session:state', (payload) => {
         const s = payload as TabSessionInfo
@@ -379,6 +388,70 @@ export const useConnectionStore = defineStore('connection', () => {
     tabs.value.push(tab)
     activeTabId.value = id
     return tab
+  }
+
+  async function refreshPlugins(notify = false) {
+    if (!isWailsRuntime()) return
+    try {
+      plugins.value = await azurApi.listPlugins()
+      if (notify) {
+        toast.info(`Loaded ${plugins.value.length} plug-in(s).`)
+      }
+    } catch (e) {
+      toast.error('Load plug-ins failed: ' + (e instanceof Error ? e.message : String(e)))
+    }
+  }
+
+  async function openPluginTab(pluginId: string) {
+    const existing = tabs.value.find((t) => t.kind === 'plugin' && t.pluginId === pluginId)
+    if (existing) {
+      existing.hidden = false
+      pluginsHidden.value = false
+      activeTabId.value = existing.tabId
+      return existing
+    }
+    try {
+      const launch = await azurApi.getPluginURL(pluginId)
+      tabCounter++
+      const id = `plug-${tabCounter}`
+      const tab: WorkspaceTab = {
+        tabId: id,
+        title: launch.manifest.tabTitle || launch.manifest.name,
+        kind: 'plugin',
+        session: null,
+        pluginId: launch.manifest.id,
+        pluginUrl: launch.url,
+        hidden: false
+      }
+      tabs.value.push(tab)
+      pluginsHidden.value = false
+      activeTabId.value = id
+      return tab
+    } catch (e) {
+      toast.error('Open plug-in failed: ' + (e instanceof Error ? e.message : String(e)))
+      return null
+    }
+  }
+
+  function togglePluginBossKey(): boolean {
+    const pluginTabs = tabs.value.filter((t) => t.kind === 'plugin')
+    if (pluginTabs.length === 0) return false
+    const anyVisible = pluginTabs.some((t) => !t.hidden)
+    if (anyVisible) {
+      for (const t of pluginTabs) t.hidden = true
+      pluginsHidden.value = true
+      const fallback =
+        tabs.value.find((t) => t.tabId === lastNonPluginTabId.value && !t.hidden) ??
+        tabs.value.find((t) => t.kind !== 'plugin' && !t.hidden)
+      if (fallback) {
+        activeTabId.value = fallback.tabId
+      }
+    } else {
+      for (const t of pluginTabs) t.hidden = false
+      pluginsHidden.value = false
+      activeTabId.value = pluginTabs[0].tabId
+    }
+    return true
   }
 
   async function closeTab(tabId: string) {
@@ -646,6 +719,9 @@ export const useConnectionStore = defineStore('connection', () => {
     tabs,
     activeTabId,
     activeTab,
+    plugins,
+    pluginsHidden,
+    lastNonPluginTabId,
     logonOpen,
     editingProfile,
     targetTabForConnect,
@@ -682,6 +758,9 @@ export const useConnectionStore = defineStore('connection', () => {
     updateTabSession,
     getUncommittedTx,
     recordUncommittedEdits,
-    clearUncommittedTx
+    clearUncommittedTx,
+    refreshPlugins,
+    openPluginTab,
+    togglePluginBossKey
   }
 })
