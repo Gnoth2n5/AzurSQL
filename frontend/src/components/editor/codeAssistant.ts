@@ -39,27 +39,129 @@ export function setCodeAssistantContext(tabId: string, profileKey: string, conne
 const SQL_CLAUSE_STOPWORDS = new Set([
   'WHERE', 'SET', 'ON', 'USING', 'JOIN', 'LEFT', 'RIGHT', 'INNER', 'OUTER', 'FULL', 'CROSS',
   'ORDER', 'GROUP', 'HAVING', 'VALUES', 'UNION', 'INTERSECT', 'MINUS', 'START', 'CONNECT',
-  'SELECT', 'FROM', 'UPDATE', 'INTO', 'AS'
+  'SELECT', 'FROM', 'UPDATE', 'INTO', 'AS', 'AND', 'OR', 'FOR', 'FETCH', 'OFFSET', 'WITH',
+  'WHEN', 'THEN', 'RETURN', 'RETURNING', 'BULK'
 ])
 
-function extractAliasTableMap(sqlText: string): Record<string, { owner: string; table: string }> {
+function maskCommentsAndStrings(sql: string): string {
+  const out: string[] = new Array(sql.length)
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i]
+    const next = i + 1 < sql.length ? sql[i + 1] : ''
+    // Single-quoted string literal (handles '' escapes)
+    if (ch === "'") {
+      out[i++] = ' '
+      while (i < sql.length) {
+        const c = sql[i]
+        out[i] = c === '\n' ? '\n' : ' '
+        i++
+        if (c === "'") {
+          if (i < sql.length && sql[i] === "'") {
+            out[i++] = ' '
+          } else {
+            break
+          }
+        }
+      }
+      continue
+    }
+    // Line comment -- ...
+    if (ch === '-' && next === '-') {
+      while (i < sql.length && sql[i] !== '\n') {
+        out[i++] = ' '
+      }
+      continue
+    }
+    // Block comment /* ... */
+    if (ch === '/' && next === '*') {
+      out[i++] = ' '
+      out[i++] = ' '
+      while (i < sql.length) {
+        const c = sql[i]
+        const n = i + 1 < sql.length ? sql[i + 1] : ''
+        out[i] = c === '\n' ? '\n' : ' '
+        i++
+        if (c === '*' && n === '/') {
+          out[i++] = ' '
+          break
+        }
+      }
+      continue
+    }
+    out[i++] = ch
+  }
+  return out.join('')
+}
+
+function extractCurrentStatement(fullText: string, cursorOffset: number): { text: string; cursorInStmt: number } {
+  const masked = maskCommentsAndStrings(fullText)
+  let stmtStart = 0
+  for (let i = 0; i < masked.length; i++) {
+    if (masked[i] === ';') {
+      if (cursorOffset <= i) {
+        return {
+          text: fullText.slice(stmtStart, i),
+          cursorInStmt: Math.max(0, cursorOffset - stmtStart)
+        }
+      }
+      stmtStart = i + 1
+    }
+  }
+  return {
+    text: fullText.slice(stmtStart),
+    cursorInStmt: Math.max(0, cursorOffset - stmtStart)
+  }
+}
+
+function extractAliasTableMap(stmtText: string, cursorInStmt: number): Record<string, { owner: string; table: string }> {
   const map: Record<string, { owner: string; table: string }> = {}
-  const re =
-    /\b(?:FROM|JOIN|UPDATE|INTO)\s+([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?)(?:\s+(?:AS\s+)?([a-zA-Z0-9_$#"]+))?/gi
-  let m: RegExpExecArray | null
-  while ((m = re.exec(sqlText)) !== null) {
-    const rawTarget = m[1].replace(/"/g, '').toUpperCase()
+  const definedBeforeCursor = new Set<string>()
+  const masked = maskCommentsAndStrings(stmtText)
+
+  const recordBinding = (rawTargetStr: string, rawAliasStr: string | undefined, matchOffset: number) => {
+    const rawTarget = rawTargetStr.replace(/"/g, '').toUpperCase()
     const parts = rawTarget.split('.')
     const owner = parts.length === 2 ? parts[0] : ''
     const table = parts.length === 2 ? parts[1] : parts[0]
-    if (!table || SQL_CLAUSE_STOPWORDS.has(table)) continue
+    if (!table || SQL_CLAUSE_STOPWORDS.has(table)) return
 
-    map[table] = { owner, table }
-    if (m[2]) {
-      const alias = m[2].replace(/"/g, '').toUpperCase()
-      if (alias && !SQL_CLAUSE_STOPWORDS.has(alias)) {
-        map[alias] = { owner, table }
+    const assign = (key: string) => {
+      if (!key) return
+      if (matchOffset <= cursorInStmt) {
+        map[key] = { owner, table }
+        definedBeforeCursor.add(key)
+      } else if (!definedBeforeCursor.has(key) && !map[key]) {
+        map[key] = { owner, table }
       }
+    }
+
+    assign(table)
+    if (rawAliasStr) {
+      const alias = rawAliasStr.replace(/"/g, '').toUpperCase()
+      if (alias && !SQL_CLAUSE_STOPWORDS.has(alias)) {
+        assign(alias)
+      }
+    }
+  }
+
+  const clauseRe =
+    /\b(FROM|JOIN|UPDATE|INTO)\s+([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?)(?:\s+(?:AS\s+)?([a-zA-Z0-9_$#"]+))?/gi
+  const commaRe =
+    /^\s*,\s*([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?)(?:\s+(?:AS\s+)?([a-zA-Z0-9_$#"]+))?/i
+
+  let m: RegExpExecArray | null
+  while ((m = clauseRe.exec(masked)) !== null) {
+    recordBinding(m[2], m[3], m.index)
+    if (m[1].toUpperCase() === 'FROM') {
+      let pos = clauseRe.lastIndex
+      while (pos < masked.length) {
+        const cm = commaRe.exec(masked.slice(pos))
+        if (!cm) break
+        recordBinding(cm[1], cm[2], pos)
+        pos += cm[0].length
+      }
+      clauseRe.lastIndex = pos
     }
   }
   return map
@@ -144,7 +246,9 @@ export function ensureCodeAssistantRegistered() {
         const part1 = (dotMatch[1] || '').replace(/"/g, '').toUpperCase()
         const part2 = dotMatch[2].replace(/"/g, '').toUpperCase()
         const fullText = model.getValue()
-        const aliases = extractAliasTableMap(fullText)
+        const cursorOffset = model.getOffsetAt(position)
+        const { text: stmtText, cursorInStmt } = extractCurrentStatement(fullText, cursorOffset)
+        const aliases = extractAliasTableMap(stmtText, cursorInStmt)
 
         // In FROM/JOIN/UPDATE/INTO <schema>.<prefix>, prioritize schema object lookup directly.
         if (afterTableCtx && !part1 && !aliases[part2]) {
