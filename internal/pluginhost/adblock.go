@@ -85,3 +85,12 @@ func isMediaURLOrType(urlPath, contentType string) bool {
 	ext := strings.ToLower(path.Ext(strings.Split(urlPath, "?")[0]))
 	return mediaExtensions[ext]
 }
+
+func isCSSURLOrType(urlPath, contentType string) bool {
+	ct := strings.ToLower(strings.TrimSpace(contentType))
+	if strings.Contains(ct, "text/css") {
+		return true
+	}
+	ext := strings.ToLower(path.Ext(strings.Split(urlPath, "?")[0]))
+	return ext == ".css"
+}

@@ -301,3 +301,74 @@ func TestPluginLogAndErrorHTML(t *testing.T) {
 		t.Fatalf("expected styled error page with miniweb:error postMessage, got:\n%s", string(errHTML))
 	}
 }
+
+func TestProxyNoCSSOption(t *testing.T) {
+	if !isCSSURLOrType("/a/main.css?v=2", "") {
+		t.Fatal("expected .css path to match isCSSURLOrType")
+	}
+	if !isCSSURLOrType("/style", "text/css; charset=utf-8") {
+		t.Fatal("expected text/css MIME to match isCSSURLOrType")
+	}
+	if isCSSURLOrType("/app.js", "application/javascript") {
+		t.Fatal("did not expect application/javascript to match isCSSURLOrType")
+	}
+
+	hits := 0
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		hits++
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		_, _ = io.WriteString(w, "body{color:red}")
+	}))
+	defer upstream.Close()
+
+	mgr := NewManager(t.TempDir(), t.TempDir())
+	defer mgr.Close()
+	base, err := mgr.EnsureStarted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(upstream.URL)
+	cssProxyURL := base + "/p/mini-web/http/" + u.Host + "/site.css"
+
+	putOpts := func(noCSS bool) {
+		payload := `{"noImg":false,"noCSS":false,"adBlock":true}`
+		if noCSS {
+			payload = `{"noImg":false,"noCSS":true,"adBlock":true}`
+		}
+		req, _ := http.NewRequest(http.MethodPut, base+"/api/proxy-opts/mini-web?token="+mgr.token, bytes.NewBufferString(payload))
+		req.Header.Set("Content-Type", "application/json")
+		resp, reqErr := http.DefaultClient.Do(req)
+		if reqErr != nil || resp.StatusCode != http.StatusOK {
+			t.Fatalf("PUT proxy-opts failed: err=%v resp=%+v", reqErr, resp)
+		}
+		resp.Body.Close()
+	}
+
+	putOpts(true)
+	resp, err := http.Get(cssProxyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(resp.Header.Get("Content-Type"), "text/css") || len(body) != 0 {
+		t.Fatalf("expected empty 200 text/css when noCSS=true, got status=%d ct=%q body=%q", resp.StatusCode, resp.Header.Get("Content-Type"), string(body))
+	}
+	if hits != 0 {
+		t.Fatalf("expected 0 upstream hits when noCSS=true, got %d", hits)
+	}
+
+	putOpts(false)
+	resp2, err := http.Get(cssProxyURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body2, _ := io.ReadAll(resp2.Body)
+	resp2.Body.Close()
+	if resp2.StatusCode != http.StatusOK || !strings.Contains(string(body2), "body{color:red}") {
+		t.Fatalf("expected original CSS when noCSS=false, got status=%d body=%q", resp2.StatusCode, string(body2))
+	}
+	if hits != 1 {
+		t.Fatalf("expected 1 upstream hit when noCSS=false, got %d", hits)
+	}
+}

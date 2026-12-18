@@ -32,6 +32,7 @@ var (
 
 type ProxyOptions struct {
 	NoImg   bool `json:"noImg"`
+	NoCSS   bool `json:"noCSS"`
 	AdBlock bool `json:"adBlock"`
 }
 
@@ -225,6 +226,11 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
+	if opts.NoCSS && isCSSURLOrType(targetURL.Path, "") {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
+		return
+	}
 
 	var reqBody io.Reader
 	if r.Body != nil && (r.Method == http.MethodPost || r.Method == http.MethodPut || r.Method == http.MethodPatch) {
@@ -271,6 +277,11 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 	ct := resp.Header.Get("Content-Type")
 	if opts.NoImg && isMediaURLOrType(targetURL.Path, ct) {
 		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if opts.NoCSS && isCSSURLOrType(targetURL.Path, ct) {
+		w.Header().Set("Content-Type", "text/css; charset=utf-8")
+		w.WriteHeader(http.StatusOK)
 		return
 	}
 

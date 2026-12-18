@@ -8,6 +8,7 @@
     currentUrl: '',
     history: [],
     noImg: false,
+    noCSS: false,
     adBlock: true,
     readerCss: false,
     theme: 'ide',
@@ -30,6 +31,7 @@
   var urlHistoryList = $('url-history');
   var pageFrame = $('page-frame');
   var btnNoImg = $('btn-noimg');
+  var btnNoCSS = $('btn-nocss');
   var btnAdBlock = $('btn-adblock');
   var btnReader = $('btn-reader');
   var selTheme = $('sel-theme');
@@ -110,7 +112,7 @@
     return fetch(apiUrl('/api/proxy-opts/' + encodeURIComponent(pluginId)), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ noImg: !!state.noImg, adBlock: !!state.adBlock })
+      body: JSON.stringify({ noImg: !!state.noImg, noCSS: !!state.noCSS, adBlock: !!state.adBlock })
     }).catch(function (err) {
       pluginLog('WARN', 'syncProxyOpts failed', err && err.message);
     });
@@ -121,6 +123,7 @@
       pageFrame.contentWindow.postMessage({
         type: 'miniweb:style',
         noImg: !!state.noImg,
+        noCSS: !!state.noCSS,
         adblock: !!state.adBlock,
         readerCss: !!state.readerCss,
         theme: state.theme,
@@ -154,6 +157,7 @@
 
   function renderToolbarState() {
     btnNoImg.classList.toggle('active', !!state.noImg);
+    btnNoCSS.classList.toggle('active', !!state.noCSS);
     btnAdBlock.classList.toggle('active', !!state.adBlock);
     btnReader.classList.toggle('active', !!state.readerCss);
     selTheme.value = state.theme || 'ide';
@@ -322,6 +326,25 @@
     renderToolbarState();
     saveState();
     syncProxyOpts().then(pushStyleToPage);
+  });
+  btnNoCSS.addEventListener('click', function () {
+    state.noCSS = !state.noCSS;
+    renderToolbarState();
+    saveState();
+    pluginLog('INFO', 'Toggle No-CSS', String(state.noCSS));
+    syncProxyOpts().then(function () {
+      if (!state.noCSS && state.currentUrl && pageFrame.src && pageFrame.src !== 'about:blank') {
+        setLoading(true);
+        try {
+          pageFrame.contentWindow.location.reload();
+        } catch (e) {
+          setLoading(false);
+          pushStyleToPage();
+        }
+      } else {
+        pushStyleToPage();
+      }
+    });
   });
   btnAdBlock.addEventListener('click', function () {
     state.adBlock = !state.adBlock;
