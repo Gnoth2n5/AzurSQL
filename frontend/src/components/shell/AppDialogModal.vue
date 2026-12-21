@@ -111,7 +111,7 @@ onUnmounted(() => {
 .dlg-backdrop {
   position: fixed;
   inset: 0;
-  z-index: 400;
+  z-index: var(--z-dialog);
   background: rgba(15, 23, 25, 0.48);
   display: flex;
   align-items: center;

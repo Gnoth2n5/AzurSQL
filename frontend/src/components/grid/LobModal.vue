@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { onMounted, onUnmounted, ref, watch } from 'vue'
 import type { CellValue } from '../../api/azursql'
 
 const props = defineProps<{
@@ -59,6 +59,17 @@ function copyText() {
   navigator.clipboard?.writeText(textVal.value)
 }
 
+function onLobKeyDown(e: KeyboardEvent) {
+  if (props.open && e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    emit('close')
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onLobKeyDown, true))
+onUnmounted(() => window.removeEventListener('keydown', onLobKeyDown, true))
+
 function downloadBlob() {
   if (!props.cell?.rawBase64) return
   const bin = atob(props.cell.rawBase64)
@@ -76,7 +87,7 @@ function downloadBlob() {
 
 <template>
   <div v-if="open" class="lob-backdrop" @mousedown.self="emit('close')">
-    <div v-draggable-modal class="lob-box">
+    <div v-draggable-modal class="lob-box" role="dialog" aria-modal="true" aria-label="LOB Viewer">
       <div class="lob-hdr">
         <span>LOB Viewer — {{ columnName }} <span v-if="cell?.byteLen">({{ cell.byteLen }} bytes)</span></span>
         <button @click="emit('close')">×</button>
@@ -122,7 +133,7 @@ function downloadBlob() {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 60;
+  z-index: var(--z-modal);
 }
 .lob-box {
   width: 620px;

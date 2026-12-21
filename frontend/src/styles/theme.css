@@ -31,6 +31,14 @@
   --env-prd-fg: #C93B3B;
   --env-prd-bg: #FDECEC;
 
+  /* Layering Scale */
+  --z-dropdown: 120;
+  --z-context: 200;
+  --z-modal: 300;
+  --z-toast: 350;
+  --z-dialog: 400;
+  --z-drag: 420;
+
   --editor-font: Consolas, "Cascadia Mono", "Courier New", monospace;
   --editor-font-size: 12px;
   --grid-font-size: 12px;
@@ -109,7 +117,7 @@ input,
 select {
   font-family: "Segoe UI", Tahoma, Arial, sans-serif;
   font-size: 11px;
-  border-radius: 3px;
+  border-radius: 2px;
   border: 1px solid var(--border-color);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -163,8 +171,22 @@ select {
 
 input:focus,
 select:focus {
-  outline: none;
   border-color: var(--accent);
+}
+
+button:focus:not(:focus-visible),
+input:focus:not(:focus-visible),
+select:focus:not(:focus-visible),
+textarea:focus:not(:focus-visible) {
+  outline: none;
+}
+
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
 }
 
 .env-badge {

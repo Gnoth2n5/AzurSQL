@@ -548,7 +548,6 @@ export const useConnectionStore = defineStore('connection', () => {
       toast.success(`Connected to ${info.username}@${info.database}`)
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
-      lastBannerError.value = msg
       toast.error('Connection failed: ' + msg)
     }
   }

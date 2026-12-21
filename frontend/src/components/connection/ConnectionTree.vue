@@ -140,8 +140,8 @@ async function handleConnectProfile(p: ConnectionProfile, inNewTab = false) {
   }
   try {
     await store.connectWithProfile(p, '', targetTab)
-  } catch (e) {
-    store.lastBannerError = e instanceof Error ? e.message : String(e)
+  } catch {
+    // connectWithProfile already notifies via toast
   }
 }
 
@@ -885,7 +885,7 @@ onUnmounted(() => {
 }
 .drag-ghost {
   position: fixed;
-  z-index: 420;
+  z-index: var(--z-drag);
   pointer-events: none;
   padding: 3px 8px;
   background: var(--sb-bg);
@@ -904,7 +904,7 @@ onUnmounted(() => {
 }
 .sb-ctx {
   position: fixed;
-  z-index: 320;
+  z-index: var(--z-context);
   min-width: 185px;
   background: var(--bg-surface);
   color: var(--text-primary);

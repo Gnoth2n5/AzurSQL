@@ -146,7 +146,7 @@ async function handleConnect() {
 
 <template>
   <div v-if="store.logonOpen" class="modal-backdrop" @mousedown.self="store.logonOpen = false">
-    <div v-draggable-modal class="modal-box">
+    <div v-draggable-modal class="modal-box" role="dialog" aria-modal="true" aria-label="Oracle Logon">
       <div class="modal-hdr">
         <span class="hdr-title"><img :src="appIcon" alt="" class="hdr-icon" />{{ form.id ? 'Edit & Connect Oracle Session' : 'Oracle Logon (AzurSQL)' }}</span>
         <button @click="store.logonOpen = false">×</button>
@@ -294,7 +294,7 @@ async function handleConnect() {
   display: flex;
   align-items: center;
   justify-content: center;
-  z-index: 50;
+  z-index: var(--z-modal);
 }
 .modal-box {
   width: 440px;
@@ -354,7 +354,7 @@ async function handleConnect() {
   margin: 8px 0;
 }
 .tns-preview {
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--text-muted);
   background: var(--bg-subtle);
   padding: 3px 6px;
@@ -413,7 +413,7 @@ async function handleConnect() {
   font-size: 10px;
 }
 .tns-src {
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--text-muted);
   overflow: hidden;
   text-overflow: ellipsis;

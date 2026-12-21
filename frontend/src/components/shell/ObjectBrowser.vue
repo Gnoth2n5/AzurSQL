@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { azurApi, type BrowserFilter, type ObjectItem, type PackageMemberHint } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { OBJECT_GROUPS, useBrowserStore } from '../../stores/browserStore'
@@ -30,6 +30,7 @@ const selectedKey = ref('')
 const favExpanded = ref(false)
 const presetOpen = ref(false)
 const presetWrapRef = ref<HTMLElement | null>(null)
+const busyAction = ref(false)
 let filterDebounce: number | null = null
 
 const ctxMenu = ref<{ open: boolean; x: number; y: number; item: ObjectItem | null }>({
@@ -130,7 +131,26 @@ function closeMenus() {
   window.removeEventListener('click', closeMenus)
 }
 
+function onObKeyDown(e: KeyboardEvent) {
+  if (e.key !== 'Escape') return
+  if (pkgMemberModal.value.open) {
+    pkgMemberModal.value.open = false
+    e.preventDefault()
+    e.stopPropagation()
+  } else if (presetOpen.value) {
+    presetOpen.value = false
+    window.removeEventListener('mousedown', onDocMouseDown)
+    e.preventDefault()
+  } else if (ctxMenu.value.open) {
+    closeMenus()
+    e.preventDefault()
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onObKeyDown, true))
+
 onUnmounted(() => {
+  window.removeEventListener('keydown', onObKeyDown, true)
   if (filterDebounce !== null) {
     window.clearTimeout(filterDebounce)
   }
@@ -219,21 +239,29 @@ function ctxDescribe(item: ObjectItem) {
 }
 
 async function ctxViewDDL(item: ObjectItem) {
+  if (busyAction.value) return
+  busyAction.value = true
   try {
     const ddl = await azurApi.getObjectDDL(tabId.value, item.owner, item.objectType, item.objectName)
     workspace.openSqlInNewTab(`DDL: ${item.objectName}`, ddl + '\n', false)
   } catch (e) {
     toast.error('Load DDL failed: ' + (e instanceof Error ? e.message : String(e)))
+  } finally {
+    busyAction.value = false
   }
 }
 
 async function ctxRecompile(item: ObjectItem) {
+  if (busyAction.value) return
+  busyAction.value = true
   try {
     const msg = await azurApi.recompileObject(tabId.value, item.owner, item.objectType, item.objectName)
     toast.success(msg || `Recompiled ${qualified(item)}.`)
     await browser.reloadExpandedGroups(tabId.value)
   } catch (e) {
     toast.error('Recompile failed: ' + (e instanceof Error ? e.message : String(e)))
+  } finally {
+    busyAction.value = false
   }
 }
 
@@ -284,13 +312,15 @@ function isTestableObject(objType: string) {
 }
 
 async function ctxTestObject(item: ObjectItem) {
-  const up = item.objectType.toUpperCase()
-  if (up === 'PROCEDURE' || up === 'FUNCTION') {
-    await testStore.openTestForObject(item.owner, '', item.objectName)
-    return
-  }
-  const pk = prog.profileKeyForTab(tabId.value)
+  if (busyAction.value) return
+  busyAction.value = true
   try {
+    const up = item.objectType.toUpperCase()
+    if (up === 'PROCEDURE' || up === 'FUNCTION') {
+      await testStore.openTestForObject(item.owner, '', item.objectName)
+      return
+    }
+    const pk = prog.profileKeyForTab(tabId.value)
     const members = await azurApi.getPackageMembers(tabId.value, pk, item.owner, item.objectName)
     if (members.length === 1) {
       await testStore.openTestForObject(item.owner, item.objectName, members[0].memberName)
@@ -306,6 +336,8 @@ async function ctxTestObject(item: ObjectItem) {
     }
   } catch (e) {
     toast.error('Load package members failed: ' + (e instanceof Error ? e.message : String(e)))
+  } finally {
+    busyAction.value = false
   }
 }
 
@@ -712,7 +744,7 @@ async function ctxDrop(item: ObjectItem) {
 
     <!-- Package Member Picker Modal for Test Window -->
     <div v-if="pkgMemberModal.open" class="pkg-modal-bg" @mousedown.self="pkgMemberModal.open = false">
-      <div v-draggable-modal class="pkg-modal">
+      <div v-draggable-modal class="pkg-modal" role="dialog" aria-modal="true" aria-label="Select Package Member">
         <div class="pkg-modal-hdr">
           <span>Select {{ pkgMemberModal.pkgName }} Member to Test</span>
           <button @click="pkgMemberModal.open = false">×</button>
@@ -798,7 +830,7 @@ async function ctxDrop(item: ObjectItem) {
   position: absolute;
   top: 22px;
   right: 0;
-  z-index: 90;
+  z-index: var(--z-dropdown);
   min-width: 175px;
   max-width: 240px;
   background: var(--bg-surface);
@@ -895,7 +927,7 @@ async function ctxDrop(item: ObjectItem) {
   justify-content: space-between;
   gap: 4px;
   padding: 3px 6px;
-  font-size: 10px;
+  font-size: 11px;
   background: rgba(201, 59, 59, 0.2);
   border-bottom: 1px solid var(--sb-border);
   color: #FFAAAA;
@@ -944,7 +976,7 @@ async function ctxDrop(item: ObjectItem) {
   white-space: nowrap;
 }
 .grp-cnt {
-  font-size: 10px;
+  font-size: 10.5px;
   font-weight: 400;
   color: var(--sb-muted);
   margin-left: 2px;
@@ -1091,7 +1123,7 @@ async function ctxDrop(item: ObjectItem) {
   text-overflow: ellipsis;
 }
 .leaf-type {
-  font-size: 9.5px;
+  font-size: 10.5px;
   color: var(--sb-muted);
   flex-shrink: 0;
   max-width: 96px;
@@ -1111,7 +1143,7 @@ async function ctxDrop(item: ObjectItem) {
 }
 .ctx-menu {
   position: fixed;
-  z-index: 80;
+  z-index: var(--z-context);
   background: var(--bg-surface);
   color: var(--text-primary);
   border: 1px solid var(--border-color);
@@ -1138,7 +1170,7 @@ async function ctxDrop(item: ObjectItem) {
 .pkg-modal-bg {
   position: fixed;
   inset: 0;
-  z-index: 95;
+  z-index: var(--z-modal);
   background: rgba(0, 0, 0, 0.42);
   display: flex;
   align-items: center;

@@ -25,8 +25,8 @@ async function editInvalid(owner: string, objType: string, objName: string) {
 </script>
 
 <template>
-  <div v-if="prog.invalidModalOpen" class="modal-backdrop">
-    <div v-draggable-modal class="inv-modal">
+  <div v-if="prog.invalidModalOpen" class="modal-backdrop" @mousedown.self="!prog.invalidCompiling && (prog.invalidModalOpen = false)">
+    <div v-draggable-modal class="inv-modal" role="dialog" aria-modal="true" aria-label="Compile Invalid Objects">
       <header class="inv-hdr">
         <span>Compile Invalid Objects</span>
         <button @click="prog.invalidModalOpen = false">×</button>
@@ -134,7 +134,7 @@ async function editInvalid(owner: string, objType: string, objName: string) {
   position: fixed;
   inset: 0;
   background: rgba(0, 0, 0, 0.45);
-  z-index: 95;
+  z-index: var(--z-modal);
   display: flex;
   align-items: center;
   justify-content: center;

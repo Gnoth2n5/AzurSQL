@@ -30,7 +30,7 @@ function tabCountOf(w: WorkspaceRecord): number {
 
 <template>
   <div v-if="tools.workspaceModalOpen" class="modal-bg" @mousedown.self="tools.workspaceModalOpen = false">
-    <div v-draggable-modal class="ws-modal">
+    <div v-draggable-modal class="ws-modal" role="dialog" aria-modal="true" aria-label="Workspaces">
       <div class="modal-hdr">
         <span>Workspaces (Save / Load Desktop Tabs)</span>
         <button @click="tools.workspaceModalOpen = false">×</button>
@@ -44,7 +44,7 @@ function tabCountOf(w: WorkspaceRecord): number {
         <div v-for="w in tools.workspaces" :key="w.id" class="ws-row">
           <div>
             <b>{{ w.name }}</b>
-            <div class="muted mono" style="font-size: 10px">
+            <div class="muted mono" style="font-size: 10.5px">
               {{ tabCountOf(w) }} tab(s) | {{ w.updatedAt.slice(0, 19).replace('T', ' ') }}
             </div>
           </div>
@@ -62,7 +62,7 @@ function tabCountOf(w: WorkspaceRecord): number {
 .modal-bg {
   position: fixed;
   inset: 0;
-  z-index: 95;
+  z-index: var(--z-modal);
   background: rgba(0, 0, 0, 0.42);
   display: flex;
   align-items: center;

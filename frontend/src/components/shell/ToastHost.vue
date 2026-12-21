@@ -44,7 +44,7 @@ const toast = useToastStore()
   position: fixed;
   right: 12px;
   bottom: 30px;
-  z-index: 300;
+  z-index: var(--z-toast);
   pointer-events: none;
   display: flex;
   flex-direction: column;

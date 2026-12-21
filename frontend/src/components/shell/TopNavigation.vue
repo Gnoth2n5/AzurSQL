@@ -450,14 +450,14 @@ async function openPluginsFolder() {
 
       <!-- Right Utility Controls in Dark Menu Bar -->
       <div class="menu-right">
-        <button class="dk-btn" title="Toggle Sidebar (Ctrl+B)" @click="emit('toggleSidebar')">
+        <button class="dk-btn" title="Toggle Sidebar (Ctrl+B)" aria-label="Toggle sidebar" @click="emit('toggleSidebar')">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
             <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" stroke-width="1.3" />
             <path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.3" />
           </svg>
         </button>
 
-        <button class="dk-btn" title="Switch Theme" @click="store.toggleTheme">
+        <button class="dk-btn" title="Switch Theme" aria-label="Switch theme" @click="store.toggleTheme">
           <svg v-if="store.settings.theme === 'classic'" width="13" height="13" viewBox="0 0 16 16" fill="none">
             <path d="M12.5 10.2A5 5 0 015.8 3.5a5.5 5.5 0 106.7 6.7z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
           </svg>
@@ -468,7 +468,7 @@ async function openPluginsFolder() {
           <span class="dk-txt">{{ store.settings.theme === 'classic' ? 'Night' : 'Light' }}</span>
         </button>
 
-        <button class="dk-btn" title="Preferences & Fonts" @click="store.settingsOpen = true">
+        <button class="dk-btn" title="Preferences & Fonts" aria-label="Settings" @click="store.settingsOpen = true">
           <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
             <circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.3" />
             <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
@@ -479,6 +479,7 @@ async function openPluginsFolder() {
         <button
           class="dk-btn"
           :title="actionBarCollapsed ? 'Show Action Toolbar' : 'Collapse Action Toolbar'"
+          aria-label="Toggle action toolbar"
           @click="actionBarCollapsed = !actionBarCollapsed"
         >
           {{ actionBarCollapsed ? '▾' : '▴' }}
@@ -516,33 +517,33 @@ async function openPluginsFolder() {
 
     <!-- Tier 2: Compact PL/SQL Dev Action Toolbar (#F0F2F5) -->
     <div v-show="!actionBarCollapsed" class="action-bar">
-      <button class="primary" title="Connect / Logon to Oracle" @click="store.openLogonModal(null)">
+      <button class="primary" title="Connect / Logon to Oracle" aria-label="Logon" @click="store.openLogonModal(null)">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
           <path d="M6.5 7.5a3 3 0 112.8 4L8 12.8l-1.5 1.5H4.8v-1.7l2-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <span>Logon</span>
       </button>
 
-      <button title="New SQL Window (Ctrl+N)" @click="emit('newSql')">
+      <button title="New SQL Window (Ctrl+N)" aria-label="New SQL" @click="emit('newSql')">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M3.5 2h6l3 3v9h-9V2z" stroke="#11769C" stroke-width="1.3" />
-          <path d="M8 6.5v4M6 8.5h4" stroke="#8CC63E" stroke-width="1.5" stroke-linecap="round" />
+          <path d="M3.5 2h6l3 3v9h-9V2z" stroke="var(--accent)" stroke-width="1.3" />
+          <path d="M8 6.5v4M6 8.5h4" stroke="var(--accent-lime)" stroke-width="1.5" stroke-linecap="round" />
         </svg>
         <span>New SQL</span>
       </button>
 
-      <button title="Open .sql / .pck / .prc / .tst file (Ctrl+O)" @click="emit('openFile')">
+      <button title="Open .sql / .pck / .prc / .tst file (Ctrl+O)" aria-label="Open file" @click="emit('openFile')">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M2 4.5h4l1.3 1.5H14v7H2v-8.5z" stroke="#11769C" stroke-width="1.3" stroke-linejoin="round" />
+          <path d="M2 4.5h4l1.3 1.5H14v7H2v-8.5z" stroke="var(--accent)" stroke-width="1.3" stroke-linejoin="round" />
         </svg>
         <span class="tb-txt-opt">Open</span>
       </button>
 
-      <button :disabled="!canSave" title="Save File (Ctrl+S)" @click="emit('save')">
+      <button :disabled="!canSave" title="Save File (Ctrl+S)" aria-label="Save file" @click="emit('save')">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M3 2.5h8l2.5 2.5v8.5h-10.5v-11z" stroke="#11769C" stroke-width="1.3" stroke-linejoin="round" />
-          <path d="M5.5 2.5v3.5h4.5v-3.5" stroke="#11769C" stroke-width="1.2" />
-          <rect x="5" y="9" width="6" height="4.5" stroke="#11769C" stroke-width="1.2" />
+          <path d="M3 2.5h8l2.5 2.5v8.5h-10.5v-11z" stroke="var(--accent)" stroke-width="1.3" stroke-linejoin="round" />
+          <path d="M5.5 2.5v3.5h4.5v-3.5" stroke="var(--accent)" stroke-width="1.2" />
+          <rect x="5" y="9" width="6" height="4.5" stroke="var(--accent)" stroke-width="1.2" />
         </svg>
         <span class="tb-txt-opt">Save</span>
       </button>
@@ -552,10 +553,11 @@ async function openPluginsFolder() {
       <button
         :disabled="!canExecute"
         :title="isProgramTab ? 'Compile PL/SQL (F8)' : 'Execute Statement (F8)'"
+        :aria-label="isProgramTab ? 'Compile' : 'Execute'"
         @click="emit('execute')"
       >
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M4 3l9 5-9 5V3z" fill="#8CC63E" stroke="#5E8F22" stroke-width="1" stroke-linejoin="round" />
+          <path d="M4 3l9 5-9 5V3z" fill="var(--accent-lime)" stroke="var(--env-dev-fg)" stroke-width="1" stroke-linejoin="round" />
         </svg>
         <span>{{ isProgramTab ? 'Compile' : 'Execute' }}</span>
       </button>
@@ -564,6 +566,7 @@ async function openPluginsFolder() {
         class="danger"
         :disabled="!isRunning"
         title="Break Execution (Shift+Esc)"
+        aria-label="Break execution"
         @click="emit('breakExec')"
       >
         <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
@@ -572,55 +575,67 @@ async function openPluginsFolder() {
         <span class="tb-txt-opt">Break</span>
       </button>
 
-      <button :disabled="!isConnected" title="Explain Plan (F5)" @click="emit('explain')">
+      <button :disabled="!isConnected" title="Explain Plan (F5)" aria-label="Explain plan" @click="emit('explain')">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <rect x="2" y="2.5" width="4" height="3" stroke="#11769C" stroke-width="1.3" />
-          <rect x="10" y="6.5" width="4" height="3" stroke="#11769C" stroke-width="1.3" />
-          <rect x="10" y="11" width="4" height="3" stroke="#11769C" stroke-width="1.3" />
-          <path d="M4 5.5v7h6M4 8h6" stroke="#11769C" stroke-width="1.2" />
+          <rect x="2" y="2.5" width="4" height="3" stroke="var(--accent)" stroke-width="1.3" />
+          <rect x="10" y="6.5" width="4" height="3" stroke="var(--accent)" stroke-width="1.3" />
+          <rect x="10" y="11" width="4" height="3" stroke="var(--accent)" stroke-width="1.3" />
+          <path d="M4 5.5v7h6M4 8h6" stroke="var(--accent)" stroke-width="1.2" />
         </svg>
         <span class="tb-txt-opt">Explain</span>
       </button>
 
       <div class="tb-sep"></div>
 
-      <button :disabled="!dirtyTx" title="Commit Transaction (F10)" @click="store.commitActiveTab">
+      <button
+        :class="{ 'tb-commit-dirty': dirtyTx }"
+        :disabled="!dirtyTx"
+        title="Commit Transaction (F10)"
+        aria-label="Commit transaction"
+        @click="store.commitActiveTab"
+      >
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M3 8.5l3.2 3.2L13 4.5" stroke="#5E8F22" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M3 8.5l3.2 3.2L13 4.5" stroke="var(--env-dev-fg)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <span>Commit</span>
       </button>
 
-      <button :disabled="!dirtyTx" title="Rollback Transaction (Shift+F10)" @click="store.rollbackActiveTab">
+      <button
+        :class="{ 'tb-rollback-dirty': dirtyTx }"
+        :disabled="!dirtyTx"
+        title="Rollback Transaction (Shift+F10)"
+        aria-label="Rollback transaction"
+        @click="store.rollbackActiveTab"
+      >
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M6 4L2.5 7.5 6 11" stroke="#C93B3B" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="M3 7.5h6.5a3.5 3.5 0 010 7H8" stroke="#C93B3B" stroke-width="1.4" stroke-linecap="round" />
+          <path d="M6 4L2.5 7.5 6 11" stroke="var(--danger)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M3 7.5h6.5a3.5 3.5 0 010 7H8" stroke="var(--danger)" stroke-width="1.4" stroke-linecap="round" />
         </svg>
         <span class="tb-txt-opt">Rollback</span>
       </button>
 
       <div class="tb-sep"></div>
 
-      <button :disabled="!isConnected" title="Quick Data Search (Multi-Thread)" @click="tools.openQuickSearchTab()">
+      <button :disabled="!isConnected" title="Quick Data Search (Multi-Thread)" aria-label="Quick search" @click="tools.openQuickSearchTab()">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <circle cx="7" cy="7" r="4.3" stroke="#11769C" stroke-width="1.4" />
-          <path d="M10.4 10.4l3.3 3.3" stroke="#11769C" stroke-width="1.5" stroke-linecap="round" />
+          <circle cx="7" cy="7" r="4.3" stroke="var(--accent)" stroke-width="1.4" />
+          <path d="M10.4 10.4l3.3 3.3" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" />
         </svg>
         <span class="tb-txt-opt">Search</span>
       </button>
 
-      <button title="Query History & Snippets (Ctrl+E)" @click="tools.openHistoryModal()">
+      <button title="Query History & Snippets (Ctrl+E)" aria-label="Query history" @click="tools.openHistoryModal()">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <circle cx="8" cy="8" r="5.5" stroke="#11769C" stroke-width="1.3" />
-          <path d="M8 4.8V8l2.4 1.6" stroke="#11769C" stroke-width="1.4" stroke-linecap="round" />
+          <circle cx="8" cy="8" r="5.5" stroke="var(--accent)" stroke-width="1.3" />
+          <path d="M8 4.8V8l2.4 1.6" stroke="var(--accent)" stroke-width="1.4" stroke-linecap="round" />
         </svg>
         <span class="tb-txt-opt">History</span>
       </button>
 
-      <button title="Compare / Diff Viewer" @click="prog.openDiffTab()">
+      <button title="Compare / Diff Viewer" aria-label="Compare diff" @click="prog.openDiffTab()">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <rect x="2" y="2.5" width="5" height="11" stroke="#11769C" stroke-width="1.2" />
-          <rect x="9" y="2.5" width="5" height="11" stroke="#11769C" stroke-width="1.2" />
+          <rect x="2" y="2.5" width="5" height="11" stroke="var(--accent)" stroke-width="1.2" />
+          <rect x="9" y="2.5" width="5" height="11" stroke="var(--accent)" stroke-width="1.2" />
         </svg>
         <span class="tb-txt-opt">Diff</span>
       </button>
@@ -628,11 +643,12 @@ async function openPluginsFolder() {
       <button
         :disabled="!isConnected || prog.assistRefreshing"
         title="Reload Columns & Schema Cache (Code Assistant)"
+        aria-label="Reload columns"
         @click="prog.refreshAssistCache(undefined, true)"
       >
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M13 8a5 5 0 11-1.35-3.42" stroke="#11769C" stroke-width="1.4" stroke-linecap="round" />
-          <path d="M13 2.5v3h-3" stroke="#11769C" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+          <path d="M13 8a5 5 0 11-1.35-3.42" stroke="var(--accent)" stroke-width="1.4" stroke-linecap="round" />
+          <path d="M13 2.5v3h-3" stroke="var(--accent)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
         </svg>
         <span class="tb-txt-opt">Reload Cols</span>
       </button>
@@ -700,7 +716,7 @@ async function openPluginsFolder() {
   position: absolute;
   top: 28px;
   left: 0;
-  z-index: 120;
+  z-index: var(--z-dropdown);
   min-width: 240px;
   max-width: 340px;
   --wails-draggable: no-drag;
@@ -855,6 +871,18 @@ async function openPluginsFolder() {
   background: var(--border-color);
   margin: 0 3px;
   flex-shrink: 0;
+}
+.tb-commit-dirty {
+  background: var(--env-dev-bg);
+  border-color: var(--env-dev-fg);
+  color: var(--env-dev-fg);
+  font-weight: 600;
+}
+.tb-rollback-dirty {
+  background: var(--env-prd-bg);
+  border-color: var(--danger);
+  color: var(--danger);
+  font-weight: 600;
 }
 
 @media (max-width: 1120px) {

@@ -214,7 +214,7 @@ async function handleOpenFile() {
     const res = await azurApi.openFile()
     await applyOpenedFile(res)
   } catch (e) {
-    store.lastBannerError = e instanceof Error ? e.message : String(e)
+    toast.error('Open file failed: ' + (e instanceof Error ? e.message : String(e)))
   }
 }
 
@@ -224,7 +224,7 @@ async function openFileByPath(filePath: string) {
     const res = await azurApi.openFileByPath(filePath)
     await applyOpenedFile(res)
   } catch (e) {
-    store.lastBannerError = e instanceof Error ? e.message : String(e)
+    toast.error('Open file failed: ' + (e instanceof Error ? e.message : String(e)))
   }
 }
 
@@ -299,7 +299,24 @@ function isAnyModalOpen(): boolean {
 }
 
 function onKeyDown(e: KeyboardEvent) {
-  if (isAnyModalOpen()) return
+  if (isAnyModalOpen()) {
+    if (e.key === 'Escape' && !dialog.open && !store.settingsOpen) {
+      if (store.logonOpen) {
+        store.logonOpen = false
+      } else if (tools.historyModalOpen) {
+        tools.historyModalOpen = false
+      } else if (tools.workspaceModalOpen) {
+        tools.workspaceModalOpen = false
+      } else if (prog.invalidModalOpen && !prog.invalidCompiling) {
+        prog.invalidModalOpen = false
+      } else {
+        return
+      }
+      e.preventDefault()
+      e.stopPropagation()
+    }
+    return
+  }
 
   const kb = { ...DEFAULT_KEY_BINDINGS, ...(store.settings.keyBindings || {}) }
 
@@ -1005,7 +1022,7 @@ const activeGridRowCount = computed(() => {
   position: absolute;
   top: 23px;
   right: 0;
-  z-index: 120;
+  z-index: var(--z-dropdown);
   min-width: 220px;
   max-width: 320px;
   max-height: 300px;
@@ -1150,7 +1167,7 @@ const activeGridRowCount = computed(() => {
 .drop-overlay {
   position: fixed;
   inset: 0;
-  z-index: 120;
+  z-index: var(--z-dropdown);
   background: rgba(17, 118, 156, 0.14);
   border: 2px dashed var(--accent);
   display: flex;

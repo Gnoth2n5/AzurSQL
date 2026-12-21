@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onUnmounted, ref, watch } from 'vue'
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useToolsStore } from '../../stores/toolsStore'
 
@@ -38,7 +38,18 @@ watch(
   { immediate: true }
 )
 
+function onMonKeyDown(e: KeyboardEvent) {
+  if (killConfirmModal.value && !killBusy.value && e.key === 'Escape') {
+    e.preventDefault()
+    e.stopPropagation()
+    killConfirmModal.value = false
+  }
+}
+
+onMounted(() => window.addEventListener('keydown', onMonKeyDown, true))
+
 onUnmounted(() => {
+  window.removeEventListener('keydown', onMonKeyDown, true)
   if (autoTimer) clearInterval(autoTimer)
 })
 
@@ -229,7 +240,7 @@ async function confirmKillSession() {
 
     <!-- 2-Step Kill Confirmation Modal -->
     <div v-if="killConfirmModal && st.selectedSession" class="modal-bg" @mousedown.self="killConfirmModal = false">
-      <div v-draggable-modal class="modal-box">
+      <div v-draggable-modal class="modal-box" role="dialog" aria-modal="true" aria-label="Confirm Oracle Session Termination">
         <div class="modal-hdr">Confirm Oracle Session Termination</div>
         <div class="modal-body">
           <p class="warn-txt">
@@ -391,7 +402,7 @@ async function confirmKillSession() {
 .modal-bg {
   position: fixed;
   inset: 0;
-  z-index: 95;
+  z-index: var(--z-modal);
   background: rgba(0, 0, 0, 0.4);
   display: flex;
   align-items: center;

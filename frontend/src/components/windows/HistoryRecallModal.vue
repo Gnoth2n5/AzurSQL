@@ -74,7 +74,7 @@ async function removeSnippet(id: number) {
 
 <template>
   <div v-if="tools.historyModalOpen" class="modal-bg" @mousedown.self="tools.historyModalOpen = false">
-    <div v-draggable-modal class="hist-modal">
+    <div v-draggable-modal class="hist-modal" role="dialog" aria-modal="true" aria-label="Query History and Snippets">
       <div class="modal-hdr">
         <span>Recall Statement (Ctrl+E) — FTS5 Query History & SQL Snippets</span>
         <div class="tab-btns">
@@ -185,7 +185,7 @@ async function removeSnippet(id: number) {
 .modal-bg {
   position: fixed;
   inset: 0;
-  z-index: 95;
+  z-index: var(--z-modal);
   background: rgba(0, 0, 0, 0.42);
   display: flex;
   align-items: center;
@@ -261,7 +261,7 @@ async function removeSnippet(id: number) {
   display: flex;
   align-items: center;
   gap: 6px;
-  font-size: 10px;
+  font-size: 10.5px;
 }
 .right {
   margin-left: auto;
@@ -275,7 +275,7 @@ async function removeSnippet(id: number) {
   font-weight: 700;
 }
 .tag {
-  font-size: 9px;
+  font-size: 10px;
   padding: 0 4px;
   background: var(--bg-subtle);
   border: 1px solid var(--border-color);

@@ -1983,9 +1983,9 @@ function onGridKeyDown(e: KeyboardEvent) {
         @click="toggleEditLock"
       >
         <svg v-if="editMode" viewBox="0 0 16 16" width="14" height="14">
-          <path d="M5 7V5.2a3 3 0 0 1 5.8-1" fill="none" stroke="#5E8F22" stroke-width="1.5" stroke-linecap="round" />
-          <rect x="3" y="7" width="10" height="7" rx="1.5" fill="#EEF7E2" stroke="#5E8F22" stroke-width="1.3" />
-          <circle cx="8" cy="10.5" r="1" fill="#5E8F22" />
+          <path d="M5 7V5.2a3 3 0 0 1 5.8-1" fill="none" stroke="var(--env-dev-fg)" stroke-width="1.5" stroke-linecap="round" />
+          <rect x="3" y="7" width="10" height="7" rx="1.5" fill="var(--env-dev-bg)" stroke="var(--env-dev-fg)" stroke-width="1.3" />
+          <circle cx="8" cy="10.5" r="1" fill="var(--env-dev-fg)" />
         </svg>
         <svg v-else viewBox="0 0 16 16" width="14" height="14">
           <path d="M5 7V5.2a3 3 0 0 1 6 0V7" fill="none" stroke="currentColor" stroke-width="1.4" />
@@ -1999,7 +1999,7 @@ function onGridKeyDown(e: KeyboardEvent) {
       <template v-if="editMode">
         <button class="tb-icon-btn" title="Insert New Row" @mousedown.prevent @click="addNewRow">
           <svg viewBox="0 0 16 16" width="14" height="14">
-            <path d="M8 3v10M3 8h10" stroke="#5E8F22" stroke-width="1.8" stroke-linecap="round" />
+            <path d="M8 3v10M3 8h10" stroke="var(--env-dev-fg)" stroke-width="1.8" stroke-linecap="round" />
           </svg>
         </button>
         <button
@@ -2011,8 +2011,8 @@ function onGridKeyDown(e: KeyboardEvent) {
         >
           <svg viewBox="0 0 16 16" width="14" height="14">
             <rect x="2.5" y="4.5" width="7.5" height="9" rx="1" fill="none" stroke="currentColor" stroke-width="1.2" />
-            <path d="M5.5 4.5V3a1 1 0 0 1 1-1H13a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1h-1.5" fill="none" stroke="#5E8F22" stroke-width="1.3" />
-            <path d="M6.25 7.2v3.6M4.45 9h3.6" stroke="#5E8F22" stroke-width="1.3" stroke-linecap="round" />
+            <path d="M5.5 4.5V3a1 1 0 0 1 1-1H13a1 1 0 0 1 1 1v7.5a1 1 0 0 1-1 1h-1.5" fill="none" stroke="var(--env-dev-fg)" stroke-width="1.3" />
+            <path d="M6.25 7.2v3.6M4.45 9h3.6" stroke="var(--env-dev-fg)" stroke-width="1.3" stroke-linecap="round" />
           </svg>
         </button>
         <button
@@ -2023,7 +2023,7 @@ function onGridKeyDown(e: KeyboardEvent) {
           @click="toggleDeleteSelectedRows"
         >
           <svg viewBox="0 0 16 16" width="14" height="14">
-            <path d="M3 8h10" stroke="#C93B3B" stroke-width="1.8" stroke-linecap="round" />
+            <path d="M3 8h10" stroke="var(--danger)" stroke-width="1.8" stroke-linecap="round" />
           </svg>
         </button>
         <button
@@ -2065,7 +2065,7 @@ function onGridKeyDown(e: KeyboardEvent) {
           <path
             d="M8 2.5v8.5M4.5 8L8 12l3.5-4"
             fill="none"
-            :stroke="!result.hasMore || running ? 'currentColor' : '#5E8F22'"
+            :stroke="!result.hasMore || running ? 'currentColor' : 'var(--env-dev-fg)'"
             stroke-width="1.7"
             stroke-linecap="round"
             stroke-linejoin="round"
@@ -2082,7 +2082,7 @@ function onGridKeyDown(e: KeyboardEvent) {
           <path
             d="M4.5 3.5L8 7l3.5-3.5M4.5 7.5L8 11l3.5-3.5M3.5 13h9"
             fill="none"
-            :stroke="!result.hasMore || running ? 'currentColor' : '#5E8F22'"
+            :stroke="!result.hasMore || running ? 'currentColor' : 'var(--env-dev-fg)'"
             stroke-width="1.6"
             stroke-linecap="round"
             stroke-linejoin="round"
@@ -2102,7 +2102,7 @@ function onGridKeyDown(e: KeyboardEvent) {
       <button class="tb-icon-btn" title="Copy Selection with Headers (Ctrl+Shift+C)" @click="copySelection(true)">
         <svg viewBox="0 0 16 16" width="14" height="14">
           <rect x="4" y="3.5" width="9.5" height="10" rx="1" fill="none" stroke="currentColor" stroke-width="1.3" />
-          <path d="M4 6.5h9.5" stroke="#11769C" stroke-width="2" />
+          <path d="M4 6.5h9.5" stroke="var(--accent)" stroke-width="2" />
           <path d="M2.5 11V2.5a1 1 0 0 1 1-1h6" fill="none" stroke="currentColor" stroke-width="1.2" />
         </svg>
       </button>
@@ -2114,7 +2114,7 @@ function onGridKeyDown(e: KeyboardEvent) {
           @click="exportMenuOpen = !exportMenuOpen; ctxMenu.open = false; colDropOpen = false"
         >
           <svg viewBox="0 0 16 16" width="14" height="14">
-            <path d="M2.5 10.5v2.5h11v-2.5M8 2.5v7.5M5 7l3 3 3-3" fill="none" stroke="#11769C" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M2.5 10.5v2.5h11v-2.5M8 2.5v7.5M5 7l3 3 3-3" fill="none" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
           </svg>
           <span class="mini-chev">▾</span>
         </button>
@@ -2743,7 +2743,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   position: absolute;
   top: 23px;
   left: 0;
-  z-index: 60;
+  z-index: var(--z-dropdown);
   min-width: 220px;
   max-height: 240px;
   overflow-y: auto;
@@ -2775,7 +2775,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   font-weight: 600;
 }
 .cd-type {
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--text-muted);
 }
 .spacer {
@@ -3005,7 +3005,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   position: absolute;
   top: 24px;
   left: 0;
-  z-index: 60;
+  z-index: var(--z-dropdown);
   min-width: 145px;
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
@@ -3023,7 +3023,7 @@ function onGridKeyDown(e: KeyboardEvent) {
 }
 .ctx-menu {
   position: fixed;
-  z-index: 260;
+  z-index: var(--z-context);
   min-width: 220px;
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
@@ -3050,7 +3050,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   cursor: default;
 }
 .ctx-sc {
-  font-size: 10px;
+  font-size: 10.5px;
   color: var(--text-muted);
 }
 .ctx-sep {
@@ -3179,7 +3179,7 @@ function onGridKeyDown(e: KeyboardEvent) {
 }
 .col-drag-ghost {
   position: fixed;
-  z-index: 420;
+  z-index: var(--z-drag);
   pointer-events: none;
   padding: 2px 8px;
   background: var(--sb-bg);
