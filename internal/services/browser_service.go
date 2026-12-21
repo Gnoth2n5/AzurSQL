@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"sync/atomic"
 
@@ -528,14 +529,15 @@ func (b *BrowserService) GetObjectDDL(ctx context.Context, tabID, owner, objectT
 	own := strings.ToUpper(strings.TrimSpace(owner))
 	name := strings.ToUpper(strings.TrimSpace(objectName))
 
+	configureMetadataTransform(ctx, sess, metaType)
+
 	rows, err := sess.QueryContext(ctx, `SELECT DBMS_METADATA.GET_DDL(:1, :2, :3) FROM DUAL`, metaType, name, own)
 	if err == nil {
-		defer rows.Close()
-		if rows.Next() {
-			var ddl sql.NullString
-			if scanErr := rows.Scan(&ddl); scanErr == nil && ddl.Valid && strings.TrimSpace(ddl.String) != "" {
-				return strings.TrimSpace(ddl.String), nil
-			}
+		var ddl sql.NullString
+		hasDDL := rows.Next() && rows.Scan(&ddl) == nil && ddl.Valid && strings.TrimSpace(ddl.String) != ""
+		_ = rows.Close()
+		if hasDDL {
+			return b.appendDependentDDL(ctx, sess, own, normType, name, strings.TrimSpace(ddl.String)), nil
 		}
 	}
 
@@ -550,23 +552,379 @@ func (b *BrowserService) GetObjectDDL(ctx context.Context, tabID, owner, objectT
 		}
 		return "", srcErr
 	}
-	defer srcRows.Close()
 
 	var sb strings.Builder
 	for srcRows.Next() {
 		var ln string
-		if err := srcRows.Scan(&ln); err != nil {
-			return "", err
+		if scanErr := srcRows.Scan(&ln); scanErr != nil {
+			_ = srcRows.Close()
+			return "", scanErr
 		}
 		sb.WriteString(ln)
 	}
+	srcRowsErr := srcRows.Err()
+	_ = srcRows.Close()
 	if sb.Len() == 0 {
 		if err != nil {
 			return "", err
 		}
 		return "", fmt.Errorf("no DDL found for %s %s.%s", normType, own, name)
 	}
-	return "CREATE OR REPLACE " + sb.String(), srcRows.Err()
+	if srcRowsErr != nil {
+		return "", srcRowsErr
+	}
+	base := strings.TrimSpace("CREATE OR REPLACE " + sb.String())
+	return b.appendDependentDDL(ctx, sess, own, normType, name, base), nil
+}
+
+var reSimpleOracleIdent = regexp.MustCompile(`^[A-Z][A-Z0-9_$#]*$`)
+
+func sqlQuoteLiteral(s string) string {
+	return "'" + strings.ReplaceAll(s, "'", "''") + "'"
+}
+
+func formatOracleIdent(id string) string {
+	u := strings.ToUpper(strings.TrimSpace(id))
+	if u == "PUBLIC" || reSimpleOracleIdent.MatchString(u) {
+		return u
+	}
+	return `"` + strings.ReplaceAll(strings.TrimSpace(id), `"`, `""`) + `"`
+}
+
+func configureMetadataTransform(ctx context.Context, sess oracle.RawSession, metaType string) {
+	var sb strings.Builder
+	sb.WriteString("BEGIN\n")
+	sb.WriteString("  DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'DEFAULT');\n")
+	sb.WriteString("  DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'PRETTY', TRUE);\n")
+	sb.WriteString("  DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'SQLTERMINATOR', TRUE);\n")
+	if metaType == "TABLE" {
+		sb.WriteString("  DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'STORAGE', FALSE);\n")
+		sb.WriteString("  DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'CONSTRAINTS_AS_ALTER', TRUE);\n")
+	} else if metaType == "INDEX" || metaType == "MATERIALIZED_VIEW" {
+		sb.WriteString("  DBMS_METADATA.SET_TRANSFORM_PARAM(DBMS_METADATA.SESSION_TRANSFORM, 'STORAGE', FALSE);\n")
+	}
+	sb.WriteString("END;")
+	_, _ = sess.ExecContext(ctx, sb.String())
+}
+
+func isPLSQLObjectType(normType string) bool {
+	switch normType {
+	case "PACKAGE", "PACKAGE BODY", "PROCEDURE", "FUNCTION", "TRIGGER", "TYPE", "TYPE BODY":
+		return true
+	}
+	return false
+}
+
+func (b *BrowserService) appendDependentDDL(
+	ctx context.Context,
+	sess oracle.RawSession,
+	owner, normType, name, baseDDL string,
+) string {
+	target := quoteQualifiedIdent(owner, name)
+	ownerBind := sql.NullString{String: owner, Valid: owner != ""}
+	var extra strings.Builder
+
+	// 1. Table/view and column comments (best-effort)
+	if normType == "TABLE" || normType == "VIEW" || normType == "MATERIALIZED VIEW" {
+		if rows, err := b.queryWithDBAFallback(
+			ctx, sess,
+			`SELECT comments FROM dba_tab_comments WHERE owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')) AND table_name = :2 AND comments IS NOT NULL`,
+			`SELECT comments FROM all_tab_comments WHERE owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA')) AND table_name = :2 AND comments IS NOT NULL`,
+			ownerBind, name,
+		); err == nil {
+			var tblCmt sql.NullString
+			if rows.Next() && rows.Scan(&tblCmt) == nil && tblCmt.Valid && tblCmt.String != "" {
+				extra.WriteString("\n-- Add comments to the table\n")
+				extra.WriteString("COMMENT ON TABLE ")
+				extra.WriteString(target)
+				extra.WriteString(" IS ")
+				extra.WriteString(sqlQuoteLiteral(tblCmt.String))
+				extra.WriteString(";\n")
+			}
+			_ = rows.Close()
+		}
+
+		if rows, err := b.queryWithDBAFallback(
+			ctx, sess,
+			`SELECT cc.column_name, cc.comments
+			   FROM dba_col_comments cc
+			   LEFT JOIN dba_tab_columns tc
+			     ON tc.owner = cc.owner AND tc.table_name = cc.table_name AND tc.column_name = cc.column_name
+			  WHERE cc.owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))
+			    AND cc.table_name = :2
+			    AND cc.comments IS NOT NULL
+			  ORDER BY COALESCE(tc.column_id, 999999), cc.column_name ASC`,
+			`SELECT cc.column_name, cc.comments
+			   FROM all_col_comments cc
+			   LEFT JOIN all_tab_columns tc
+			     ON tc.owner = cc.owner AND tc.table_name = cc.table_name AND tc.column_name = cc.column_name
+			  WHERE cc.owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))
+			    AND cc.table_name = :2
+			    AND cc.comments IS NOT NULL
+			  ORDER BY COALESCE(tc.column_id, 999999), cc.column_name ASC`,
+			ownerBind, name,
+		); err == nil {
+			wroteHdr := false
+			for rows.Next() {
+				var colName string
+				var colCmt sql.NullString
+				if rows.Scan(&colName, &colCmt) == nil && colCmt.Valid && colCmt.String != "" {
+					if !wroteHdr {
+						extra.WriteString("\n-- Add comments to the columns\n")
+						wroteHdr = true
+					}
+					quotedCol := `"` + strings.ReplaceAll(strings.TrimSpace(colName), `"`, `""`) + `"`
+					extra.WriteString("COMMENT ON COLUMN ")
+					extra.WriteString(target)
+					extra.WriteString(".")
+					extra.WriteString(quotedCol)
+					extra.WriteString(" IS ")
+					extra.WriteString(sqlQuoteLiteral(colCmt.String))
+					extra.WriteString(";\n")
+				}
+			}
+			_ = rows.Close()
+		}
+	}
+
+	// 1b. Standalone indexes (excluding PK/UK constraint backing indexes and LOB indexes; best-effort)
+	if normType == "TABLE" || normType == "MATERIALIZED VIEW" {
+		type idxCol struct {
+			pos  int
+			name string
+			desc bool
+		}
+		type idxDef struct {
+			owner      string
+			name       string
+			uniqueness string
+			idxType    string
+			tablespace string
+			cols       []idxCol
+		}
+		type idxKey struct {
+			owner string
+			name  string
+		}
+		var idxOrder []idxKey
+		idxMap := make(map[idxKey]*idxDef)
+		hasFuncBased := false
+
+		if rows, err := b.queryWithDBAFallback(
+			ctx, sess,
+			`SELECT i.owner, i.index_name, i.uniqueness, i.index_type, i.tablespace_name,
+			        ic.column_name, ic.descend, ic.column_position
+			   FROM dba_indexes i
+			   JOIN dba_ind_columns ic
+			     ON ic.index_owner = i.owner AND ic.index_name = i.index_name
+			  WHERE i.table_owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))
+			    AND i.table_name = :2
+			    AND i.index_type <> 'LOB'
+			    AND NOT EXISTS (
+			      SELECT 1 FROM dba_constraints c
+			       WHERE c.owner = i.table_owner AND c.table_name = i.table_name
+			         AND c.index_name = i.index_name AND c.constraint_type IN ('P', 'U')
+			    )
+			  ORDER BY i.owner ASC, i.index_name ASC, ic.column_position ASC`,
+			`SELECT i.owner, i.index_name, i.uniqueness, i.index_type, i.tablespace_name,
+			        ic.column_name, ic.descend, ic.column_position
+			   FROM all_indexes i
+			   JOIN all_ind_columns ic
+			     ON ic.index_owner = i.owner AND ic.index_name = i.index_name
+			  WHERE i.table_owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))
+			    AND i.table_name = :2
+			    AND i.index_type <> 'LOB'
+			    AND NOT EXISTS (
+			      SELECT 1 FROM all_constraints c
+			       WHERE c.owner = i.table_owner AND c.table_name = i.table_name
+			         AND c.index_name = i.index_name AND c.constraint_type IN ('P', 'U')
+			    )
+			  ORDER BY i.owner ASC, i.index_name ASC, ic.column_position ASC`,
+			ownerBind, name,
+		); err == nil {
+			for rows.Next() {
+				var iOwn, iName, uniq, iType, colName string
+				var tsNull, descNull sql.NullString
+				var colPos int
+				if rows.Scan(&iOwn, &iName, &uniq, &iType, &tsNull, &colName, &descNull, &colPos) != nil {
+					continue
+				}
+				iOwn = strings.TrimSpace(iOwn)
+				iName = strings.TrimSpace(iName)
+				if iName == "" {
+					continue
+				}
+				k := idxKey{owner: iOwn, name: iName}
+				def, exists := idxMap[k]
+				if !exists {
+					def = &idxDef{
+						owner:      iOwn,
+						name:       iName,
+						uniqueness: strings.ToUpper(strings.TrimSpace(uniq)),
+						idxType:    strings.ToUpper(strings.TrimSpace(iType)),
+						tablespace: strings.TrimSpace(tsNull.String),
+					}
+					idxMap[k] = def
+					idxOrder = append(idxOrder, k)
+					if strings.Contains(def.idxType, "FUNCTION-BASED") {
+						hasFuncBased = true
+					}
+				}
+				def.cols = append(def.cols, idxCol{
+					pos:  colPos,
+					name: strings.TrimSpace(colName),
+					desc: strings.EqualFold(strings.TrimSpace(descNull.String), "DESC"),
+				})
+			}
+			_ = rows.Close()
+		}
+
+		// Resolve function-based index expressions before emitting DDL (single-conn safe: prior rows already closed).
+		if hasFuncBased {
+			if expRows, err := b.queryWithDBAFallback(
+				ctx, sess,
+				`SELECT index_owner, index_name, column_position, column_expression
+				   FROM dba_ind_expressions
+				  WHERE table_owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))
+				    AND table_name = :2`,
+				`SELECT index_owner, index_name, column_position, column_expression
+				   FROM all_ind_expressions
+				  WHERE table_owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))
+				    AND table_name = :2`,
+				ownerBind, name,
+			); err == nil {
+				for expRows.Next() {
+					var iOwn, iName string
+					var colPos int
+					var exprNull sql.NullString
+					if expRows.Scan(&iOwn, &iName, &colPos, &exprNull) != nil || !exprNull.Valid {
+						continue
+					}
+					expr := strings.TrimSpace(exprNull.String)
+					if expr == "" {
+						continue
+					}
+					if def, ok := idxMap[idxKey{owner: strings.TrimSpace(iOwn), name: strings.TrimSpace(iName)}]; ok {
+						for ci := range def.cols {
+							if def.cols[ci].pos == colPos {
+								def.cols[ci].name = expr
+							}
+						}
+					}
+				}
+				_ = expRows.Close()
+			}
+		}
+
+		if len(idxOrder) > 0 {
+			extra.WriteString("\n-- Create/Recreate indexes\n")
+			for _, k := range idxOrder {
+				def := idxMap[k]
+				if len(def.cols) == 0 {
+					continue
+				}
+				switch {
+				case strings.Contains(def.idxType, "BITMAP"):
+					extra.WriteString("CREATE BITMAP INDEX ")
+				case def.uniqueness == "UNIQUE":
+					extra.WriteString("CREATE UNIQUE INDEX ")
+				default:
+					extra.WriteString("CREATE INDEX ")
+				}
+				extra.WriteString(quoteQualifiedIdent(def.owner, def.name))
+				extra.WriteString(" ON ")
+				extra.WriteString(target)
+				extra.WriteString(" (")
+				for ci, c := range def.cols {
+					if ci > 0 {
+						extra.WriteString(", ")
+					}
+					extra.WriteString(formatOracleIdent(c.name))
+					if c.desc {
+						extra.WriteString(" DESC")
+					}
+				}
+				extra.WriteString(")")
+				if def.tablespace != "" {
+					extra.WriteString(" TABLESPACE ")
+					extra.WriteString(formatOracleIdent(def.tablespace))
+				}
+				extra.WriteString(";\n")
+			}
+		}
+	}
+
+	// 2. Object privileges / GRANTs (best-effort)
+	if normType != "INDEX" && normType != "TRIGGER" && normType != "DATABASE LINK" {
+		if rows, err := b.queryWithDBAFallback(
+			ctx, sess,
+			`SELECT grantee, privilege, grantable
+			   FROM dba_tab_privs
+			  WHERE owner = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))
+			    AND table_name = :2
+			  ORDER BY grantee ASC, privilege ASC`,
+			`SELECT grantee, privilege, grantable
+			   FROM all_tab_privs
+			  WHERE table_schema = NVL(:1, SYS_CONTEXT('USERENV', 'CURRENT_SCHEMA'))
+			    AND table_name = :2
+			  ORDER BY grantee ASC, privilege ASC`,
+			ownerBind, name,
+		); err == nil {
+			type grantKey struct {
+				grantee   string
+				grantable bool
+			}
+			var order []grantKey
+			grouped := make(map[grantKey][]string)
+			for rows.Next() {
+				var grantee, priv string
+				var grantable sql.NullString
+				if rows.Scan(&grantee, &priv, &grantable) == nil {
+					g := strings.TrimSpace(grantee)
+					p := strings.ToUpper(strings.TrimSpace(priv))
+					if g == "" || p == "" {
+						continue
+					}
+					key := grantKey{grantee: g, grantable: strings.EqualFold(strings.TrimSpace(grantable.String), "YES")}
+					if _, exists := grouped[key]; !exists {
+						order = append(order, key)
+					}
+					grouped[key] = append(grouped[key], p)
+				}
+			}
+			_ = rows.Close()
+
+			if len(order) > 0 {
+				extra.WriteString("\n-- Grant/Revoke object privileges\n")
+				for _, k := range order {
+					extra.WriteString("GRANT ")
+					extra.WriteString(strings.Join(grouped[k], ", "))
+					extra.WriteString(" ON ")
+					extra.WriteString(target)
+					extra.WriteString(" TO ")
+					extra.WriteString(formatOracleIdent(k.grantee))
+					if k.grantable {
+						extra.WriteString(" WITH GRANT OPTION")
+					}
+					extra.WriteString(";\n")
+				}
+			}
+		}
+	}
+
+	if extra.Len() == 0 {
+		return baseDDL
+	}
+
+	trimmed := strings.TrimRight(baseDDL, " \t\r\n")
+	if isPLSQLObjectType(normType) {
+		if !strings.HasSuffix(trimmed, "/") {
+			trimmed += "\n/"
+		}
+	} else if !strings.HasSuffix(trimmed, ";") {
+		trimmed += ";"
+	}
+	return trimmed + "\n" + strings.TrimRight(extra.String(), "\n")
 }
 
 func (b *BrowserService) RecompileObject(ctx context.Context, tabID, owner, objectType, objectName string) (string, error) {

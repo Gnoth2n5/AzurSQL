@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { azurApi, type ObjectItem, type PackageMemberHint } from '../../api/azursql'
+import { computed, onUnmounted, ref, watch } from 'vue'
+import { azurApi, type BrowserFilter, type ObjectItem, type PackageMemberHint } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { OBJECT_GROUPS, useBrowserStore } from '../../stores/browserStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
@@ -26,6 +26,11 @@ const pkgMemberModal = ref<{ open: boolean; owner: string; pkgName: string; memb
 
 const activeSession = computed(() => connStore.activeTab?.session ?? null)
 const tabId = computed(() => connStore.activeTabId)
+const selectedKey = ref('')
+const favExpanded = ref(false)
+const presetOpen = ref(false)
+const presetWrapRef = ref<HTMLElement | null>(null)
+let filterDebounce: number | null = null
 
 const ctxMenu = ref<{ open: boolean; x: number; y: number; item: ObjectItem | null }>({
   open: false,
@@ -46,20 +51,47 @@ watch(
 )
 
 function onOwnerOrFilterApply() {
+  if (filterDebounce !== null) {
+    window.clearTimeout(filterDebounce)
+    filterDebounce = null
+  }
   if (!activeSession.value || activeSession.value.status !== 'connected') return
-  browser.reloadExpandedGroups(tabId.value)
+  void browser.reloadExpandedGroups(tabId.value)
 }
 
-function applySavedFilter(ev: Event) {
-  const id = Number((ev.target as HTMLSelectElement).value)
-  const flt = browser.filters.find((f) => f.id === id)
-  if (!flt) return
-  browser.ownerScope = flt.ownerScope
-  browser.nameFilter = flt.namePattern
+function scheduleFilterReload() {
+  if (filterDebounce !== null) {
+    window.clearTimeout(filterDebounce)
+  }
+  filterDebounce = window.setTimeout(() => {
+    filterDebounce = null
+    if (activeSession.value?.status === 'connected') {
+      void browser.reloadExpandedGroups(tabId.value)
+    }
+  }, 280)
+}
+
+function clearFilter() {
+  if (!browser.nameFilter) return
+  browser.nameFilter = ''
   onOwnerOrFilterApply()
 }
 
+function applySavedFilter(flt: BrowserFilter) {
+  browser.ownerScope = flt.ownerScope
+  browser.nameFilter = flt.namePattern
+  presetOpen.value = false
+  onOwnerOrFilterApply()
+}
+
+async function deleteSavedFilter(flt: BrowserFilter) {
+  await azurApi.deleteFilter(flt.id)
+  browser.filters = await azurApi.listFilters()
+  toast.info(`Deleted preset "${flt.name}".`)
+}
+
 async function saveCurrentFilter() {
+  presetOpen.value = false
   const name = await dialog.prompt({
     title: 'Save Filter Preset',
     message: 'Enter filter preset name:',
@@ -78,28 +110,88 @@ async function saveCurrentFilter() {
   toast.success(`Filter preset "${name.trim()}" saved.`)
 }
 
+function onDocMouseDown(ev: MouseEvent) {
+  if (presetOpen.value && presetWrapRef.value && !presetWrapRef.value.contains(ev.target as Node)) {
+    presetOpen.value = false
+  }
+}
+
+function togglePresetPopover() {
+  presetOpen.value = !presetOpen.value
+  if (presetOpen.value) {
+    window.addEventListener('mousedown', onDocMouseDown)
+  } else {
+    window.removeEventListener('mousedown', onDocMouseDown)
+  }
+}
+
+function closeMenus() {
+  ctxMenu.value.open = false
+  window.removeEventListener('click', closeMenus)
+}
+
+onUnmounted(() => {
+  if (filterDebounce !== null) {
+    window.clearTimeout(filterDebounce)
+  }
+  window.removeEventListener('mousedown', onDocMouseDown)
+  window.removeEventListener('click', closeMenus)
+})
+
 function onDragStart(text: string, e: DragEvent) {
   e.dataTransfer?.setData('text/plain', text)
 }
 
 function openContextMenu(item: ObjectItem, e: MouseEvent) {
   e.preventDefault()
-  ctxMenu.value = { open: true, x: e.clientX, y: e.clientY, item }
-  const close = () => {
-    ctxMenu.value.open = false
-    window.removeEventListener('click', close)
-  }
-  setTimeout(() => window.addEventListener('click', close), 0)
+  selectedKey.value = itemKey(item)
+  const menuW = 190
+  const menuH = 290
+  const x = Math.min(e.clientX, Math.max(4, window.innerWidth - menuW))
+  const y = Math.min(e.clientY, Math.max(4, window.innerHeight - menuH))
+  ctxMenu.value = { open: true, x, y, item }
+  window.removeEventListener('click', closeMenus)
+  setTimeout(() => window.addEventListener('click', closeMenus), 0)
+}
+
+function itemKey(item: ObjectItem) {
+  return `${item.owner}.${item.objectName}:${item.objectType}`
 }
 
 function qualified(item: ObjectItem) {
   return item.owner ? `${item.owner}.${item.objectName}` : item.objectName
 }
 
+function isInvalidStatus(status: string | undefined) {
+  return Boolean(status && status !== 'VALID' && status !== 'SCHEDULED' && status !== 'DISABLED')
+}
+
 function isFav(item: ObjectItem) {
   return browser.favorites.some(
     (f) => f.owner === item.owner && f.objectType === item.objectType && f.objectName === item.objectName
   )
+}
+
+function iconColorForType(label: string): string {
+  const up = label.toUpperCase()
+  if (up.startsWith('TABLE')) return '#65B8D9'
+  if (up.startsWith('VIEW')) return '#7EC8A0'
+  if (up.startsWith('PACKAGE')) return '#D6A65F'
+  if (up.startsWith('PROCEDURE')) return '#A3C962'
+  if (up.startsWith('FUNCTION')) return '#8CC63E'
+  if (up.startsWith('TRIGGER')) return '#E08B5A'
+  if (up.startsWith('TYPE')) return '#B497D6'
+  if (up.startsWith('SEQUENCE')) return '#7AA6DA'
+  if (up.startsWith('SYNONYM')) return '#94B0B7'
+  if (up.startsWith('INDEX')) return '#E5C07B'
+  if (up.startsWith('DB LINK')) return '#62B6CB'
+  if (up.startsWith('JOB')) return '#E06C75'
+  return '#8CA3A8'
+}
+
+function subCatCount(owner: string, name: string, sub: 'columns' | 'indexes' | 'constraints' | 'triggers' | 'references') {
+  const list = browser.tableSubMeta[browser.tableKey(owner, name)]?.[sub]
+  return list ? list.length : null
 }
 
 function ctxQueryData(item: ObjectItem) {
@@ -131,17 +223,17 @@ async function ctxViewDDL(item: ObjectItem) {
     const ddl = await azurApi.getObjectDDL(tabId.value, item.owner, item.objectType, item.objectName)
     workspace.openSqlInNewTab(`DDL: ${item.objectName}`, ddl + '\n', false)
   } catch (e) {
-    browser.browserErr = e instanceof Error ? e.message : String(e)
+    toast.error('Load DDL failed: ' + (e instanceof Error ? e.message : String(e)))
   }
 }
 
 async function ctxRecompile(item: ObjectItem) {
   try {
     const msg = await azurApi.recompileObject(tabId.value, item.owner, item.objectType, item.objectName)
-    browser.browserErr = msg
+    toast.success(msg || `Recompiled ${qualified(item)}.`)
     await browser.reloadExpandedGroups(tabId.value)
   } catch (e) {
-    browser.browserErr = e instanceof Error ? e.message : String(e)
+    toast.error('Recompile failed: ' + (e instanceof Error ? e.message : String(e)))
   }
 }
 
@@ -149,6 +241,7 @@ async function ctxToggleFavorite(item: ObjectItem) {
   const profId = activeSession.value?.profileId ?? 0
   if (isFav(item)) {
     await azurApi.removeFavorite(profId, item.owner, item.objectType, item.objectName)
+    toast.info(`Removed ${item.objectName} from Favorites.`)
   } else {
     await azurApi.addFavorite({
       id: 0,
@@ -157,8 +250,14 @@ async function ctxToggleFavorite(item: ObjectItem) {
       objectType: item.objectType,
       objectName: item.objectName
     })
+    toast.success(`Added ${item.objectName} to Favorites.`)
   }
   browser.favorites = await azurApi.listFavorites(profId)
+}
+
+function isRelationObject(objType: string) {
+  const up = objType.toUpperCase()
+  return up === 'TABLE' || up === 'VIEW'
 }
 
 function isProgramObject(objType: string) {
@@ -168,6 +267,7 @@ function isProgramObject(objType: string) {
 }
 
 function onDblClickObject(item: ObjectItem) {
+  selectedKey.value = itemKey(item)
   if (isProgramObject(item.objectType)) {
     prog.openDbObject(item.owner, item.objectType, item.objectName)
   } else if (item.objectType === 'TABLE') {
@@ -189,8 +289,7 @@ async function ctxTestObject(item: ObjectItem) {
     await testStore.openTestForObject(item.owner, '', item.objectName)
     return
   }
-  const profId = activeSession.value?.profileId ?? 0
-  const pk = profId > 0 ? `prof:${profId}` : 'default'
+  const pk = prog.profileKeyForTab(tabId.value)
   try {
     const members = await azurApi.getPackageMembers(tabId.value, pk, item.owner, item.objectName)
     if (members.length === 1) {
@@ -206,7 +305,7 @@ async function ctxTestObject(item: ObjectItem) {
       await testStore.openTestForObject(item.owner, item.objectName, item.objectName)
     }
   } catch (e) {
-    browser.browserErr = e instanceof Error ? e.message : String(e)
+    toast.error('Load package members failed: ' + (e instanceof Error ? e.message : String(e)))
   }
 }
 
@@ -233,8 +332,7 @@ async function ctxDrop(item: ObjectItem) {
     await browser.reloadExpandedGroups(tabId.value)
     toast.success(`Dropped ${item.objectType} ${qualified(item)}.`)
   } catch (e) {
-    browser.browserErr = e instanceof Error ? e.message : String(e)
-    toast.error(browser.browserErr)
+    toast.error('Drop failed: ' + (e instanceof Error ? e.message : String(e)))
   }
 }
 </script>
@@ -246,73 +344,156 @@ async function ctxDrop(item: ObjectItem) {
     </div>
 
     <template v-else>
+      <!-- Compact 2-row header matching ConnectionTree -->
       <div class="ob-controls">
         <div class="ob-row">
-          <select v-model="browser.ownerScope" @change="onOwnerOrFilterApply">
+          <select v-model="browser.ownerScope" class="ob-scope" title="Schema Scope" @change="onOwnerOrFilterApply">
             <option value="MY">My Objects</option>
             <option value="ALL">All Objects</option>
             <option v-for="o in browser.owners" :key="o" :value="o">{{ o }}</option>
           </select>
-          <button title="Refresh Browser" @click="onOwnerOrFilterApply">↻</button>
+
+          <button class="sb-icon-btn" title="Refresh Browser" @click="onOwnerOrFilterApply">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+              <path d="M13 8a5 5 0 11-1.35-3.42" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" />
+              <path d="M13 2.5v3h-3" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+
+          <button class="sb-icon-btn" title="Collapse All" @click="browser.collapseAll()">
+            <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+              <path d="M4.5 3.5L8 7l3.5-3.5M4.5 12.5L8 9l3.5 3.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+          </button>
+
+          <div ref="presetWrapRef" class="preset-wrap">
+            <button
+              class="sb-icon-btn"
+              :class="{ active: presetOpen }"
+              title="Filter Presets"
+              @click="togglePresetPopover"
+            >
+              <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
+                <path
+                  d="M8 2.2l1.75 3.55 3.92.57-2.84 2.76.67 3.9L8 11.13l-3.5 1.85.67-3.9-2.84-2.76 3.92-.57L8 2.2z"
+                  :stroke="browser.filters.length ? '#E6A23C' : 'currentColor'"
+                  stroke-width="1.3"
+                  stroke-linejoin="round"
+                />
+              </svg>
+            </button>
+            <div v-if="presetOpen" class="preset-pop">
+              <div class="preset-item preset-save" @click="saveCurrentFilter">+ Save current filter...</div>
+              <div v-if="browser.filters.length > 0" class="preset-sep"></div>
+              <div v-if="browser.filters.length === 0" class="preset-empty">No saved presets</div>
+              <div v-for="flt in browser.filters" :key="flt.id" class="preset-item">
+                <span class="preset-name" :title="`${flt.ownerScope} / ${flt.namePattern || '*'}`" @click="applySavedFilter(flt)">
+                  {{ flt.name }}
+                </span>
+                <button class="preset-del" title="Delete preset" @click.stop="deleteSavedFilter(flt)">×</button>
+              </div>
+            </div>
+          </div>
         </div>
-        <div class="ob-row">
+
+        <div class="ob-flt-wrap">
+          <svg class="ob-flt-ico" width="11" height="11" viewBox="0 0 16 16" fill="none">
+            <circle cx="7" cy="7" r="4.3" stroke="currentColor" stroke-width="1.4" />
+            <path d="M10.4 10.4l3.3 3.3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          </svg>
           <input
             v-model="browser.nameFilter"
-            placeholder="Filter name (e.g. PPSFC%)..."
+            class="ob-flt-in"
+            placeholder="Filter name (e.g. PPC00%)..."
+            @input="scheduleFilterReload"
             @keydown.enter="onOwnerOrFilterApply"
           />
-          <button title="Apply Filter" @click="onOwnerOrFilterApply">Go</button>
-          <button title="Save Filter Preset" @click="saveCurrentFilter">★</button>
-        </div>
-        <div v-if="browser.filters.length > 0" class="ob-row">
-          <select @change="applySavedFilter">
-            <option value="">Saved filters...</option>
-            <option v-for="f in browser.filters" :key="f.id" :value="f.id">{{ f.name }}</option>
-          </select>
+          <button v-if="browser.nameFilter" class="ob-flt-x" title="Clear Filter" @click="clearFilter">×</button>
         </div>
       </div>
 
-      <div v-if="browser.browserErr" class="ob-msg">{{ browser.browserErr }}</div>
+      <div v-if="browser.browserErr" class="ob-err">
+        <span>{{ browser.browserErr }}</span>
+        <button class="ob-err-x" @click="browser.browserErr = ''">×</button>
+      </div>
 
       <div class="ob-tree">
         <!-- Favorites -->
         <div v-if="browser.favorites.length > 0" class="grp-block">
-          <div class="grp-hdr">★ Favorites ({{ browser.favorites.length }})</div>
-          <div
-            v-for="fav in browser.favorites"
-            :key="fav.id"
-            class="obj-row mono"
-            draggable="true"
-            @dragstart="onDragStart(fav.owner ? `${fav.owner}.${fav.objectName}` : fav.objectName, $event)"
-            @contextmenu="openContextMenu({ owner: fav.owner, objectName: fav.objectName, objectType: fav.objectType, status: 'VALID' }, $event)"
-          >
-            <span class="type-tag">{{ fav.objectType.slice(0, 3) }}</span>
-            <span class="obj-name">{{ fav.objectName }}</span>
+          <div class="grp-hdr" @click="favExpanded = !favExpanded">
+            <span class="fld-chev">{{ favExpanded ? '▾' : '▸' }}</span>
+            <svg class="grp-ico" width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M8 2.2l1.75 3.55 3.92.57-2.84 2.76.67 3.9L8 11.13l-3.5 1.85.67-3.9-2.84-2.76 3.92-.57L8 2.2z"
+                fill="#E6A23C"
+                stroke="#C98A2C"
+                stroke-width="1"
+              />
+            </svg>
+            <span class="grp-name">Favorites</span>
+            <span class="grp-cnt">({{ browser.favorites.length }})</span>
+          </div>
+          <div v-if="favExpanded" class="grp-children">
+            <div
+              v-for="fav in browser.favorites"
+              :key="fav.id"
+              class="obj-row mono"
+              :class="{ selected: selectedKey === `${fav.owner}.${fav.objectName}:${fav.objectType}` }"
+              draggable="true"
+              @click="selectedKey = `${fav.owner}.${fav.objectName}:${fav.objectType}`"
+              @dblclick="onDblClickObject({ owner: fav.owner, objectName: fav.objectName, objectType: fav.objectType, status: 'VALID' })"
+              @dragstart="onDragStart(fav.owner ? `${fav.owner}.${fav.objectName}` : fav.objectName, $event)"
+              @contextmenu="openContextMenu({ owner: fav.owner, objectName: fav.objectName, objectType: fav.objectType, status: 'VALID' }, $event)"
+            >
+              <span class="exp-spacer"></span>
+              <span class="type-dot" :style="{ background: iconColorForType(fav.objectType) }"></span>
+              <span class="obj-name" :title="`${fav.owner}.${fav.objectName} (${fav.objectType})`">{{ fav.objectName }}</span>
+            </div>
           </div>
         </div>
 
         <!-- Standard PL/SQL Dev Object Groups -->
         <div v-for="grp in OBJECT_GROUPS" :key="grp" class="grp-block">
           <div class="grp-hdr" @click="browser.toggleGroup(tabId, grp)">
-            <span>{{ browser.expandedGroups[grp] ? '▾' : '▸' }} {{ grp }}</span>
-            <span v-if="browser.loadingGroup === grp" class="muted">...</span>
-            <span v-else-if="browser.objectsByGroup[grp]" class="muted">
-              ({{ browser.objectsByGroup[grp].length }})
-            </span>
+            <span class="fld-chev">{{ browser.expandedGroups[grp] ? '▾' : '▸' }}</span>
+            <svg class="grp-ico" width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <path
+                d="M1.8 4.2h4.2l1.2 1.4h7v7.2H1.8V4.2z"
+                :fill="iconColorForType(grp)"
+                fill-opacity="0.22"
+                :stroke="iconColorForType(grp)"
+                stroke-width="1.2"
+                stroke-linejoin="round"
+              />
+            </svg>
+            <span class="grp-name">{{ grp }}</span>
+            <span v-if="browser.loadingGroup === grp" class="grp-cnt">...</span>
+            <span v-else-if="browser.objectsByGroup[grp]" class="grp-cnt">({{ browser.objectsByGroup[grp].length }})</span>
           </div>
 
-          <template v-if="browser.expandedGroups[grp]">
-            <div v-for="it in browser.objectsByGroup[grp] || []" :key="it.owner + '.' + it.objectName + ':' + it.objectType">
+          <div v-if="browser.expandedGroups[grp]" class="grp-children">
+            <div v-if="browser.loadingGroup !== grp && (browser.objectsByGroup[grp]?.length ?? 0) === 0" class="grp-empty">
+              {{ browser.nameFilter.trim() ? 'No matches' : 'Empty' }}
+            </div>
+
+            <div
+              v-for="it in browser.objectsByGroup[grp] || []"
+              :key="itemKey(it)"
+            >
               <div
                 class="obj-row mono"
-                :class="{ invalid: it.status && it.status !== 'VALID' && it.status !== 'SCHEDULED' && it.status !== 'DISABLED' }"
+                :class="{
+                  selected: selectedKey === itemKey(it),
+                  invalid: isInvalidStatus(it.status)
+                }"
                 draggable="true"
+                @click="selectedKey = itemKey(it)"
                 @dragstart="onDragStart(qualified(it), $event)"
                 @dblclick="onDblClickObject(it)"
                 @contextmenu="openContextMenu(it, $event)"
               >
                 <span
-                  v-if="it.objectType === 'TABLE' || it.objectType === 'VIEW'"
+                  v-if="isRelationObject(it.objectType)"
                   class="exp-btn"
                   @click.stop="browser.toggleTable(it.owner, it.objectName)"
                 >
@@ -320,14 +501,67 @@ async function ctxDrop(item: ObjectItem) {
                 </span>
                 <span v-else class="exp-spacer"></span>
 
-                <span class="obj-name" :title="qualified(it) + ' (' + it.status + ')'">
+                <!-- Mini type icon -->
+                <svg v-if="isRelationObject(it.objectType)" class="obj-ico" width="12" height="12" viewBox="0 0 16 16" fill="none">
+                  <rect x="2" y="2.5" width="12" height="11" rx="1" :stroke="iconColorForType(it.objectType)" stroke-width="1.3" />
+                  <path d="M2 6h12M6.5 6v7.5" :stroke="iconColorForType(it.objectType)" stroke-width="1.1" />
+                </svg>
+                <span v-else class="type-dot" :style="{ background: isInvalidStatus(it.status) ? '#F47A7A' : iconColorForType(it.objectType) }"></span>
+
+                <span v-if="isInvalidStatus(it.status) && isRelationObject(it.objectType)" class="inv-dot" title="INVALID"></span>
+
+                <span class="obj-name" :title="`${qualified(it)} (${it.objectType}${it.status ? ', ' + it.status : ''})`">
                   {{ browser.ownerScope === 'ALL' ? `${it.owner}.${it.objectName}` : it.objectName }}
+                </span>
+
+                <!-- Hover quick actions -->
+                <span class="row-acts">
+                  <button
+                    v-if="isRelationObject(it.objectType)"
+                    class="row-act-btn"
+                    title="Query Data (ROWID)"
+                    @click.stop="ctxQueryData(it)"
+                  >
+                    <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+                      <path d="M4.5 3l8.5 5-8.5 5V3z" fill="currentColor" />
+                    </svg>
+                  </button>
+                  <button
+                    v-if="isRelationObject(it.objectType)"
+                    class="row-act-btn"
+                    title="View / Edit Table"
+                    @click.stop="browser.openTableInspector(it.owner, it.objectType, it.objectName, tabId)"
+                  >
+                    <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+                      <rect x="2" y="2.5" width="12" height="11" stroke="currentColor" stroke-width="1.4" />
+                      <path d="M2 6.5h12M8 6.5v7" stroke="currentColor" stroke-width="1.2" />
+                    </svg>
+                  </button>
+                  <button
+                    v-if="!isRelationObject(it.objectType) && isProgramObject(it.objectType)"
+                    class="row-act-btn"
+                    title="Edit Source"
+                    @click.stop="ctxEditProgram(it)"
+                  >
+                    <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+                      <path d="M11 2.5l2.5 2.5L6 12.5H3.5V10L11 2.5z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
+                    </svg>
+                  </button>
+                  <button
+                    class="row-act-btn"
+                    title="View DDL"
+                    @click.stop="ctxViewDDL(it)"
+                  >
+                    <svg width="10" height="10" viewBox="0 0 16 16" fill="none">
+                      <path d="M5.5 4.5L2 8l3.5 3.5M10.5 4.5L14 8l-3.5 3.5" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+                    </svg>
+                  </button>
                 </span>
               </div>
 
               <!-- Table sub-nodes: Columns, Indexes, Constraints, Triggers, Referenced by -->
               <div
-                v-if="(it.objectType === 'TABLE' || it.objectType === 'VIEW') && browser.expandedTables[browser.tableKey(it.owner, it.objectName)]"
+                v-if="isRelationObject(it.objectType) && browser.expandedTables[browser.tableKey(it.owner, it.objectName)]"
                 class="sub-block"
               >
                 <div
@@ -335,22 +569,29 @@ async function ctxDrop(item: ObjectItem) {
                   :key="sub"
                 >
                   <div class="sub-hdr" @click="browser.toggleTableSubCat(tabId, it.owner, it.objectName, sub)">
-                    {{ browser.expandedSubCats[browser.tableKey(it.owner, it.objectName) + ':' + sub] ? '▾' : '▸' }}
-                    {{ sub === 'references' ? 'Referenced by' : sub.charAt(0).toUpperCase() + sub.slice(1) }}
+                    <span class="fld-chev">{{ browser.expandedSubCats[browser.tableKey(it.owner, it.objectName) + ':' + sub] ? '▾' : '▸' }}</span>
+                    <span class="sub-label">{{ sub === 'references' ? 'Referenced by' : sub.charAt(0).toUpperCase() + sub.slice(1) }}</span>
+                    <span v-if="subCatCount(it.owner, it.objectName, sub) !== null" class="grp-cnt">
+                      ({{ subCatCount(it.owner, it.objectName, sub) }})
+                    </span>
                   </div>
 
-                  <template v-if="browser.expandedSubCats[browser.tableKey(it.owner, it.objectName) + ':' + sub]">
+                  <div
+                    v-if="browser.expandedSubCats[browser.tableKey(it.owner, it.objectName) + ':' + sub]"
+                    class="leaf-group"
+                  >
                     <template v-if="sub === 'columns'">
                       <div
                         v-for="col in browser.tableSubMeta[browser.tableKey(it.owner, it.objectName)]?.columns || []"
                         :key="col.columnName"
                         class="leaf-row mono"
+                        :title="`${col.columnName} ${col.dataType}${col.nullable ? '' : ' NOT NULL'}${col.comments ? '\n' + col.comments : ''}`"
                         draggable="true"
                         @dragstart="onDragStart(col.columnName, $event)"
                       >
                         <span v-if="col.isPk" class="pk-mark">PK</span>
-                        <span>{{ col.columnName }}</span>
-                        <span class="muted">{{ col.dataType }}</span>
+                        <span class="leaf-name">{{ col.columnName }}</span>
+                        <span class="leaf-type">{{ col.dataType }}</span>
                       </div>
                     </template>
                     <template v-else-if="sub === 'indexes'">
@@ -358,8 +599,10 @@ async function ctxDrop(item: ObjectItem) {
                         v-for="ix in browser.tableSubMeta[browser.tableKey(it.owner, it.objectName)]?.indexes || []"
                         :key="ix.indexName"
                         class="leaf-row mono"
+                        :title="`${ix.indexName} (${ix.columns})`"
                       >
-                        <span>{{ ix.indexName }} ({{ ix.columns }})</span>
+                        <span class="leaf-name">{{ ix.indexName }}</span>
+                        <span class="leaf-type">{{ ix.columns }}</span>
                       </div>
                     </template>
                     <template v-else-if="sub === 'constraints'">
@@ -367,8 +610,10 @@ async function ctxDrop(item: ObjectItem) {
                         v-for="cs in browser.tableSubMeta[browser.tableKey(it.owner, it.objectName)]?.constraints || []"
                         :key="cs.constraintName"
                         class="leaf-row mono"
+                        :title="`[${cs.constraintType}] ${cs.constraintName}`"
                       >
-                        <span>[{{ cs.constraintType }}] {{ cs.constraintName }}</span>
+                        <span class="pk-mark">{{ cs.constraintType }}</span>
+                        <span class="leaf-name">{{ cs.constraintName }}</span>
                       </div>
                     </template>
                     <template v-else-if="sub === 'triggers'">
@@ -377,7 +622,7 @@ async function ctxDrop(item: ObjectItem) {
                         :key="tr.objectName"
                         class="leaf-row mono"
                       >
-                        <span>{{ tr.objectName }}</span>
+                        <span class="leaf-name">{{ tr.objectName }}</span>
                       </div>
                     </template>
                     <template v-else-if="sub === 'references'">
@@ -386,14 +631,15 @@ async function ctxDrop(item: ObjectItem) {
                         :key="rf.owner + '.' + rf.objectName"
                         class="leaf-row mono"
                       >
-                        <span>{{ rf.objectType }} {{ rf.owner }}.{{ rf.objectName }}</span>
+                        <span class="leaf-type">{{ rf.objectType.slice(0, 3) }}</span>
+                        <span class="leaf-name">{{ rf.owner }}.{{ rf.objectName }}</span>
                       </div>
                     </template>
-                  </template>
+                  </div>
                 </div>
               </div>
             </div>
-          </template>
+          </div>
         </div>
       </div>
     </template>
@@ -401,7 +647,7 @@ async function ctxDrop(item: ObjectItem) {
     <!-- Context Menu -->
     <div v-if="ctxMenu.open && ctxMenu.item" class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
       <div
-        v-if="ctxMenu.item.objectType === 'TABLE' || ctxMenu.item.objectType === 'VIEW'"
+        v-if="isRelationObject(ctxMenu.item.objectType)"
         class="ctx-item"
         @click="ctxQueryData(ctxMenu.item)"
       >
@@ -415,14 +661,14 @@ async function ctxDrop(item: ObjectItem) {
         Edit Data (FOR UPDATE)
       </div>
       <div
-        v-if="ctxMenu.item.objectType === 'TABLE' || ctxMenu.item.objectType === 'VIEW'"
+        v-if="isRelationObject(ctxMenu.item.objectType)"
         class="ctx-item"
         @click="browser.openTableInspector(ctxMenu.item.owner, ctxMenu.item.objectType, ctxMenu.item.objectName, tabId)"
       >
         View / Edit Table...
       </div>
       <div
-        v-if="ctxMenu.item.objectType === 'TABLE' || ctxMenu.item.objectType === 'VIEW'"
+        v-if="isRelationObject(ctxMenu.item.objectType)"
         class="ctx-item"
         @click="ctxDescribe(ctxMenu.item)"
       >
@@ -495,103 +741,317 @@ async function ctxDrop(item: ObjectItem) {
   min-height: 0;
   background: var(--sb-bg);
   color: var(--sb-text);
+  user-select: none;
 }
 .ob-empty {
   padding: 16px 12px;
   color: var(--sb-muted);
   text-align: center;
+  font-size: 11px;
 }
 .ob-controls {
-  padding: 6px;
+  padding: 4px 5px;
   border-bottom: 1px solid var(--sb-border);
   background: var(--sb-deep);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 3px;
 }
 .ob-row {
   display: flex;
-  gap: 4px;
+  align-items: center;
+  gap: 2px;
 }
-.ob-row select,
-.ob-row input {
+.ob-scope {
   flex: 1;
   min-width: 0;
+  height: 20px;
+  font-size: 11px;
   background: var(--sb-bg);
   color: var(--sb-text);
-  border-color: var(--sb-border);
+  border: 1px solid var(--sb-border);
+  border-radius: 2px;
+  padding: 0 4px;
 }
-.ob-row button {
-  background: var(--sb-bg);
+.sb-icon-btn {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
   color: var(--sb-text);
-  border-color: var(--sb-border);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
 }
-.ob-row button:hover:not(:disabled) {
+.sb-icon-btn:hover,
+.sb-icon-btn.active {
   background: var(--sb-hover);
-  border-color: var(--accent-lime);
+  border-color: var(--sb-border);
 }
-.ob-msg {
+.preset-wrap {
+  position: relative;
+}
+.preset-pop {
+  position: absolute;
+  top: 22px;
+  right: 0;
+  z-index: 90;
+  min-width: 175px;
+  max-width: 240px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.28);
+  padding: 3px 0;
+}
+.preset-item {
+  display: flex;
+  align-items: center;
+  gap: 4px;
   padding: 4px 8px;
+  font-size: 11px;
+  cursor: pointer;
+}
+.preset-item:hover {
+  background: var(--bg-selected);
+}
+.preset-save {
+  color: var(--accent);
+  font-weight: 600;
+}
+.preset-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preset-del {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+}
+.preset-del:hover {
+  color: var(--danger);
+}
+.preset-sep {
+  border-top: 1px solid var(--border-color);
+  margin: 2px 0;
+}
+.preset-empty {
+  padding: 5px 8px;
+  font-size: 10.5px;
+  font-style: italic;
+  color: var(--text-muted);
+}
+.ob-flt-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.ob-flt-ico {
+  position: absolute;
+  left: 5px;
+  color: var(--sb-muted);
+  pointer-events: none;
+}
+.ob-flt-in {
+  width: 100%;
+  height: 20px;
+  padding: 0 18px 0 20px;
+  font-size: 11px;
+  background: var(--sb-bg);
+  color: var(--sb-text);
+  border: 1px solid var(--sb-border);
+  border-radius: 2px;
+}
+.ob-flt-in::placeholder {
+  color: var(--sb-muted);
+}
+.ob-flt-x {
+  position: absolute;
+  right: 2px;
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--sb-muted);
+  font-size: 11px;
+}
+.ob-flt-x:hover {
+  color: #FFFFFF;
+}
+.ob-err {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 3px 6px;
   font-size: 10px;
-  background: var(--sb-deep);
+  background: rgba(201, 59, 59, 0.2);
   border-bottom: 1px solid var(--sb-border);
-  color: var(--accent-lime);
+  color: #FFAAAA;
+}
+.ob-err-x {
+  border: none;
+  background: transparent;
+  color: inherit;
+  padding: 0 2px;
+  height: 14px;
 }
 .ob-tree {
   flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  padding: 2px 0;
+  padding: 3px 0;
 }
 .grp-hdr {
-  padding: 4px 8px;
-  font-weight: 600;
-  font-size: 11px;
-  cursor: pointer;
-  background: var(--sb-deep);
-  color: var(--sb-text);
-  border-bottom: 1px solid var(--sb-border);
+  height: 21px;
   display: flex;
-  justify-content: space-between;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px 0 5px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--sb-text);
+  cursor: pointer;
 }
 .grp-hdr:hover {
   background: var(--sb-hover);
 }
+.fld-chev {
+  width: 10px;
+  font-size: 10px;
+  color: var(--sb-muted);
+  text-align: center;
+  flex-shrink: 0;
+}
+.grp-ico,
+.obj-ico {
+  flex-shrink: 0;
+}
+.grp-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.grp-cnt {
+  font-size: 10px;
+  font-weight: 400;
+  color: var(--sb-muted);
+  margin-left: 2px;
+}
+.grp-children {
+  margin-left: 10px;
+  padding-left: 6px;
+  border-left: 1px dotted var(--sb-border);
+}
+.grp-empty {
+  padding: 2px 6px 2px 16px;
+  font-size: 10.5px;
+  font-style: italic;
+  color: var(--sb-muted);
+}
 .obj-row {
+  height: 20px;
   display: flex;
   align-items: center;
-  padding: 3px 6px;
-  cursor: pointer;
+  gap: 4px;
+  padding: 0 4px;
   font-size: 11px;
   color: var(--sb-text);
+  cursor: pointer;
 }
 .obj-row:hover {
   background: var(--sb-hover);
+}
+.obj-row.selected {
+  background: var(--sb-selected);
+  color: #FFFFFF;
 }
 .obj-row.invalid .obj-name {
   color: #F47A7A;
 }
 .exp-btn {
-  width: 14px;
-  display: inline-block;
+  width: 11px;
+  font-size: 10px;
   text-align: center;
+  color: var(--sb-muted);
+  flex-shrink: 0;
+}
+.exp-btn:hover {
   color: var(--accent-lime);
 }
 .exp-spacer {
-  width: 14px;
-  display: inline-block;
+  width: 11px;
+  flex-shrink: 0;
+}
+.type-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  flex-shrink: 0;
+}
+.inv-dot {
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #F47A7A;
+  flex-shrink: 0;
 }
 .obj-name {
   flex: 1;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.row-acts {
+  display: flex;
+  align-items: center;
+  gap: 1px;
+  opacity: 0;
+  flex-shrink: 0;
+}
+.obj-row:hover .row-acts,
+.obj-row.selected .row-acts {
+  opacity: 1;
+}
+.row-act-btn {
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--sb-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.row-act-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+  color: #FFFFFF;
+}
 .sub-block {
-  padding-left: 16px;
-  background: rgba(0, 0, 0, 0.14);
+  margin-left: 11px;
+  padding-left: 6px;
+  border-left: 1px dotted var(--sb-border);
 }
 .sub-hdr {
-  padding: 2px 4px;
+  height: 19px;
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  padding: 0 4px;
   font-size: 11px;
   color: var(--sb-muted);
   cursor: pointer;
@@ -600,27 +1060,54 @@ async function ctxDrop(item: ObjectItem) {
   background: var(--sb-hover);
   color: var(--sb-text);
 }
+.sub-label {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.leaf-group {
+  margin-left: 10px;
+  padding-left: 5px;
+  border-left: 1px dotted var(--sb-border);
+}
 .leaf-row {
-  padding: 2px 6px 2px 14px;
-  font-size: 10px;
+  height: 18px;
+  padding: 0 4px;
+  font-size: 10.5px;
   display: flex;
-  gap: 5px;
+  align-items: center;
+  gap: 4px;
   color: var(--sb-text);
   white-space: nowrap;
+  overflow: hidden;
+}
+.leaf-row:hover {
+  background: var(--sb-hover);
+}
+.leaf-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.leaf-type {
+  font-size: 9.5px;
+  color: var(--sb-muted);
+  flex-shrink: 0;
+  max-width: 96px;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 .pk-mark {
   color: var(--accent-lime);
   font-weight: 700;
+  font-size: 9.5px;
+  flex-shrink: 0;
 }
 .type-tag {
   font-size: 9px;
   color: var(--sb-muted);
   margin-right: 4px;
-}
-.muted {
-  color: var(--sb-muted);
 }
 .ctx-menu {
   position: fixed;

@@ -186,6 +186,12 @@ export const useBrowserStore = defineStore('browser', () => {
     expandedTables.value[k] = !expandedTables.value[k]
   }
 
+  function collapseAll() {
+    expandedGroups.value = {}
+    expandedTables.value = {}
+    expandedSubCats.value = {}
+  }
+
   async function toggleTableSubCat(
     tabId: string,
     owner: string,
@@ -240,6 +246,7 @@ export const useBrowserStore = defineStore('browser', () => {
     reloadExpandedGroups,
     tableKey,
     toggleTable,
+    collapseAll,
     toggleTableSubCat
   }
 })
