@@ -13,6 +13,7 @@ import appIcon from '../../assets/app-icon.png'
 defineProps<{
   isConnected: boolean
   canExecute: boolean
+  canSave: boolean
   isRunning: boolean
   isProgramTab: boolean
   dirtyTx: boolean
@@ -21,6 +22,9 @@ defineProps<{
 
 const emit = defineEmits<{
   (e: 'newSql'): void
+  (e: 'openFile'): void
+  (e: 'save'): void
+  (e: 'saveAs'): void
   (e: 'execute'): void
   (e: 'breakExec'): void
   (e: 'explain'): void
@@ -214,8 +218,22 @@ async function openPluginsFolder() {
             <span>New Test Window</span><span class="m-key"></span>
           </div>
           <div class="m-sep"></div>
-          <div class="m-item" @click="runAndClose(() => prog.openProgramFromFile())">
-            <span>Open File...</span><span class="m-key"></span>
+          <div class="m-item" @click="runAndClose(() => emit('openFile'))">
+            <span>Open File...</span><span class="m-key">Ctrl+O</span>
+          </div>
+          <div
+            class="m-item"
+            :class="{ disabled: !canSave }"
+            @click="canSave && runAndClose(() => emit('save'))"
+          >
+            <span>Save</span><span class="m-key">Ctrl+S</span>
+          </div>
+          <div
+            class="m-item"
+            :class="{ disabled: !canSave }"
+            @click="canSave && runAndClose(() => emit('saveAs'))"
+          >
+            <span>Save As...</span><span class="m-key">Ctrl+Shift+S</span>
           </div>
           <div v-if="store.settings.recentFiles?.length" class="m-hdr">Recent Files</div>
           <div
@@ -513,11 +531,20 @@ async function openPluginsFolder() {
         <span>New SQL</span>
       </button>
 
-      <button title="Open .sql / .pck / .prc file" @click="prog.openProgramFromFile()">
+      <button title="Open .sql / .pck / .prc / .tst file (Ctrl+O)" @click="emit('openFile')">
         <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
           <path d="M2 4.5h4l1.3 1.5H14v7H2v-8.5z" stroke="#11769C" stroke-width="1.3" stroke-linejoin="round" />
         </svg>
         <span class="tb-txt-opt">Open</span>
+      </button>
+
+      <button :disabled="!canSave" title="Save File (Ctrl+S)" @click="emit('save')">
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <path d="M3 2.5h8l2.5 2.5v8.5h-10.5v-11z" stroke="#11769C" stroke-width="1.3" stroke-linejoin="round" />
+          <path d="M5.5 2.5v3.5h4.5v-3.5" stroke="#11769C" stroke-width="1.2" />
+          <rect x="5" y="9" width="6" height="4.5" stroke="#11769C" stroke-width="1.2" />
+        </svg>
+        <span class="tb-txt-opt">Save</span>
       </button>
 
       <div class="tb-sep"></div>

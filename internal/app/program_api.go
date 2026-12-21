@@ -24,7 +24,7 @@ type LocalTextFile struct {
 }
 
 type OpenedFileResult struct {
-	Kind     string                  `json:"kind"` // sql | program
+	Kind     string                  `json:"kind"` // sql | program | test
 	FilePath string                  `json:"filePath"`
 	Name     string                  `json:"name"`
 	Text     string                  `json:"text"`
@@ -140,7 +140,68 @@ func (a *ProgramAPI) OpenProgramFile() (services.ProgramSource, error) {
 	return services.ParseProgramFile(path, string(raw)), nil
 }
 
-// OpenFileByPath loads a local .sql or PL/SQL program file by path (used by Recent Files & Drag-and-Drop).
+func (a *ProgramAPI) saveDialogDir(existingPath string) string {
+	p := strings.TrimSpace(existingPath)
+	if p != "" {
+		dir := filepath.Dir(p)
+		if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
+			return dir
+		}
+	}
+	return a.defaultSqlDirectory()
+}
+
+func sanitizeDefaultFilename(name, fallbackExt string) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(name) {
+		switch r {
+		case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
+			b.WriteByte('_')
+		default:
+			if r < 0x20 {
+				b.WriteByte('_')
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	clean := strings.TrimRight(b.String(), ". ")
+	if clean == "" {
+		clean = "untitled"
+	}
+	ext := strings.TrimSpace(fallbackExt)
+	if ext != "" && !strings.HasPrefix(ext, ".") {
+		ext = "." + ext
+	}
+	if ext != "" && filepath.Ext(clean) == "" {
+		clean += ext
+	}
+	return clean
+}
+
+// OpenFile opens a native file dialog for SQL, PL/SQL program, and Test scripts and routes via OpenFileByPath.
+func (a *ProgramAPI) OpenFile() (OpenedFileResult, error) {
+	if a.ctx == nil {
+		return OpenedFileResult{}, fmt.Errorf("wails context unavailable")
+	}
+	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title:            "Open SQL / PL/SQL File",
+		DefaultDirectory: a.defaultSqlDirectory(),
+		Filters: []runtime.FileFilter{
+			{DisplayName: "SQL & PL/SQL Files (*.sql, *.pck, *.spc, *.bdy, *.prc, *.fnc, *.trg, *.vw, *.tst)", Pattern: "*.sql;*.pck;*.spc;*.bdy;*.prc;*.fnc;*.trg;*.vw;*.tst"},
+			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+		},
+	})
+	if err != nil {
+		return OpenedFileResult{}, err
+	}
+	if strings.TrimSpace(path) == "" {
+		return OpenedFileResult{}, nil
+	}
+	return a.OpenFileByPath(path)
+}
+
+// OpenFileByPath loads a local .sql, .tst, or PL/SQL program file by path (used by OpenFile, Recent Files & Drag-and-Drop).
 func (a *ProgramAPI) OpenFileByPath(filePath string) (OpenedFileResult, error) {
 	p := strings.TrimSpace(filePath)
 	if p == "" {
@@ -166,6 +227,13 @@ func (a *ProgramAPI) OpenFileByPath(filePath string) (OpenedFileResult, error) {
 			FilePath: p,
 			Name:     filepath.Base(p),
 			Program:  &ps,
+		}, nil
+	case ".tst":
+		return OpenedFileResult{
+			Kind:     "test",
+			FilePath: p,
+			Name:     filepath.Base(p),
+			Text:     string(raw),
 		}, nil
 	default:
 		return OpenedFileResult{
@@ -219,8 +287,8 @@ func (a *ProgramAPI) SaveProgramFile(src services.ProgramSource, saveAs bool) (s
 		}
 		chosen, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
 			Title:            "Save PL/SQL Program",
-			DefaultDirectory: a.defaultSqlDirectory(),
-			DefaultFilename:  strings.ToLower(defName) + defExt,
+			DefaultDirectory: a.saveDialogDir(src.FilePath),
+			DefaultFilename:  sanitizeDefaultFilename(defName, defExt),
 			Filters: []runtime.FileFilter{
 				{DisplayName: "PL/SQL Program (*.pck, *.spc, *.bdy, *.prc, *.fnc, *.trg, *.vw, *.sql)", Pattern: "*.pck;*.spc;*.bdy;*.prc;*.fnc;*.trg;*.vw;*.sql"},
 				{DisplayName: "All Files (*.*)", Pattern: "*.*"},
@@ -237,6 +305,39 @@ func (a *ProgramAPI) SaveProgramFile(src services.ProgramSource, saveAs bool) (s
 
 	content := services.FormatProgramFile(src)
 	if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+		applog.Error("FILE", "SaveProgramFile failed path=%s err=%v", target, err)
+		return "", err
+	}
+	return target, nil
+}
+
+// SaveTextFile saves a SQL or Test window buffer to disk, prompting via SaveFileDialog when saveAs is true or filePath is empty.
+func (a *ProgramAPI) SaveTextFile(filePath, defaultName, content string, saveAs bool) (string, error) {
+	target := strings.TrimSpace(filePath)
+	if saveAs || target == "" {
+		if a.ctx == nil {
+			return "", fmt.Errorf("wails context unavailable")
+		}
+		chosen, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+			Title:            "Save File",
+			DefaultDirectory: a.saveDialogDir(target),
+			DefaultFilename:  sanitizeDefaultFilename(defaultName, ".sql"),
+			Filters: []runtime.FileFilter{
+				{DisplayName: "SQL & Test Files (*.sql, *.tst, *.txt)", Pattern: "*.sql;*.tst;*.txt"},
+				{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+			},
+		})
+		if err != nil {
+			return "", err
+		}
+		if strings.TrimSpace(chosen) == "" {
+			return "", nil
+		}
+		target = chosen
+	}
+
+	if err := os.WriteFile(target, []byte(content), 0o644); err != nil {
+		applog.Error("FILE", "SaveTextFile failed path=%s err=%v", target, err)
 		return "", err
 	}
 	return target, nil

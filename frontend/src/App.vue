@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
-import { useConnectionStore } from './stores/connectionStore'
+import { useConnectionStore, type WorkspaceTab } from './stores/connectionStore'
 import { useWorkspaceStore } from './stores/workspaceStore'
 import { useProgramStore } from './stores/programStore'
 import { useTestStore } from './stores/testStore'
@@ -8,7 +8,7 @@ import { useToolsStore } from './stores/toolsStore'
 import { useBrowserStore } from './stores/browserStore'
 import { useToastStore } from './stores/toastStore'
 import { useDialogStore } from './stores/dialogStore'
-import { azurApi, isWailsRuntime, type MemoryUsage } from './api/azursql'
+import { azurApi, isWailsRuntime, type MemoryUsage, type OpenedFileResult } from './api/azursql'
 import { DEFAULT_KEY_BINDINGS, matchesShortcut } from './utils/shortcuts'
 import ConnectionTree from './components/connection/ConnectionTree.vue'
 import LogonModal from './components/connection/LogonModal.vue'
@@ -76,19 +76,48 @@ function isTabUnsaved(tabId: string): boolean {
   if (!tab) return false
   if (tab.kind === 'sql') {
     const ws = workspace.stateMap[tabId]
-    if (!ws) return false
-    const trimmed = ws.sqlText.trim()
-    return (
-      trimmed !== '' &&
-      trimmed !== '-- Press F8 to execute statement at cursor\nSELECT USER, SYSDATE FROM DUAL;'
-    )
+    return Boolean(ws && workspace.isSqlDirty(ws))
   }
   if (tab.kind === 'program') {
     const p = prog.programMap[tabId]
-    if (!p) return false
-    return p.specSource !== p.savedSpecSource || (p.hasBody && p.bodySource !== p.savedBodySource)
+    return Boolean(p && (prog.isSpecDirty(p) || prog.isBodyDirty(p)))
+  }
+  if (tab.kind === 'test') {
+    const ts = testStore.testMap[tabId]
+    return Boolean(ts && testStore.isTestDirty(ts))
   }
   return false
+}
+
+function normalizeFilePath(p: string): string {
+  return p.trim().replace(/\\/g, '/').toLowerCase()
+}
+
+function tabFilePath(tabId: string, kind: WorkspaceTab['kind']): string {
+  if (kind === 'sql') return workspace.stateMap[tabId]?.filePath || ''
+  if (kind === 'program') return prog.programMap[tabId]?.filePath || ''
+  if (kind === 'test') return testStore.testMap[tabId]?.filePath || ''
+  return ''
+}
+
+const canSaveActive = computed(() =>
+  ['sql', 'program', 'test'].includes(store.activeTab?.kind ?? '')
+)
+
+async function handleSaveActive(saveAs = false) {
+  const tab = store.activeTab
+  if (!tab) return
+  let saved = false
+  if (tab.kind === 'sql') {
+    saved = await workspace.saveSqlFile(tab.tabId, saveAs)
+  } else if (tab.kind === 'program') {
+    saved = await prog.saveProgramFile(tab.tabId, saveAs)
+  } else if (tab.kind === 'test') {
+    saved = await testStore.saveTestFile(tab.tabId, saveAs)
+  }
+  if (saved) {
+    void tools.saveRecoveryNow()
+  }
 }
 
 const dirtyUnsavedCount = computed(() => {
@@ -134,28 +163,66 @@ async function handleCloseTab(tabId: string) {
   store.closeTab(tabId)
 }
 
+async function applyOpenedFile(res: OpenedFileResult) {
+  if (!res || (!res.filePath && !res.text && !res.program)) return
+  if (res.filePath) {
+    const targetNorm = normalizeFilePath(res.filePath)
+    const existing = store.tabs.find((t) => {
+      const fp = tabFilePath(t.tabId, t.kind)
+      return fp !== '' && normalizeFilePath(fp) === targetNorm
+    })
+    if (existing) {
+      store.activeTabId = existing.tabId
+      toast.info(`Switched to already open file: ${res.name || existing.title}`)
+      await store.trackRecentFile(res.filePath)
+      return
+    }
+  }
+  if (res.kind === 'program' && res.program) {
+    const tab = store.createProgramTab(res.program.objectName || res.name)
+    const st = prog.ensureProgramState(tab.tabId)
+    st.owner = res.program.owner
+    st.objectName = res.program.objectName
+    st.objectType = res.program.objectType || 'PROCEDURE'
+    st.hasBody = res.program.hasBody
+    st.specSource = res.program.specSource
+    st.bodySource = res.program.bodySource
+    st.savedSpecSource = res.program.specSource
+    st.savedBodySource = res.program.bodySource
+    st.filePath = res.filePath
+    st.activeSection = !res.program.specSource && res.program.bodySource ? 'body' : 'spec'
+    st.lastMessage = `Opened ${res.filePath}`
+  } else if (res.kind === 'test') {
+    const tab = store.createTestTab(res.name || 'Test Script')
+    const st = testStore.ensureTestState(tab.tabId)
+    st.script = res.text
+    st.savedScript = res.text
+    st.filePath = res.filePath
+    st.scriptKey = res.filePath ? `file:${normalizeFilePath(res.filePath)}` : tab.tabId
+    void testStore.scanBinds(tab.tabId)
+  } else {
+    workspace.openSqlInNewTab(res.name || 'SQL File', res.text, false, res.filePath)
+  }
+  if (res.filePath) {
+    await store.trackRecentFile(res.filePath)
+  }
+}
+
+async function handleOpenFile() {
+  if (!isWailsRuntime()) return
+  try {
+    const res = await azurApi.openFile()
+    await applyOpenedFile(res)
+  } catch (e) {
+    store.lastBannerError = e instanceof Error ? e.message : String(e)
+  }
+}
+
 async function openFileByPath(filePath: string) {
   if (!filePath) return
   try {
     const res = await azurApi.openFileByPath(filePath)
-    if (res.kind === 'program' && res.program) {
-      const tab = store.createProgramTab(res.program.objectName || res.name)
-      const st = prog.ensureProgramState(tab.tabId)
-      st.owner = res.program.owner
-      st.objectName = res.program.objectName
-      st.objectType = res.program.objectType || 'PROCEDURE'
-      st.hasBody = res.program.hasBody
-      st.specSource = res.program.specSource
-      st.bodySource = res.program.bodySource
-      st.savedSpecSource = res.program.specSource
-      st.savedBodySource = res.program.bodySource
-      st.filePath = res.filePath
-      st.activeSection = !res.program.specSource && res.program.bodySource ? 'body' : 'spec'
-      st.lastMessage = `Opened ${res.filePath}`
-    } else {
-      workspace.openSqlInNewTab(res.name || 'SQL File', res.text, false)
-    }
-    await store.trackRecentFile(res.filePath)
+    await applyOpenedFile(res)
   } catch (e) {
     store.lastBannerError = e instanceof Error ? e.message : String(e)
   }
@@ -179,9 +246,16 @@ async function onHtmlFileDrop(e: DragEvent) {
       continue
     }
     const ext = (f.name.split('.').pop() || '').toLowerCase()
-    if (['sql', 'pck', 'spc', 'bdy', 'prc', 'fnc', 'trg', 'vw'].includes(ext)) {
+    if (['sql', 'pck', 'spc', 'bdy', 'prc', 'fnc', 'trg', 'vw', 'tst'].includes(ext)) {
       const txt = await f.text()
-      workspace.openSqlInNewTab(f.name, txt, false)
+      if (ext === 'tst') {
+        const tab = store.createTestTab(f.name)
+        const st = testStore.ensureTestState(tab.tabId)
+        st.script = txt
+        st.savedScript = txt
+      } else {
+        workspace.openSqlInNewTab(f.name, txt, false)
+      }
     }
   }
 }
@@ -257,12 +331,16 @@ function onKeyDown(e: KeyboardEvent) {
     if (store.activeTabId) {
       workspace.toggleCommentTabEditor(store.activeTabId)
     }
-  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-    if (store.activeTab?.kind === 'program') {
-      e.preventDefault()
-      e.stopPropagation()
-      prog.saveProgramFile(store.activeTab.tabId, e.shiftKey)
+  } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
+    e.preventDefault()
+    e.stopPropagation()
+    if (canSaveActive.value) {
+      void handleSaveActive(e.shiftKey)
     }
+  } else if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === 'o') {
+    e.preventDefault()
+    e.stopPropagation()
+    void handleOpenFile()
   } else if (matchesShortcut(e, kb.commit)) {
     e.preventDefault()
     e.stopPropagation()
@@ -498,11 +576,15 @@ const activeGridRowCount = computed(() => {
     <TopNavigation
       :is-connected="isConnected"
       :can-execute="canExecuteActive"
+      :can-save="canSaveActive"
       :is-running="isRunning"
       :is-program-tab="store.activeTab?.kind === 'program'"
       :dirty-tx="Boolean(store.activeTab?.session?.dirtyTx)"
       :sidebar-collapsed="sidebarCollapsed"
       @new-sql="handleNewTab"
+      @open-file="handleOpenFile"
+      @save="handleSaveActive(false)"
+      @save-as="handleSaveActive(true)"
       @execute="handleF8Action"
       @break-exec="handleBreakActive"
       @explain="handleExplainAction"
@@ -538,12 +620,13 @@ const activeGridRowCount = computed(() => {
                 { active: tab.tabId === store.activeTabId },
                 tab.session ? 'stripe-' + tab.session.envTag : ''
               ]"
-              :title="tab.title"
+              :title="tabFilePath(tab.tabId, tab.kind) || tab.title"
               @click="store.activeTabId = tab.tabId"
             >
               <span class="dot" :class="tab.session ? 'st-' + tab.session.status : 'st-none'"></span>
               <span class="tab-title">{{ tab.title }}</span>
-              <span v-if="tab.session?.dirtyTx" class="dirty-mark">*</span>
+              <span v-if="isTabUnsaved(tab.tabId)" class="unsaved-mark" title="Unsaved file changes">•</span>
+              <span v-if="tab.session?.dirtyTx" class="dirty-mark" title="Uncommitted transaction">*</span>
               <button class="tab-close" @click.stop="handleCloseTab(tab.tabId)">×</button>
             </div>
           </div>
@@ -991,6 +1074,11 @@ const activeGridRowCount = computed(() => {
 }
 .st-none {
   background: #8CA3A8;
+}
+.unsaved-mark {
+  color: var(--accent);
+  font-weight: 700;
+  line-height: 1;
 }
 .dirty-mark {
   color: var(--danger);

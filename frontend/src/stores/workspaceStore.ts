@@ -4,6 +4,7 @@ import { azurApi, isWailsRuntime, type QueryResultSet } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
 import { useToastStore } from './toastStore'
 import { useDialogStore } from './dialogStore'
+import { formatOracleSql } from '../components/editor/sqlFormatter'
 
 export interface SqlEditorSnapshot {
   text: string
@@ -15,6 +16,8 @@ export interface SqlEditorSnapshot {
 export interface SqlTabRuntime {
   tabId: string
   sqlText: string
+  savedSqlText: string
+  filePath: string
   cursorLine: number
   cursorCol: number
   autoSelect: boolean
@@ -72,9 +75,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function ensureTabState(tabId: string): SqlTabRuntime {
     if (!stateMap[tabId]) {
+      const initialSql = '-- Press F8 to execute statement at cursor\nSELECT USER, SYSDATE FROM DUAL;\n'
       stateMap[tabId] = {
         tabId,
-        sqlText: '-- Press F8 to execute statement at cursor\nSELECT USER, SYSDATE FROM DUAL;\n',
+        sqlText: initialSql,
+        savedSqlText: initialSql,
+        filePath: '',
         cursorLine: 2,
         cursorCol: 1,
         autoSelect: connStore.settings.autoSelectDefault,
@@ -89,6 +95,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
     }
     return stateMap[tabId]
+  }
+
+  function isSqlDirty(st: SqlTabRuntime): boolean {
+    return st.sqlText !== st.savedSqlText
   }
 
   function removeTabState(tabId: string) {
@@ -247,12 +257,14 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
   }
 
-  function openSqlInNewTab(title: string, sqlText: string, autoExec = false) {
+  function openSqlInNewTab(title: string, sqlText: string, autoExec = false, filePath = '') {
     const prevTab = connStore.tabs.find((t) => t.tabId === connStore.activeTabId)
     const created = connStore.createSqlTab(false)
     created.title = title
     const st = ensureTabState(created.tabId)
     st.sqlText = sqlText
+    st.savedSqlText = sqlText
+    st.filePath = filePath
     st.autoSelect = false
 
     const pinAndRun = async () => {
@@ -271,12 +283,49 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     if (isWailsRuntime()) {
       pinAndRun()
     }
+    return created
+  }
+
+  async function saveSqlFile(tabId: string, saveAs = false): Promise<boolean> {
+    if (!isWailsRuntime()) return false
+    const st = ensureTabState(tabId)
+    const snap = snapshotProviders.get(tabId)?.()
+    if (snap) {
+      st.sqlText = snap.text
+      st.cursorLine = snap.cursorLine
+      st.cursorCol = snap.cursorCol
+    }
+    if (connStore.settings.sqlFormatBeforeSave && st.sqlText.trim()) {
+      st.sqlText = formatOracleSql(st.sqlText, {
+        keywordCase: connStore.settings.sqlFormatKeywordCase,
+        tabSize: connStore.settings.editorTabSize,
+        insertSpaces: connStore.settings.editorInsertSpaces
+      })
+    }
+    const tab = connStore.tabs.find((t) => t.tabId === tabId)
+    const existingBase = st.filePath.split(/[/\\]/).pop() || ''
+    const defaultName = existingBase || `${(tab?.title || 'query').replace(/\s+/g, '_').toLowerCase()}.sql`
+    try {
+      const path = await azurApi.saveTextFile(st.filePath, defaultName, st.sqlText, saveAs)
+      if (!path) return false
+      st.filePath = path
+      st.savedSqlText = st.sqlText
+      const base = path.split(/[/\\]/).pop()
+      if (tab && base) tab.title = base
+      toast.success(`Saved ${path}`)
+      connStore.trackRecentFile(path).catch(() => {})
+      return true
+    } catch (e) {
+      toast.error('Save failed: ' + (e instanceof Error ? e.message : String(e)))
+      return false
+    }
   }
 
   return {
     stateMap,
     activeState,
     ensureTabState,
+    isSqlDirty,
     removeTabState,
     registerSnapshotProvider,
     unregisterSnapshotProvider,
@@ -289,6 +338,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     cancelTab,
     fetchNext,
     fetchAll,
-    openSqlInNewTab
+    openSqlInNewTab,
+    saveSqlFile
   }
 })

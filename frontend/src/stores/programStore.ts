@@ -269,8 +269,8 @@ export const useProgramStore = defineStore('program', () => {
     pinTabToActiveProfile(tab.tabId, prevTabId).catch(() => {})
   }
 
-  async function saveProgramFile(tabId: string, saveAs = false) {
-    if (!isWailsRuntime()) return
+  async function saveProgramFile(tabId: string, saveAs = false): Promise<boolean> {
+    if (!isWailsRuntime()) return false
     const st = ensureProgramState(tabId)
     if (connStore.settings.sqlFormatBeforeSave) {
       const fmtOpts = {
@@ -281,28 +281,40 @@ export const useProgramStore = defineStore('program', () => {
       if (st.specSource.trim()) st.specSource = formatOracleSql(st.specSource, fmtOpts)
       if (st.hasBody && st.bodySource.trim()) st.bodySource = formatOracleSql(st.bodySource, fmtOpts)
     }
-    const path = await azurApi.saveProgramFile(
-      {
-        owner: st.owner,
-        objectName: st.objectName,
-        objectType: st.objectType,
-        specSource: st.specSource,
-        bodySource: st.bodySource,
-        hasBody: st.hasBody,
-        filePath: st.filePath,
-        specStatus: st.specStatus,
-        bodyStatus: st.bodyStatus,
-        errors: st.errors
-      },
-      saveAs
-    )
-    if (path) {
+    try {
+      const path = await azurApi.saveProgramFile(
+        {
+          owner: st.owner,
+          objectName: st.objectName,
+          objectType: st.objectType,
+          specSource: st.specSource,
+          bodySource: st.bodySource,
+          hasBody: st.hasBody,
+          filePath: st.filePath,
+          specStatus: st.specStatus,
+          bodyStatus: st.bodyStatus,
+          errors: st.errors
+        },
+        saveAs
+      )
+      if (!path) return false
       st.filePath = path
       st.savedSpecSource = st.specSource
       st.savedBodySource = st.bodySource
       st.lastMessage = `Saved to ${path}`
+      const tab = connStore.tabs.find((t) => t.tabId === tabId)
+      const base = path.split(/[/\\]/).pop()
+      if (tab && !st.objectName && base) {
+        tab.title = base
+      }
       toast.success(`Saved ${path}`)
       connStore.trackRecentFile(path).catch(() => {})
+      return true
+    } catch (e) {
+      const msg = 'Save failed: ' + (e instanceof Error ? e.message : String(e))
+      st.lastMessage = msg
+      toast.error(msg)
+      return false
     }
   }
 

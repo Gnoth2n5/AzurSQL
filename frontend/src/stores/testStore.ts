@@ -11,10 +11,13 @@ import {
 } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
 import { useToastStore } from './toastStore'
+import { formatOracleSql } from '../components/editor/sqlFormatter'
 
 export interface TestTabRuntime {
   tabId: string
   script: string
+  savedScript: string
+  filePath: string
   scriptKey: string
   binds: BindVariable[]
   cursors: Record<string, QueryResultSet>
@@ -50,9 +53,13 @@ export const useTestStore = defineStore('test', () => {
 
   function ensureTestState(tabId: string): TestTabRuntime {
     if (!testMap[tabId]) {
+      const initialScript =
+        "BEGIN\n  -- Example Test Script with Bind Variable & DBMS_OUTPUT\n  DBMS_OUTPUT.PUT_LINE('Hello ' || :p_name);\n  :p_out := UPPER(:p_name);\nEND;\n"
       testMap[tabId] = {
         tabId,
-        script: "BEGIN\n  -- Example Test Script with Bind Variable & DBMS_OUTPUT\n  DBMS_OUTPUT.PUT_LINE('Hello ' || :p_name);\n  :p_out := UPPER(:p_name);\nEND;\n",
+        script: initialScript,
+        savedScript: initialScript,
+        filePath: '',
         scriptKey: 'custom:default',
         binds: [
           { name: 'p_name', type: 'String', direction: 'IN', value: 'AzurSQL', isNull: false },
@@ -71,6 +78,10 @@ export const useTestStore = defineStore('test', () => {
       }
     }
     return testMap[tabId]
+  }
+
+  function isTestDirty(st: TestTabRuntime): boolean {
+    return st.script !== st.savedScript
   }
 
   function ensurePlanState(tabId: string): PlanTabRuntime {
@@ -124,6 +135,7 @@ export const useTestStore = defineStore('test', () => {
       await inheritConnection(tab.tabId, srcId)
       const gen = await azurApi.generateTestScript(tab.tabId, owner, packageName, objectName, overload)
       st.script = gen.script
+      st.savedScript = gen.script
       st.scriptKey = gen.scriptKey
       st.binds = gen.binds
       st.activeBottomTab = 'variables'
@@ -286,14 +298,45 @@ export const useTestStore = defineStore('test', () => {
     st.viewMode = 'compare'
   }
 
+  async function saveTestFile(tabId: string, saveAs = false): Promise<boolean> {
+    if (!isWailsRuntime()) return false
+    const st = ensureTestState(tabId)
+    if (connStore.settings.sqlFormatBeforeSave && st.script.trim()) {
+      st.script = formatOracleSql(st.script, {
+        keywordCase: connStore.settings.sqlFormatKeywordCase,
+        tabSize: connStore.settings.editorTabSize,
+        insertSpaces: connStore.settings.editorInsertSpaces
+      })
+    }
+    const tab = connStore.tabs.find((t) => t.tabId === tabId)
+    const existingBase = st.filePath.split(/[/\\]/).pop() || ''
+    const defaultName = existingBase || `${(tab?.title || 'test').replace(/\s+/g, '_').toLowerCase()}.tst`
+    try {
+      const path = await azurApi.saveTextFile(st.filePath, defaultName, st.script, saveAs)
+      if (!path) return false
+      st.filePath = path
+      st.savedScript = st.script
+      const base = path.split(/[/\\]/).pop()
+      if (tab && base) tab.title = base
+      toast.success(`Saved ${path}`)
+      connStore.trackRecentFile(path).catch(() => {})
+      return true
+    } catch (e) {
+      toast.error('Save failed: ' + (e instanceof Error ? e.message : String(e)))
+      return false
+    }
+  }
+
   return {
     testMap,
     planMap,
     ensureTestState,
     ensurePlanState,
+    isTestDirty,
     removeTabState,
     openBlankTestTab,
     openTestForObject,
+    saveTestFile,
     scanBinds,
     executeTestTab,
     cancelTestTab,

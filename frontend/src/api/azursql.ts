@@ -72,7 +72,7 @@ export interface AppSettings {
 }
 
 export interface OpenedFileResult {
-  kind: 'sql' | 'program'
+  kind: 'sql' | 'program' | 'test'
   filePath: string
   name: string
   text: string
@@ -710,8 +710,10 @@ interface ProgramAPIBindings {
   CancelInvalidCompile(tabId: string): Promise<void>
   OpenProgramFile(): Promise<ProgramSource>
   OpenTextFile(): Promise<LocalTextFile>
+  OpenFile(): Promise<OpenedFileResult>
   OpenFileByPath(filePath: string): Promise<OpenedFileResult>
   SaveProgramFile(src: ProgramSource, saveAs: boolean): Promise<string>
+  SaveTextFile(filePath: string, defaultName: string, content: string, saveAs: boolean): Promise<string>
   LoadObjectSourceFromProfile(
     profileId: number,
     passwordOverride: string,
@@ -981,9 +983,12 @@ export const azurApi = {
   cancelInvalidCompile: (tabId: string): Promise<void> => getProgramAPI().CancelInvalidCompile(tabId),
   openProgramFile: (): Promise<ProgramSource> => getProgramAPI().OpenProgramFile(),
   openTextFile: (): Promise<LocalTextFile> => getProgramAPI().OpenTextFile(),
+  openFile: (): Promise<OpenedFileResult> => getProgramAPI().OpenFile(),
   openFileByPath: (filePath: string): Promise<OpenedFileResult> => getProgramAPI().OpenFileByPath(filePath),
   saveProgramFile: (src: ProgramSource, saveAs: boolean): Promise<string> =>
     getProgramAPI().SaveProgramFile(src, saveAs),
+  saveTextFile: (filePath: string, defaultName: string, content: string, saveAs: boolean): Promise<string> =>
+    getProgramAPI().SaveTextFile(filePath, defaultName, content, saveAs),
   loadObjectSourceFromProfile: (
     profileId: number,
     passwordOverride: string,

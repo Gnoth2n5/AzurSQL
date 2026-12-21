@@ -361,10 +361,15 @@ export const useToolsStore = defineStore('tools', () => {
       let isDirty = Boolean(tab.session?.dirtyTx)
       if (tab.kind === 'sql') {
         const st = workspace.ensureTabState(tab.tabId)
-        content = { sqlText: st.sqlText, autoSelect: st.autoSelect, enableDbmsOutput: st.enableDbmsOutput }
-        if (st.sqlText.trim() && !st.sqlText.includes('-- Press F8 to execute statement at cursor')) {
-          isDirty = true
+        filePath = st.filePath
+        content = {
+          sqlText: st.sqlText,
+          savedSqlText: st.savedSqlText,
+          filePath: st.filePath,
+          autoSelect: st.autoSelect,
+          enableDbmsOutput: st.enableDbmsOutput
         }
+        isDirty = isDirty || workspace.isSqlDirty(st)
       } else if (tab.kind === 'program') {
         const st = prog.ensureProgramState(tab.tabId)
         filePath = st.filePath
@@ -384,8 +389,16 @@ export const useToolsStore = defineStore('tools', () => {
         isDirty = isDirty || progDirty
       } else if (tab.kind === 'test') {
         const st = testStore.ensureTestState(tab.tabId)
-        content = { script: st.script, scriptKey: st.scriptKey, binds: st.binds, enableDbmsOutput: st.enableDbmsOutput }
-        isDirty = true
+        filePath = st.filePath
+        content = {
+          script: st.script,
+          savedScript: st.savedScript,
+          filePath: st.filePath,
+          scriptKey: st.scriptKey,
+          binds: st.binds,
+          enableDbmsOutput: st.enableDbmsOutput
+        }
+        isDirty = isDirty || testStore.isTestDirty(st)
       } else if (tab.kind === 'plan') {
         const st = testStore.ensurePlanState(tab.tabId)
         content = { sqlText: st.sqlText }
@@ -420,6 +433,12 @@ export const useToolsStore = defineStore('tools', () => {
         try {
           const parsed = JSON.parse(r.contentJson || '{}')
           if (typeof parsed.sqlText === 'string') st.sqlText = parsed.sqlText
+          st.filePath = typeof parsed.filePath === 'string' ? parsed.filePath : (r.filePath || '')
+          if (typeof parsed.savedSqlText === 'string') {
+            st.savedSqlText = parsed.savedSqlText
+          } else if (st.filePath && !r.isDirty) {
+            st.savedSqlText = st.sqlText
+          }
           if (typeof parsed.autoSelect === 'boolean') st.autoSelect = parsed.autoSelect
           if (typeof parsed.enableDbmsOutput === 'boolean') st.enableDbmsOutput = parsed.enableDbmsOutput
         } catch {
@@ -451,6 +470,12 @@ export const useToolsStore = defineStore('tools', () => {
         try {
           const parsed = JSON.parse(r.contentJson || '{}')
           if (typeof parsed.script === 'string') st.script = parsed.script
+          st.filePath = typeof parsed.filePath === 'string' ? parsed.filePath : (r.filePath || '')
+          if (typeof parsed.savedScript === 'string') {
+            st.savedScript = parsed.savedScript
+          } else if (st.filePath && !r.isDirty) {
+            st.savedScript = st.script
+          }
           if (typeof parsed.scriptKey === 'string') st.scriptKey = parsed.scriptKey
           if (Array.isArray(parsed.binds)) st.binds = parsed.binds
           if (typeof parsed.enableDbmsOutput === 'boolean') st.enableDbmsOutput = parsed.enableDbmsOutput
@@ -486,7 +511,8 @@ export const useToolsStore = defineStore('tools', () => {
       const defWs = workspace.stateMap[firstId]
       const isUntouchedDefault =
         defWs &&
-        defWs.sqlText.trim() === '-- Press F8 to execute statement at cursor\nSELECT USER, SYSDATE FROM DUAL;' &&
+        !defWs.filePath &&
+        !workspace.isSqlDirty(defWs) &&
         defWs.results.length === 0
       if (isUntouchedDefault) {
         workspace.removeTabState(firstId)
