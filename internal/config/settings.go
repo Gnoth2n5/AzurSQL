@@ -93,6 +93,7 @@ func DefaultKeyBindings() map[string]string {
 		"toggleSidebar": "Ctrl+B",
 		"formatSql":     "Ctrl+Shift+F",
 		"toggleComment": "Ctrl+/",
+		"reloadCols":    "Ctrl+Shift+R",
 	}
 }
 

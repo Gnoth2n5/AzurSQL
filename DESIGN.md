@@ -81,6 +81,7 @@ Mỗi Saved Connection gắn `env_tag` (`DEV` / `QAS` / `PRD`) để hiển th�
 - `Ctrl+N`: Mở tab mới
 - `Ctrl+O`: Mở file `.sql` / `.pck` / `.prc` / `.fnc` / `.trg` / `.vw` / `.tst`
 - `Ctrl+S` / `Ctrl+Shift+S`: Save / Save As file đang mở (SQL, Program, Test)
+- `Ctrl+Shift+R`: Reload Columns & Schema Cache (tùy chỉnh trong Settings → Key Configuration)
 - `Ctrl+Tab`: Chuyển nhanh giữa các tab
 - `Esc`: Đóng modal / popup / menu đang mở
 - `Ctrl+Click` trên `[owner.]identifier`: Nhảy tới Program Window (PL/SQL unit) hoặc Table/View Inspector (Table/View/MView/Synonym) (Goal 11)

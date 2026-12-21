@@ -375,7 +375,7 @@ async function openPluginsFolder() {
             :class="{ disabled: !isConnected || prog.assistRefreshing }"
             @click="isConnected && !prog.assistRefreshing && runAndClose(() => prog.refreshAssistCache(undefined, true))"
           >
-            <span>{{ prog.assistRefreshing ? 'Refreshing Code Assistant...' : 'Refresh Code Assistant Cache' }}</span>
+            <span>{{ prog.assistRefreshing ? 'Refreshing Code Assistant...' : 'Refresh Code Assistant Cache' }}</span><span class="m-key">{{ keyHint('reloadCols', 'Ctrl+Shift+R') }}</span>
           </div>
           <div class="m-sep"></div>
           <div class="m-item" @click="openDebugLog()">
@@ -642,7 +642,7 @@ async function openPluginsFolder() {
 
       <button
         :disabled="!isConnected || prog.assistRefreshing"
-        title="Reload Columns & Schema Cache (Code Assistant)"
+        :title="`Reload Columns & Schema Cache (${keyHint('reloadCols', 'Ctrl+Shift+R')})`"
         aria-label="Reload columns"
         @click="prog.refreshAssistCache(undefined, true)"
       >

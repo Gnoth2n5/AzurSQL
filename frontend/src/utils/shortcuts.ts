@@ -9,6 +9,7 @@ export type ShortcutAction =
   | 'toggleSidebar'
   | 'formatSql'
   | 'toggleComment'
+  | 'reloadCols'
 
 export const SHORTCUT_ORDER: ShortcutAction[] = [
   'execute',
@@ -20,7 +21,8 @@ export const SHORTCUT_ORDER: ShortcutAction[] = [
   'newSql',
   'toggleSidebar',
   'formatSql',
-  'toggleComment'
+  'toggleComment',
+  'reloadCols'
 ]
 
 export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
@@ -33,7 +35,8 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   newSql: 'New SQL Window',
   toggleSidebar: 'Toggle Left Sidebar',
   formatSql: 'Format / Beautify SQL',
-  toggleComment: 'Toggle Line Comment'
+  toggleComment: 'Toggle Line Comment',
+  reloadCols: 'Reload Columns & Schema Cache'
 }
 
 export const DEFAULT_KEY_BINDINGS: Record<ShortcutAction, string> = {
@@ -46,7 +49,8 @@ export const DEFAULT_KEY_BINDINGS: Record<ShortcutAction, string> = {
   newSql: 'Ctrl+N',
   toggleSidebar: 'Ctrl+B',
   formatSql: 'Ctrl+Shift+F',
-  toggleComment: 'Ctrl+/'
+  toggleComment: 'Ctrl+/',
+  reloadCols: 'Ctrl+Shift+R'
 }
 
 function normalizeKeyToken(e: KeyboardEvent): string {

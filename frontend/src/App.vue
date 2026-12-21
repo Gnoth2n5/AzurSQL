@@ -348,6 +348,12 @@ function onKeyDown(e: KeyboardEvent) {
     if (store.activeTabId) {
       workspace.toggleCommentTabEditor(store.activeTabId)
     }
+  } else if (matchesShortcut(e, kb.reloadCols)) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!prog.assistRefreshing) {
+      void prog.refreshAssistCache(undefined, true)
+    }
   } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {
     e.preventDefault()
     e.stopPropagation()
