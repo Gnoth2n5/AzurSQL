@@ -414,6 +414,10 @@ func (a *ProgramAPI) GetTableColumns(tabID, profileKey, owner, tableName string)
 	return a.metadata.GetTableColumns(a.bgCtx(), tabID, profileKey, owner, tableName)
 }
 
+func (a *ProgramAPI) InvalidateColumnCache(profileKey, owner, tableName string) {
+	a.metadata.InvalidateColumnCache(profileKey, owner, tableName)
+}
+
 func (a *ProgramAPI) GetPackageMembers(tabID, profileKey, owner, pkgName string) ([]services.PackageMemberHint, error) {
 	return a.metadata.GetPackageMembers(a.bgCtx(), tabID, profileKey, owner, pkgName)
 }

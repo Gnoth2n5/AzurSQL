@@ -49,6 +49,14 @@ func (r *MetadataRepo) Put(cacheKey, payload string) error {
 	return err
 }
 
+func (r *MetadataRepo) Delete(cacheKey string) error {
+	if r == nil || r.db == nil {
+		return nil
+	}
+	_, err := r.db.Exec(`DELETE FROM schema_metadata_cache WHERE cache_key = ?`, cacheKey)
+	return err
+}
+
 func (r *MetadataRepo) DeletePrefix(prefix string) error {
 	if r == nil || r.db == nil {
 		return nil
@@ -57,6 +65,22 @@ func (r *MetadataRepo) DeletePrefix(prefix string) error {
 	if p == "" {
 		return nil
 	}
-	_, err := r.db.Exec(`DELETE FROM schema_metadata_cache WHERE cache_key LIKE ?`, p+"%")
+	_, err := r.db.Exec(`DELETE FROM schema_metadata_cache WHERE substr(cache_key, 1, length(?)) = ?`, p, p)
+	return err
+}
+
+func (r *MetadataRepo) DeletePrefixSuffix(prefix, suffix string) error {
+	if r == nil || r.db == nil {
+		return nil
+	}
+	p := strings.TrimSpace(prefix)
+	s := strings.TrimSpace(suffix)
+	if p == "" || s == "" {
+		return nil
+	}
+	_, err := r.db.Exec(
+		`DELETE FROM schema_metadata_cache WHERE substr(cache_key, 1, length(?)) = ? AND substr(cache_key, -length(?)) = ?`,
+		p, p, s, s,
+	)
 	return err
 }

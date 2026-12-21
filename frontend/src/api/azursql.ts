@@ -725,6 +725,7 @@ interface ProgramAPIBindings {
   RefreshSchemaMetadata(tabId: string, profileKey: string): Promise<SchemaCatalogSummary>
   GetSchemaObjects(tabId: string, profileKey: string, prefix: string, limit: number): Promise<SchemaObjectHint[]>
   GetTableColumns(tabId: string, profileKey: string, owner: string, tableName: string): Promise<ColumnHint[]>
+  InvalidateColumnCache(profileKey: string, owner: string, tableName: string): Promise<void>
   GetPackageMembers(tabId: string, profileKey: string, owner: string, pkgName: string): Promise<PackageMemberHint[]>
 }
 
@@ -1004,6 +1005,8 @@ export const azurApi = {
     getProgramAPI().GetSchemaObjects(tabId, profileKey, prefix, limit),
   getTableColumns: (tabId: string, profileKey: string, owner: string, tableName: string): Promise<ColumnHint[]> =>
     getProgramAPI().GetTableColumns(tabId, profileKey, owner, tableName),
+  invalidateColumnCache: (profileKey: string, owner = '', tableName = ''): Promise<void> =>
+    getProgramAPI().InvalidateColumnCache(profileKey, owner, tableName),
   getPackageMembers: (tabId: string, profileKey: string, owner: string, pkgName: string): Promise<PackageMemberHint[]> =>
     getProgramAPI().GetPackageMembers(tabId, profileKey, owner, pkgName),
 

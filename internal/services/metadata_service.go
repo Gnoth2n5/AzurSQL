@@ -432,6 +432,49 @@ func (m *MetadataService) GetSchemaObjects(ctx context.Context, tabID, profileKe
 	return filterSchemaObjectsPrefixFirst(cached, filt, limit, true), nil
 }
 
+// InvalidateColumnCache drops cached column metadata for a single table (when tableName is set)
+// or all cached tables for the given profile (when tableName is empty).
+func (m *MetadataService) InvalidateColumnCache(profileKey, owner, tableName string) {
+	pk := normProfileKey(profileKey)
+	own := strings.ToUpper(strings.TrimSpace(owner))
+	tbl := strings.ToUpper(strings.TrimSpace(tableName))
+	subPrefix := pk + ":"
+
+	m.mu.Lock()
+	if tbl == "" {
+		for k := range m.columns {
+			if strings.HasPrefix(k, subPrefix) {
+				delete(m.columns, k)
+			}
+		}
+	} else {
+		delete(m.columns, fmt.Sprintf("%s:%s.%s", pk, own, tbl))
+		delete(m.columns, fmt.Sprintf("%s:.%s", pk, tbl))
+		if own == "" {
+			sfx := "." + tbl
+			for k := range m.columns {
+				if strings.HasPrefix(k, subPrefix) && strings.HasSuffix(k, sfx) {
+					delete(m.columns, k)
+				}
+			}
+		}
+	}
+	m.mu.Unlock()
+
+	if m.repo == nil {
+		return
+	}
+	if tbl == "" {
+		_ = m.repo.DeletePrefix("cols4:" + subPrefix)
+		return
+	}
+	_ = m.repo.Delete("cols4:" + fmt.Sprintf("%s:%s.%s", pk, own, tbl))
+	_ = m.repo.Delete("cols4:" + fmt.Sprintf("%s:.%s", pk, tbl))
+	if own == "" {
+		_ = m.repo.DeletePrefixSuffix("cols4:"+subPrefix, "."+tbl)
+	}
+}
+
 func (m *MetadataService) GetTableColumns(ctx context.Context, tabID, profileKey, owner, tableName string) ([]ColumnHint, error) {
 	if tabID == "" {
 		return nil, errors.New("tabId is required")

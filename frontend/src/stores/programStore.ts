@@ -579,15 +579,27 @@ export const useProgramStore = defineStore('program', () => {
     await azurApi.cancelInvalidCompile(tabId)
   }
 
-  async function refreshAssistCache(tabId = connStore.activeTabId) {
+  async function refreshAssistCache(tabId = connStore.activeTabId, notify = false) {
     if (!tabId || !isWailsRuntime()) return
     const t = connStore.tabs.find((x) => x.tabId === tabId)
-    if (!t?.session || t.session.status !== 'connected') return
+    if (!t?.session || t.session.status !== 'connected') {
+      if (notify) toast.warn('Tab is not connected — select a connection first.')
+      return
+    }
+    const pk = profileKeyForTab(tabId)
     assistRefreshing.value = true
     try {
-      assistSummary.value = await azurApi.refreshSchemaMetadata(tabId, profileKeyForTab(tabId))
-    } catch {
-      // keep silent during background warmup
+      if (notify) {
+        await azurApi.invalidateColumnCache(pk, '', '')
+      }
+      assistSummary.value = await azurApi.refreshSchemaMetadata(tabId, pk)
+      if (notify) {
+        toast.success(`Reloaded columns & schema cache (${assistSummary.value.objectCount} objects)`)
+      }
+    } catch (e) {
+      if (notify) {
+        toast.error('Reload columns failed: ' + (e instanceof Error ? e.message : String(e)))
+      }
     } finally {
       assistRefreshing.value = false
     }

@@ -230,6 +230,7 @@ function resetSelection() {
   selectedRowVrs.clear()
   selectedColVcs.clear()
   isDragging.value = 'none'
+  stopSelAutoScroll()
 }
 
 function resetEditBuffers() {
@@ -391,36 +392,66 @@ watch(filterColsOnly, () => {
 const colDictMeta = reactive<Record<string, ColumnHint>>({})
 const resolvedDictOwner = ref('')
 const resolvedDictTable = ref('')
+const colDictLoading = ref(false)
 let dictLoadSeq = 0
 
-watch(
-  () => [props.result.resultId, props.result.sourceOwner, props.result.sourceTable] as const,
-  async ([resId, srcOwner, srcTable]) => {
-    const mySeq = ++dictLoadSeq
+async function loadColumnDictMeta(forceReload = false) {
+  const mySeq = ++dictLoadSeq
+  const resId = props.result.resultId
+  const srcTable = props.result.sourceTable || resolvedDictTable.value
+  const srcOwner = props.result.sourceOwner || props.result.editable?.owner || resolvedDictOwner.value || ''
+  if (!forceReload) {
     for (const k of Object.keys(colDictMeta)) delete colDictMeta[k]
     resolvedDictOwner.value = ''
     resolvedDictTable.value = ''
-    if (!resId || !srcTable || !isWailsRuntime()) return
-    const owner = srcOwner || props.result.editable?.owner || ''
-    try {
-      const cols = await azurApi.getTableColumns(
-        props.tabId,
-        prog.profileKeyForTab(props.tabId),
-        owner,
-        srcTable
-      )
-      if (mySeq !== dictLoadSeq) return
-      for (const c of cols) {
-        colDictMeta[c.name.toUpperCase()] = c
-        if (!resolvedDictOwner.value && c.owner) resolvedDictOwner.value = c.owner
-        if (!resolvedDictTable.value && c.tableName) resolvedDictTable.value = c.tableName
+  }
+  if (!resId || !srcTable || !isWailsRuntime()) return
+  const pk = prog.profileKeyForTab(props.tabId)
+  if (forceReload) colDictLoading.value = true
+  try {
+    if (forceReload) {
+      await azurApi.invalidateColumnCache(pk, srcOwner, srcTable)
+      if (
+        resolvedDictTable.value &&
+        (resolvedDictOwner.value.toUpperCase() !== srcOwner.toUpperCase() ||
+          resolvedDictTable.value.toUpperCase() !== srcTable.toUpperCase())
+      ) {
+        await azurApi.invalidateColumnCache(pk, resolvedDictOwner.value, resolvedDictTable.value)
       }
-    } catch (e) {
-      if (mySeq !== dictLoadSeq) return
-      azurApi
-        .logClientEvent('WARN', 'GRID', 'Load column dictionary failed', e instanceof Error ? e.message : String(e))
-        .catch(() => {})
     }
+    const cols = await azurApi.getTableColumns(props.tabId, pk, srcOwner, srcTable)
+    if (mySeq !== dictLoadSeq) return
+    if (forceReload) {
+      for (const k of Object.keys(colDictMeta)) delete colDictMeta[k]
+      resolvedDictOwner.value = ''
+      resolvedDictTable.value = ''
+    }
+    for (const c of cols) {
+      colDictMeta[c.name.toUpperCase()] = c
+      if (!resolvedDictOwner.value && c.owner) resolvedDictOwner.value = c.owner
+      if (!resolvedDictTable.value && c.tableName) resolvedDictTable.value = c.tableName
+    }
+    if (forceReload) {
+      const label = srcOwner ? `${srcOwner}.${srcTable}` : srcTable
+      if (cols.length > 0) toast.success(`Reloaded ${cols.length} column(s) for ${label}`)
+      else toast.warn(`No column metadata found for ${label}`)
+    }
+  } catch (e) {
+    if (mySeq !== dictLoadSeq) return
+    const msg = e instanceof Error ? e.message : String(e)
+    if (forceReload) {
+      toast.error('Reload columns failed: ' + msg)
+    }
+    azurApi.logClientEvent('WARN', 'GRID', 'Load column dictionary failed', msg).catch(() => {})
+  } finally {
+    if (forceReload && mySeq === dictLoadSeq) colDictLoading.value = false
+  }
+}
+
+watch(
+  () => [props.result.resultId, props.result.sourceOwner, props.result.sourceTable] as const,
+  () => {
+    void loadColumnDictMeta(false)
   },
   { immediate: true }
 )
@@ -683,6 +714,7 @@ function onRowNumMouseDown(vr: number, e: MouseEvent) {
   } else {
     selectSingleRow(vr)
     isDragging.value = 'rows'
+    startSelAutoScroll(e.clientX, e.clientY)
   }
 }
 
@@ -694,6 +726,108 @@ function onRowNumMouseEnter(vr: number) {
   const hi = Math.max(selAnchor.value.vr, vr)
   for (let r = lo; r <= hi; r++) selectedRowVrs.add(r)
   selFocus.value = { vr, vc: Math.max(0, visibleColumns.value.length - 1) }
+}
+
+let selAutoScrollRaf: number | null = null
+let lastSelClientX = 0
+let lastSelClientY = 0
+
+function stopSelAutoScroll() {
+  if (selAutoScrollRaf !== null) {
+    cancelAnimationFrame(selAutoScrollRaf)
+    selAutoScrollRaf = null
+  }
+}
+
+function updateDragSelectionFromPoint(clientX: number, clientY: number) {
+  if (isDragging.value === 'none' || !selAnchor.value || !scrollRef.value) return
+  const maxVr = displayRowKeys.value.length - 1
+  const maxVc = visibleColumns.value.length - 1
+  if (maxVr < 0 || maxVc < 0) return
+
+  const sr = scrollRef.value
+  const rect = sr.getBoundingClientRect()
+  const theadH = sr.querySelector('thead')?.getBoundingClientRect().height ?? 24
+  const vr = Math.min(maxVr, Math.max(0, Math.floor((clientY - rect.top - theadH + sr.scrollTop) / ROW_HEIGHT)))
+
+  if (isDragging.value === 'rows') {
+    selectionMode.value = 'rows'
+    selectedRowVrs.clear()
+    const lo = Math.min(selAnchor.value.vr, vr)
+    const hi = Math.max(selAnchor.value.vr, vr)
+    for (let r = lo; r <= hi; r++) selectedRowVrs.add(r)
+    selFocus.value = { vr, vc: maxVc }
+    return
+  }
+
+  const contentX = clientX - rect.left + sr.scrollLeft - RN_COL_WIDTH
+  let vc = 0
+  let acc = 0
+  if (contentX > 0) {
+    vc = maxVc
+    for (let i = 0; i <= maxVc; i++) {
+      acc += colWidths[visibleColumns.value[i].origIdx] ?? 120
+      if (contentX < acc) {
+        vc = i
+        break
+      }
+    }
+  }
+  selectionMode.value = 'cells'
+  selFocus.value = { vr, vc }
+}
+
+function tickSelAutoScroll() {
+  if (isDragging.value === 'none') {
+    selAutoScrollRaf = null
+    return
+  }
+  const sr = scrollRef.value
+  if (sr) {
+    const rect = sr.getBoundingClientRect()
+    const theadH = sr.querySelector('thead')?.getBoundingClientRect().height ?? 24
+    const topEdge = rect.top + theadH + 28
+    const botEdge = rect.bottom - 28
+    let scrolled = false
+
+    if (lastSelClientY < topEdge && sr.scrollTop > 0) {
+      const step = Math.min(32, Math.max(4, Math.ceil((topEdge - lastSelClientY) / 3)))
+      sr.scrollTop = Math.max(0, sr.scrollTop - step)
+      scrolled = true
+    } else if (lastSelClientY > botEdge && sr.scrollTop < sr.scrollHeight - sr.clientHeight) {
+      const step = Math.min(32, Math.max(4, Math.ceil((lastSelClientY - botEdge) / 3)))
+      sr.scrollTop = Math.min(sr.scrollHeight - sr.clientHeight, sr.scrollTop + step)
+      scrolled = true
+    }
+
+    if (isDragging.value === 'cells') {
+      const leftEdge = rect.left + RN_COL_WIDTH + 36
+      const rightEdge = rect.right - 36
+      if (lastSelClientX < leftEdge && sr.scrollLeft > 0) {
+        const step = Math.min(32, Math.max(4, Math.ceil((leftEdge - lastSelClientX) / 3)))
+        sr.scrollLeft = Math.max(0, sr.scrollLeft - step)
+        scrolled = true
+      } else if (lastSelClientX > rightEdge && sr.scrollLeft < sr.scrollWidth - sr.clientWidth) {
+        const step = Math.min(32, Math.max(4, Math.ceil((lastSelClientX - rightEdge) / 3)))
+        sr.scrollLeft = Math.min(sr.scrollWidth - sr.clientWidth, sr.scrollLeft + step)
+        scrolled = true
+      }
+    }
+
+    if (scrolled) {
+      scrollTop.value = sr.scrollTop
+      updateDragSelectionFromPoint(lastSelClientX, lastSelClientY)
+    }
+  }
+  selAutoScrollRaf = requestAnimationFrame(tickSelAutoScroll)
+}
+
+function startSelAutoScroll(clientX: number, clientY: number) {
+  lastSelClientX = clientX
+  lastSelClientY = clientY
+  if (selAutoScrollRaf === null) {
+    selAutoScrollRaf = requestAnimationFrame(tickSelAutoScroll)
+  }
 }
 
 // Pointer-based Column Header Reorder Drag (WebView2-safe)
@@ -811,6 +945,7 @@ function onCellMouseDown(vr: number, vc: number, e: MouseEvent) {
     selAnchor.value = { vr, vc }
     selFocus.value = { vr, vc }
     isDragging.value = 'cells'
+    startSelAutoScroll(e.clientX, e.clientY)
   }
 }
 
@@ -1659,6 +1794,11 @@ function closeAllMenus() {
 }
 
 function onWindowMouseMove(e: MouseEvent) {
+  if (isDragging.value !== 'none') {
+    lastSelClientX = e.clientX
+    lastSelClientY = e.clientY
+    updateDragSelectionFromPoint(e.clientX, e.clientY)
+  }
   if (colDragCandidate && draggingColOrigIdx.value === null) {
     if (Math.hypot(e.clientX - colDragCandidate.startX, e.clientY - colDragCandidate.startY) >= 6) {
       draggingColOrigIdx.value = colDragCandidate.origIdx
@@ -1683,6 +1823,7 @@ function onWindowMouseMove(e: MouseEvent) {
 
 function onWindowMouseUp() {
   isDragging.value = 'none'
+  stopSelAutoScroll()
   stopColAutoScroll()
 
   const fromOrig = draggingColOrigIdx.value
@@ -1725,6 +1866,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  stopSelAutoScroll()
   stopColAutoScroll()
   window.removeEventListener('mousemove', onWindowMouseMove)
   window.removeEventListener('mouseup', onWindowMouseUp)
@@ -2262,6 +2404,19 @@ function onGridKeyDown(e: KeyboardEvent) {
       </span>
       <button
         v-if="result.sourceTable || resolvedDictTable"
+        class="gcb-reload-btn"
+        :disabled="colDictLoading"
+        title="Reload column metadata from Oracle"
+        @click.stop="loadColumnDictMeta(true)"
+        @dblclick.stop
+      >
+        <svg width="11" height="11" viewBox="0 0 16 16" fill="none">
+          <path d="M13 8a5 5 0 11-1.35-3.42" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+          <path d="M13 2.5v3h-3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+      </button>
+      <button
+        v-if="result.sourceTable || resolvedDictTable"
         class="gcb-tbl-link"
         title="Open Table Inspector (Columns / Indexes / DDL)"
         @click.stop="openSourceTableInspector"
@@ -2349,6 +2504,13 @@ function onGridKeyDown(e: KeyboardEvent) {
         @click="activeColumnInfo && openColumnDetailModal(); ctxMenu.open = false"
       >
         <span>Column Information...</span>
+      </div>
+      <div
+        class="ctx-item"
+        :class="{ disabled: !(result.sourceTable || resolvedDictTable) || colDictLoading }"
+        @click="(result.sourceTable || resolvedDictTable) && !colDictLoading && loadColumnDictMeta(true); ctxMenu.open = false"
+      >
+        <span>Reload Column Metadata</span>
       </div>
       <div
         class="ctx-item"
@@ -2980,6 +3142,26 @@ function onGridKeyDown(e: KeyboardEvent) {
   text-overflow: ellipsis;
   white-space: nowrap;
   cursor: pointer;
+}
+.gcb-reload-btn {
+  flex-shrink: 0;
+  width: 19px;
+  height: 17px;
+  padding: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--bg-surface);
+  color: var(--accent);
+  border: 1px solid var(--border-color);
+  border-radius: 2px;
+}
+.gcb-reload-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: var(--bg-selected);
+}
+.gcb-reload-btn:disabled {
+  opacity: 0.5;
 }
 .gcb-tbl-link {
   flex-shrink: 0;

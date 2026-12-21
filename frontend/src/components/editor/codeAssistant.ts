@@ -217,6 +217,77 @@ async function loadOwnerSuggestions(
   })
 }
 
+function parseOwnerTable(rawTarget: string): { owner: string; table: string } | null {
+  const clean = rawTarget.replace(/"/g, '').toUpperCase()
+  const parts = clean.split('.')
+  const owner = parts.length === 2 ? parts[0] : ''
+  const table = parts.length === 2 ? parts[1] : parts[0]
+  if (!table || SQL_CLAUSE_STOPWORDS.has(table)) return null
+  return { owner, table }
+}
+
+function detectDmlColumnContext(
+  stmtText: string,
+  cursorInStmt: number
+): { kind: 'insert' | 'update'; owner: string; table: string; usedCols?: Set<string> } | null {
+  const maskedBefore = maskCommentsAndStrings(stmtText.slice(0, cursorInStmt))
+
+  // 1. INSERT [/*+ hint */] INTO [owner.]table (col1, |
+  const insertRe = /\bINTO\s+([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?)\s*\(/gi
+  let lastInsert: RegExpExecArray | null = null
+  let m: RegExpExecArray | null
+  while ((m = insertRe.exec(maskedBefore)) !== null) {
+    lastInsert = m
+  }
+  if (lastInsert) {
+    const afterParen = maskedBefore.slice(lastInsert.index + lastInsert[0].length)
+    let depth = 1
+    for (let i = 0; i < afterParen.length; i++) {
+      if (afterParen[i] === '(') depth++
+      else if (afterParen[i] === ')') {
+        depth--
+        if (depth <= 0) break
+      }
+    }
+    if (depth === 1) {
+      const target = parseOwnerTable(lastInsert[1])
+      if (target) {
+        const usedCols = new Set<string>()
+        const prevItems = afterParen.split(',').slice(0, -1)
+        for (const item of prevItems) {
+          const col = item.trim().replace(/"/g, '').toUpperCase()
+          if (col && /^[A-Z0-9_$#]+$/.test(col)) usedCols.add(col)
+        }
+        return { kind: 'insert', owner: target.owner, table: target.table, usedCols }
+      }
+    }
+  }
+
+  // 2. UPDATE [owner.]table [alias] SET col1 = ...
+  const updateRe =
+    /\bUPDATE\s+([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?)(?:\s+(?:AS\s+)?([a-zA-Z0-9_$#"]+))?\s+SET\b/gi
+  let lastUpdate: RegExpExecArray | null = null
+  while ((m = updateRe.exec(maskedBefore)) !== null) {
+    lastUpdate = m
+  }
+  if (lastUpdate) {
+    const afterSet = maskedBefore.slice(lastUpdate.index + lastUpdate[0].length)
+    let depth = 0
+    for (let i = 0; i < afterSet.length; i++) {
+      if (afterSet[i] === '(') depth++
+      else if (afterSet[i] === ')') depth--
+    }
+    if (depth === 0) {
+      const target = parseOwnerTable(lastUpdate[1])
+      if (target) {
+        return { kind: 'update', owner: target.owner, table: target.table }
+      }
+    }
+  }
+
+  return null
+}
+
 let providerRegistered = false
 
 export function ensureCodeAssistantRegistered() {
@@ -224,8 +295,8 @@ export function ensureCodeAssistantRegistered() {
   providerRegistered = true
 
   monaco.languages.registerCompletionItemProvider('plsql', {
-    triggerCharacters: ['.'],
-    async provideCompletionItems(model, position) {
+    triggerCharacters: ['.', '('],
+    async provideCompletionItems(model, position, context) {
       const word = model.getWordUntilPosition(position)
       const range: monaco.IRange = {
         startLineNumber: position.lineNumber,
@@ -240,14 +311,35 @@ export function ensureCodeAssistantRegistered() {
       const afterTableCtx =
         /\b(?:FROM|JOIN|UPDATE|INTO)\s+(?:[a-zA-Z0-9_$#"]+\.)?[a-zA-Z0-9_$#"]*$/i.test(linePrefix)
 
+      const isParenTrigger =
+        context.triggerKind === monaco.languages.CompletionTriggerKind.TriggerCharacter &&
+        context.triggerCharacter === '('
+
+      let stmtCtx: { text: string; cursorInStmt: number } | null = null
+      const getStmtCtx = () => {
+        if (!stmtCtx) {
+          stmtCtx = extractCurrentStatement(model.getValue(), model.getOffsetAt(position))
+        }
+        return stmtCtx
+      }
+
+      if (isParenTrigger) {
+        if (!activeCtx.connected || !activeCtx.tabId || !isWailsRuntime()) {
+          return { suggestions: [] }
+        }
+        const { text: stmtText, cursorInStmt } = getStmtCtx()
+        const dml = detectDmlColumnContext(stmtText, cursorInStmt)
+        if (!dml || dml.kind !== 'insert') {
+          return { suggestions: [] }
+        }
+      }
+
       // 1. Dot-completion: <alias>.col or <table>.col or <pkg>.member or <schema>.<object>
       const dotMatch = /(?:([a-zA-Z0-9_$#"]+)\.)?([a-zA-Z0-9_$#"]+)\.[a-zA-Z0-9_$#"]*$/i.exec(linePrefix)
       if (dotMatch && activeCtx.connected && activeCtx.tabId && isWailsRuntime()) {
         const part1 = (dotMatch[1] || '').replace(/"/g, '').toUpperCase()
         const part2 = dotMatch[2].replace(/"/g, '').toUpperCase()
-        const fullText = model.getValue()
-        const cursorOffset = model.getOffsetAt(position)
-        const { text: stmtText, cursorInStmt } = extractCurrentStatement(fullText, cursorOffset)
+        const { text: stmtText, cursorInStmt } = getStmtCtx()
         const aliases = extractAliasTableMap(stmtText, cursorInStmt)
 
         // In FROM/JOIN/UPDATE/INTO <schema>.<prefix>, prioritize schema object lookup directly.
@@ -329,6 +421,40 @@ export function ensureCodeAssistantRegistered() {
             }
           } catch {
             // ignore
+          }
+        }
+      }
+
+      // 1b. Bare column completion for INSERT INTO [owner.]table (col1, |) and UPDATE [owner.]table SET |
+      if (!dotMatch && !afterTableCtx && activeCtx.connected && activeCtx.tabId && isWailsRuntime()) {
+        const { text: stmtText, cursorInStmt } = getStmtCtx()
+        const dmlCtx = detectDmlColumnContext(stmtText, cursorInStmt)
+        if (dmlCtx) {
+          try {
+            const cols = await azurApi.getTableColumns(
+              activeCtx.tabId,
+              activeCtx.profileKey,
+              dmlCtx.owner,
+              dmlCtx.table
+            )
+            if (cols.length > 0) {
+              for (const c of cols) {
+                const alreadyUsed = dmlCtx.kind === 'insert' && Boolean(dmlCtx.usedCols?.has(c.name.toUpperCase()))
+                suggestions.push({
+                  label: c.name,
+                  kind: monaco.languages.CompletionItemKind.Field,
+                  detail: `${c.dataType}${c.isPk ? ' [PK]' : c.nullable ? '' : ' NOT NULL'}`,
+                  insertText: applyInsertCase(c.name),
+                  sortText: (alreadyUsed ? '1_' : '0_') + c.name,
+                  range
+                })
+              }
+              if (dmlCtx.kind === 'insert') {
+                return { suggestions }
+              }
+            }
+          } catch {
+            // ignore transient assist error
           }
         }
       }

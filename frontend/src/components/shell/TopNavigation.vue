@@ -373,7 +373,7 @@ async function openPluginsFolder() {
           <div
             class="m-item"
             :class="{ disabled: !isConnected || prog.assistRefreshing }"
-            @click="isConnected && !prog.assistRefreshing && runAndClose(() => prog.refreshAssistCache())"
+            @click="isConnected && !prog.assistRefreshing && runAndClose(() => prog.refreshAssistCache(undefined, true))"
           >
             <span>{{ prog.assistRefreshing ? 'Refreshing Code Assistant...' : 'Refresh Code Assistant Cache' }}</span>
           </div>
@@ -623,6 +623,18 @@ async function openPluginsFolder() {
           <rect x="9" y="2.5" width="5" height="11" stroke="#11769C" stroke-width="1.2" />
         </svg>
         <span class="tb-txt-opt">Diff</span>
+      </button>
+
+      <button
+        :disabled="!isConnected || prog.assistRefreshing"
+        title="Reload Columns & Schema Cache (Code Assistant)"
+        @click="prog.refreshAssistCache(undefined, true)"
+      >
+        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+          <path d="M13 8a5 5 0 11-1.35-3.42" stroke="#11769C" stroke-width="1.4" stroke-linecap="round" />
+          <path d="M13 2.5v3h-3" stroke="#11769C" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <span class="tb-txt-opt">Reload Cols</span>
       </button>
     </div>
   </div>

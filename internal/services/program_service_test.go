@@ -419,3 +419,106 @@ func TestMetadataService_OwnerQualifiedOnDemandAndPrefixOrder(t *testing.T) {
 		t.Fatalf("expected owner cache invalidation after refresh (2 queries), got %d", ownerQueries)
 	}
 }
+
+func TestMetadataService_InvalidateColumnCache(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "meta_inv.db")
+	db, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mrepo := storage.NewMetadataRepo(db)
+
+	oraDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oraDB.Close()
+	if _, err := oraDB.Exec(`
+		CREATE TABLE fake_cols (owner TEXT, table_name TEXT, col_id INTEGER, col_name TEXT, data_type TEXT, nullable INTEGER, pk_flag INTEGER, comments TEXT, data_default TEXT);
+		INSERT INTO fake_cols VALUES ('APP', 'EMP', 1, 'EMP_ID', 'NUMBER', 0, 1, '', '');
+		INSERT INTO fake_cols VALUES ('APP', 'EMP_LOG', 1, 'LOG_ID', 'NUMBER', 0, 1, '', '');
+		INSERT INTO fake_cols VALUES ('APP', 'DEPT', 1, 'DEPT_ID', 'NUMBER', 0, 1, '', '');
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	colQueries := make(map[string]int)
+	sess := &programMockSession{
+		sqliteDB: oraDB,
+		queryFn: func(query string, args ...any) (*sql.Rows, error) {
+			up := strings.ToUpper(query)
+			if strings.Contains(up, "TAB_COLUMNS") {
+				own := ""
+				switch v := args[0].(type) {
+				case sql.NullString:
+					own = v.String
+				case string:
+					own = v
+				}
+				tbl, _ := args[1].(string)
+				colQueries[own+"."+tbl]++
+				return oraDB.Query(`SELECT col_id, owner, table_name, col_name, data_type, nullable, pk_flag, comments, data_default FROM fake_cols WHERE owner = ? AND table_name = ? ORDER BY col_id`, own, tbl)
+			}
+			return oraDB.Query(`SELECT 1 WHERE 1=0`)
+		},
+	}
+
+	sm := oracle.NewSessionManager(&singleMockDriver{sess: sess}, oracle.NoopEmitter{})
+	ctx := context.Background()
+	if _, err := sm.ConnectTab(ctx, "inv-1", 1, "DEV", "DEV", oracle.ConnConfig{Username: "APP", Host: "H", ServiceName: "S"}); err != nil {
+		t.Fatal(err)
+	}
+	defer sm.Stop()
+
+	ms := NewMetadataService(sm, mrepo)
+
+	for _, tbl := range []string{"EMP", "EMP_LOG", "DEPT"} {
+		if _, err := ms.GetTableColumns(ctx, "inv-1", "prof_1", "APP", tbl); err != nil {
+			t.Fatalf("GetTableColumns(%s) failed: %v", tbl, err)
+		}
+	}
+	if colQueries["APP.EMP"] != 1 || colQueries["APP.EMP_LOG"] != 1 || colQueries["APP.DEPT"] != 1 {
+		t.Fatalf("unexpected initial query counts: %+v", colQueries)
+	}
+
+	// Single-table invalidation clears APP.EMP (RAM + SQLite) without touching APP.EMP_LOG or APP.DEPT.
+	ms.InvalidateColumnCache("prof_1", "APP", "EMP")
+	if _, _, found, _ := mrepo.Get("cols4:prof_1:APP.EMP"); found {
+		t.Fatalf("expected SQLite cache for APP.EMP to be removed")
+	}
+	if _, _, found, _ := mrepo.Get("cols4:prof_1:APP.EMP_LOG"); !found {
+		t.Fatalf("expected SQLite cache for APP.EMP_LOG to remain intact")
+	}
+	for _, tbl := range []string{"EMP", "EMP_LOG", "DEPT"} {
+		if _, err := ms.GetTableColumns(ctx, "inv-1", "prof_1", "APP", tbl); err != nil {
+			t.Fatalf("post-invalidate GetTableColumns(%s) failed: %v", tbl, err)
+		}
+	}
+	if colQueries["APP.EMP"] != 2 || colQueries["APP.EMP_LOG"] != 1 || colQueries["APP.DEPT"] != 1 {
+		t.Fatalf("unexpected query counts after single-table invalidation: %+v", colQueries)
+	}
+
+	// Unqualified invalidation clears APP.EMP across owners without touching APP.DEPT.
+	ms.InvalidateColumnCache("prof_1", "", "EMP")
+	if _, _, found, _ := mrepo.Get("cols4:prof_1:APP.EMP"); found {
+		t.Fatalf("expected unqualified invalidation to remove APP.EMP from SQLite")
+	}
+	if _, _, found, _ := mrepo.Get("cols4:prof_1:APP.DEPT"); !found {
+		t.Fatalf("expected APP.DEPT to remain cached after unqualified EMP invalidation")
+	}
+
+	// Profile-wide invalidation clears all cached tables for prof_1.
+	ms.InvalidateColumnCache("prof_1", "", "")
+	for _, tbl := range []string{"EMP_LOG", "DEPT"} {
+		if _, _, found, _ := mrepo.Get("cols4:prof_1:APP." + tbl); found {
+			t.Fatalf("expected SQLite cache for APP.%s to be cleared", tbl)
+		}
+	}
+	if _, err := ms.GetTableColumns(ctx, "inv-1", "prof_1", "APP", "DEPT"); err != nil {
+		t.Fatal(err)
+	}
+	if colQueries["APP.DEPT"] != 2 {
+		t.Fatalf("expected APP.DEPT to re-query after profile invalidation, got %d", colQueries["APP.DEPT"])
+	}
+}
