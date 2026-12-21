@@ -174,6 +174,7 @@ func (m *Manager) EnsureStarted() (string, error) {
 	mux.HandleFunc("/ext-content/", m.handleExtContent)
 	mux.HandleFunc("/ext-fetch", m.handleExtFetch)
 	mux.HandleFunc("/p/", m.handleProxy)
+	mux.HandleFunc("/", m.handleRootFallback)
 
 	srv := &http.Server{Handler: mux}
 	m.server = srv
@@ -210,6 +211,39 @@ func (m *Manager) Close() {
 		defer cancel()
 		_ = srv.Shutdown(ctx)
 	}
+}
+
+func (m *Manager) handleRootFallback(w http.ResponseWriter, r *http.Request) {
+	p := r.URL.Path
+	if p == "/" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/plugin/") ||
+		strings.HasPrefix(p, "/runtime/") || strings.HasPrefix(p, "/ext-") {
+		http.NotFound(w, r)
+		return
+	}
+	refTarget, pluginID, ok := extractProxiedURL(r.Header.Get("Referer"))
+	if !ok {
+		if p != "/favicon.ico" {
+			applog.Warn("MINIWEB", "Unmatched local request %s %s (referer=%q)", r.Method, r.URL.RequestURI(), r.Header.Get("Referer"))
+		}
+		http.NotFound(w, r)
+		return
+	}
+	resolved := refTarget.ResolveReference(&url.URL{Path: p, RawQuery: r.URL.RawQuery})
+	proxiedPath := buildProxyPath(pluginID, resolved)
+	if r.Method == http.MethodGet && isDocumentNavigationRequest(r) {
+		http.Redirect(w, r, proxiedPath, http.StatusFound)
+		return
+	}
+	parsedProxy, err := url.Parse(proxiedPath)
+	if err != nil {
+		http.NotFound(w, r)
+		return
+	}
+	r2 := r.Clone(r.Context())
+	r2.URL.Path = parsedProxy.Path
+	r2.URL.RawPath = parsedProxy.RawPath
+	r2.URL.RawQuery = parsedProxy.RawQuery
+	m.handleProxy(w, r2)
 }
 
 func (m *Manager) handleRuntimeJS(code string) http.HandlerFunc {

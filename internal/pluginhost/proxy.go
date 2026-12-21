@@ -18,13 +18,12 @@ import (
 	"time"
 
 	"azursql/internal/applog"
+	xnethtml "golang.org/x/net/html"
 	"golang.org/x/net/html/charset"
 )
 
 var (
-	reAttrURL    = regexp.MustCompile(`(?i)(\b(?:href|src|action)\s*=\s*)(["'])([^"']*)(["'])`)
-	reCSSUrl     = regexp.MustCompile(`(?i)(url\(\s*)(["']?)([^)"']+)(["']?)(\s*\))`)
-	reMetaCharset   = regexp.MustCompile(`(?is)<meta[^>]+charset\s*=[^>]*>`)
+	reCSSUrl        = regexp.MustCompile(`(?i)(url\(\s*)(["']?)([^)"']+)(["']?)(\s*\))`)
 	reHeadOpen      = regexp.MustCompile(`(?i)<head[^>]*>`)
 	reBodyClose     = regexp.MustCompile(`(?i)</body>`)
 	reHTMLOpen      = regexp.MustCompile(`(?i)<html[^>]*>`)
@@ -229,6 +228,58 @@ func rewriteRelativeOrAbsURL(pluginID string, baseURL *url.URL, raw string) stri
 	return buildProxyPath(pluginID, resolved)
 }
 
+func extractProxiedURL(rawURL string) (*url.URL, string, bool) {
+	rawURL = strings.TrimSpace(rawURL)
+	if rawURL == "" {
+		return nil, "", false
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil || !strings.HasPrefix(u.Path, "/p/") {
+		return nil, "", false
+	}
+	target, pluginID, err := parseProxiedTarget(u.Path, u.RawQuery)
+	if err != nil {
+		return nil, "", false
+	}
+	return target, pluginID, true
+}
+
+func isSkippedProxyRequestHeader(lk string) bool {
+	if strings.HasPrefix(lk, "sec-fetch-") || strings.HasPrefix(lk, "sec-ch-") {
+		return true
+	}
+	switch lk {
+	case "host", "connection", "keep-alive", "proxy-authenticate", "proxy-authorization",
+		"te", "trailers", "transfer-encoding", "upgrade", "content-length",
+		"accept-encoding", "origin", "referer", "cookie", "user-agent", "x-azur-token":
+		return true
+	}
+	return false
+}
+
+func mirrorNonHTTPOnlyCookies(w http.ResponseWriter, pluginID string, targetURL *url.URL, cookies []*http.Cookie) {
+	if len(cookies) == 0 {
+		return
+	}
+	cookiePath := fmt.Sprintf("/p/%s/%s/%s", pluginID, targetURL.Scheme, targetURL.Host)
+	for _, c := range cookies {
+		if c == nil || c.HttpOnly {
+			continue
+		}
+		http.SetCookie(w, &http.Cookie{
+			Name:     c.Name,
+			Value:    c.Value,
+			Domain:   "",
+			Path:     cookiePath,
+			Expires:  c.Expires,
+			MaxAge:   c.MaxAge,
+			Secure:   false,
+			HttpOnly: false,
+			SameSite: http.SameSiteLaxMode,
+		})
+	}
+}
+
 func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 	targetURL, pluginID, err := parseProxiedTarget(r.URL.Path, r.URL.RawQuery)
 	if err != nil {
@@ -260,26 +311,35 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
+	for k, vals := range r.Header {
+		if isSkippedProxyRequestHeader(strings.ToLower(k)) {
+			continue
+		}
+		for _, v := range vals {
+			upReq.Header.Add(k, v)
+		}
+	}
 	upReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-	upReq.Header.Set("Accept-Language", "vi-VN,vi;q=0.9,zh-CN;q=0.8,en;q=0.7")
-	if ct := r.Header.Get("Content-Type"); ct != "" {
-		upReq.Header.Set("Content-Type", ct)
+	if upReq.Header.Get("Accept-Language") == "" {
+		upReq.Header.Set("Accept-Language", "vi-VN,vi;q=0.9,zh-CN;q=0.8,en;q=0.7")
 	}
 	startedAt := time.Now()
-	if acc := r.Header.Get("Accept"); acc != "" {
-		upReq.Header.Set("Accept", acc)
-	} else {
+	if upReq.Header.Get("Accept") == "" {
 		upReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
 	}
-	if xr := r.Header.Get("X-Requested-With"); xr != "" {
-		upReq.Header.Set("X-Requested-With", xr)
+	if refTarget, _, ok := extractProxiedURL(r.Header.Get("Referer")); ok {
+		upReq.Header.Set("Referer", refTarget.String())
+	} else {
+		upReq.Header.Set("Referer", targetURL.Scheme+"://"+targetURL.Host+"/")
 	}
-	upReq.Header.Set("Referer", targetURL.Scheme+"://"+targetURL.Host+"/")
-	if r.Method != http.MethodGet && r.Method != http.MethodHead {
+	if (r.Method != http.MethodGet && r.Method != http.MethodHead) || r.Header.Get("Origin") != "" {
 		upReq.Header.Set("Origin", targetURL.Scheme+"://"+targetURL.Host)
 	}
 
 	pc := m.getProxyClient(pluginID)
+	if browserCookies := r.Cookies(); len(browserCookies) > 0 {
+		pc.jar.SetCookies(targetURL, browserCookies)
+	}
 	resp, err := pc.client.Do(upReq)
 	if err != nil {
 		msg := "Proxy request failed: " + err.Error()
@@ -293,7 +353,8 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 
-	if len(resp.Cookies()) > 0 {
+	respCookies := resp.Cookies()
+	if len(respCookies) > 0 {
 		pc.trackAndSave(targetURL)
 	}
 
@@ -310,6 +371,7 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 
 	// Handle 3xx redirect by rewriting Location through /p/<pluginId>/...
 	if resp.StatusCode >= 300 && resp.StatusCode < 400 {
+		mirrorNonHTTPOnlyCookies(w, pluginID, targetURL, respCookies)
 		if loc := resp.Header.Get("Location"); loc != "" {
 			applog.Info("MINIWEB", "Proxy redirect %d %s -> %s", resp.StatusCode, targetURL.String(), loc)
 			w.Header().Set("Location", rewriteRelativeOrAbsURL(pluginID, targetURL, loc))
@@ -330,6 +392,7 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 			w.Header().Add(k, v)
 		}
 	}
+	mirrorNonHTTPOnlyCookies(w, pluginID, targetURL, respCookies)
 
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 12*1024*1024))
 	if err != nil {
@@ -360,6 +423,10 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 			_, _ = w.Write(rewritten)
 			return
 		}
+	}
+
+	if resp.StatusCode >= 400 {
+		applog.Warn("MINIWEB", "Proxy %s %s returned status=%d (%dms)", r.Method, targetURL.String(), resp.StatusCode, time.Since(startedAt).Milliseconds())
 	}
 
 	if strings.Contains(ctLower, "text/css") {
@@ -393,18 +460,78 @@ func decodeHTMLToUTF8(raw []byte, contentType string) string {
 	return string(raw)
 }
 
-func (m *Manager) rewriteAndInjectHTML(pluginID string, targetURL *url.URL, htmlText string) ([]byte, int) {
-	// Normalize charset meta so WebView2 renders UTF-8 properly after decoding
-	htmlText = reMetaCharset.ReplaceAllString(htmlText, `<meta charset="utf-8">`)
-
-	// Rewrite href/src/action attributes
-	htmlText = reAttrURL.ReplaceAllStringFunc(htmlText, func(match string) string {
-		sub := reAttrURL.FindStringSubmatch(match)
-		if len(sub) < 5 {
-			return match
+func rewriteHTMLAttributes(pluginID string, baseURL *url.URL, htmlText string) string {
+	z := xnethtml.NewTokenizer(strings.NewReader(htmlText))
+	var out strings.Builder
+	out.Grow(len(htmlText))
+	for {
+		tt := z.Next()
+		raw := append([]byte(nil), z.Raw()...)
+		if tt == xnethtml.ErrorToken {
+			if len(raw) > 0 {
+				out.Write(raw)
+			}
+			break
 		}
-		return sub[1] + sub[2] + rewriteRelativeOrAbsURL(pluginID, targetURL, sub[3]) + sub[4]
-	})
+		if tt != xnethtml.StartTagToken && tt != xnethtml.SelfClosingTagToken {
+			out.Write(raw)
+			continue
+		}
+		tok := z.Token()
+		tag := strings.ToLower(tok.Data)
+		changed := false
+		if tag == "meta" {
+			hasContentType := false
+			contentIdx := -1
+			for i := range tok.Attr {
+				k := strings.ToLower(tok.Attr[i].Key)
+				if k == "charset" && !strings.EqualFold(strings.TrimSpace(tok.Attr[i].Val), "utf-8") {
+					tok.Attr[i].Val = "utf-8"
+					changed = true
+				} else if k == "http-equiv" && strings.EqualFold(strings.TrimSpace(tok.Attr[i].Val), "content-type") {
+					hasContentType = true
+				} else if k == "content" {
+					contentIdx = i
+				}
+			}
+			if hasContentType && contentIdx >= 0 && !strings.EqualFold(strings.TrimSpace(tok.Attr[contentIdx].Val), "text/html; charset=utf-8") {
+				tok.Attr[contentIdx].Val = "text/html; charset=utf-8"
+				changed = true
+			}
+		} else {
+			for i := range tok.Attr {
+				k := strings.ToLower(tok.Attr[i].Key)
+				if k == "href" || k == "src" || k == "action" || k == "poster" {
+					rewritten := rewriteRelativeOrAbsURL(pluginID, baseURL, tok.Attr[i].Val)
+					if rewritten != tok.Attr[i].Val {
+						tok.Attr[i].Val = rewritten
+						changed = true
+					}
+				}
+			}
+			if changed && (tag == "script" || tag == "link") {
+				filtered := tok.Attr[:0]
+				for _, a := range tok.Attr {
+					if strings.ToLower(a.Key) == "integrity" {
+						continue
+					}
+					filtered = append(filtered, a)
+				}
+				tok.Attr = filtered
+			}
+		}
+		if changed {
+			out.WriteString(tok.String())
+		} else {
+			out.Write(raw)
+		}
+	}
+	return out.String()
+}
+
+func (m *Manager) rewriteAndInjectHTML(pluginID string, targetURL *url.URL, htmlText string) ([]byte, int) {
+	// Normalize charset meta and rewrite HTML URL attributes safely without touching <script>/<style> bodies
+	htmlText = rewriteHTMLAttributes(pluginID, targetURL, htmlText)
 
 	// Build head injection: page-bridge.js + extension shims
 	pageCfgJSON, _ := json.Marshal(map[string]string{

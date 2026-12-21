@@ -387,6 +387,11 @@ const pageBridgeJS = `(function() {
     if (trimmed.indexOf(proxyOrigin + '/ext-') === 0 || trimmed.indexOf(proxyOrigin + '/api/') === 0 || trimmed.indexOf(proxyOrigin + '/runtime/') === 0) {
       return raw;
     }
+    if (trimmed === proxyOrigin) {
+      trimmed = '/';
+    } else if (trimmed.indexOf(proxyOrigin + '/') === 0) {
+      trimmed = trimmed.slice(proxyOrigin.length);
+    }
     try {
       var abs = new URL(trimmed, parsedTarget);
       if (abs.protocol === 'http:' || abs.protocol === 'https:') {
@@ -420,6 +425,88 @@ const pageBridgeJS = `(function() {
     }
     return origXHROpen.apply(this, args);
   };
+
+  // Throttled JS/resource error forwarding to pluginhost log
+  var reportedErrCount = 0;
+  function reportPageError(level, message, detail) {
+    if (!token || reportedErrCount >= 10) return;
+    reportedErrCount++;
+    try {
+      origFetch(proxyOrigin + '/api/log/' + encodeURIComponent(pluginId) + '?token=' + encodeURIComponent(token), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          level: level || 'ERROR',
+          message: String(message || ''),
+          detail: detail ? String(detail) : ''
+        })
+      }).catch(function() {});
+    } catch (e) {}
+  }
+
+  window.addEventListener('error', function(e) {
+    if (e && e.target && e.target !== window && e.target.tagName) {
+      var resUrl = e.target.src || e.target.href || '';
+      if (resUrl) {
+        reportPageError('WARN', 'Resource load failed', e.target.tagName + ' ' + resUrl + ' @ ' + targetUrl);
+      }
+      return;
+    }
+    var msg = (e && e.message) ? e.message : 'Script error';
+    var loc = (e && e.filename ? e.filename : targetUrl) + ':' + (e && e.lineno ? e.lineno : 0);
+    reportPageError('ERROR', 'Page JS error', msg + ' @ ' + loc);
+  }, true);
+
+  window.addEventListener('unhandledrejection', function(e) {
+    var reason = e && e.reason ? (e.reason.stack || e.reason.message || String(e.reason)) : 'unknown';
+    reportPageError('ERROR', 'Page unhandled rejection', reason + ' @ ' + targetUrl);
+  });
+
+  // Intercept dynamic DOM URL properties & setAttribute so JS-loaded scripts/links/iframes stay inside proxy
+  function patchUrlProp(Ctor, prop) {
+    try {
+      if (!Ctor || !Ctor.prototype) return;
+      var desc = Object.getOwnPropertyDescriptor(Ctor.prototype, prop);
+      if (!desc || !desc.set || !desc.configurable) return;
+      Object.defineProperty(Ctor.prototype, prop, {
+        configurable: true,
+        enumerable: desc.enumerable,
+        get: desc.get,
+        set: function(val) {
+          if (typeof val === 'string') val = toProxyUrl(val);
+          return desc.set.call(this, val);
+        }
+      });
+    } catch (e) {}
+  }
+  patchUrlProp(window.HTMLScriptElement, 'src');
+  patchUrlProp(window.HTMLImageElement, 'src');
+  patchUrlProp(window.HTMLIFrameElement, 'src');
+  patchUrlProp(window.HTMLLinkElement, 'href');
+  patchUrlProp(window.HTMLFormElement, 'action');
+
+  try {
+    var origSetAttr = Element.prototype.setAttribute;
+    Element.prototype.setAttribute = function(name, value) {
+      if (typeof name === 'string' && typeof value === 'string') {
+        var ln = name.toLowerCase();
+        if (ln === 'src' || ln === 'href' || ln === 'action') {
+          value = toProxyUrl(value);
+        }
+      }
+      return origSetAttr.call(this, name, value);
+    };
+  } catch (e) {}
+
+  try {
+    if (navigator && typeof navigator.sendBeacon === 'function') {
+      var origSendBeacon = navigator.sendBeacon.bind(navigator);
+      navigator.sendBeacon = function(url, data) {
+        if (typeof url === 'string') url = toProxyUrl(url);
+        return origSendBeacon(url, data);
+      };
+    }
+  } catch (e) {}
 
   // Intercept clicks on dynamic links & form submissions
   document.addEventListener('click', function(e) {

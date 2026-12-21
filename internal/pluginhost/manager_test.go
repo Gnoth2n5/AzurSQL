@@ -427,3 +427,210 @@ func TestProxySkipsInjectionForAjaxAndFragments(t *testing.T) {
 		t.Fatalf("expected injected page-bridge.js for Sec-Fetch-Dest=iframe, got %q", got)
 	}
 }
+
+func TestRewriteHTMLPreservesScriptsAndRewritesUnquotedAttrs(t *testing.T) {
+	mgr := NewManager(t.TempDir(), t.TempDir())
+	defer mgr.Close()
+
+	target, _ := url.Parse("https://sangtacviet.com/truyen/fanqie/1/123/456/")
+	rawHTML := `<!doctype html><html><head>` +
+		`<meta charset="gbk">` +
+		`<link rel="stylesheet" href="/a.css" integrity="sha384-xxx">` +
+		`<script src=/js/app.js></script>` +
+		`</head><body>` +
+		`<div data-src="fanqie">ok</div>` +
+		`<a href="/chap/2">Next</a>` +
+		`<script>var src = "fanqie"; var action = "readchapter"; var s = '<script src="' + u + '">';</script>` +
+		`</body></html>`
+
+	outBytes, _ := mgr.rewriteAndInjectHTML("mini-web", target, rawHTML)
+	out := string(outBytes)
+
+	if !strings.Contains(out, `var src = "fanqie"; var action = "readchapter"; var s = '<script src="' + u + '">';`) {
+		t.Fatalf("inline script body was mutated:\n%s", out)
+	}
+	if !strings.Contains(out, `<div data-src="fanqie">ok</div>`) {
+		t.Fatalf("data-src attribute should not be rewritten:\n%s", out)
+	}
+	if !strings.Contains(out, `/p/mini-web/https/sangtacviet.com/js/app.js`) {
+		t.Fatalf("unquoted script src was not rewritten:\n%s", out)
+	}
+	if !strings.Contains(out, `/p/mini-web/https/sangtacviet.com/chap/2`) {
+		t.Fatalf("anchor href was not rewritten:\n%s", out)
+	}
+	if !strings.Contains(out, `/p/mini-web/https/sangtacviet.com/a.css`) || strings.Contains(out, `integrity="sha384-xxx"`) {
+		t.Fatalf("stylesheet href should be rewritten and integrity stripped:\n%s", out)
+	}
+	if !strings.Contains(out, `charset="utf-8"`) {
+		t.Fatalf("expected meta charset normalized to utf-8:\n%s", out)
+	}
+}
+
+func TestProxyRefererHeadersAndCookieSync(t *testing.T) {
+	var seenReferer, seenCustom, seenCookie, seenSecFetch string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		seenReferer = r.Header.Get("Referer")
+		seenCustom = r.Header.Get("X-Custom-Token")
+		seenCookie = r.Header.Get("Cookie")
+		seenSecFetch = r.Header.Get("Sec-Fetch-Dest")
+		http.SetCookie(w, &http.Cookie{Name: "js_pref", Value: "dark", Path: "/", HttpOnly: false})
+		http.SetCookie(w, &http.Cookie{Name: "secret_sid", Value: "xyz", Path: "/", HttpOnly: true})
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = io.WriteString(w, `{"ok":true}`)
+	}))
+	defer upstream.Close()
+
+	mgr := NewManager(t.TempDir(), t.TempDir())
+	defer mgr.Close()
+	base, err := mgr.EnsureStarted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(upstream.URL)
+
+	// Seed a jar cookie to verify browser Cookie header merges with jar cookies
+	pc := mgr.getProxyClient("mini-web")
+	pc.jar.SetCookies(u, []*http.Cookie{{Name: "jar_tok", Value: "abc"}})
+
+	req, _ := http.NewRequest(http.MethodGet, base+"/p/mini-web/http/"+u.Host+"/api/chapter", nil)
+	req.Header.Set("Referer", base+"/p/mini-web/http/"+u.Host+"/truyen/book/123/")
+	req.Header.Set("X-Custom-Token", "tok-99")
+	req.Header.Set("Sec-Fetch-Dest", "empty")
+	req.AddCookie(&http.Cookie{Name: "browser_flag", Value: "1"})
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	wantRef := upstream.URL + "/truyen/book/123/"
+	if seenReferer != wantRef {
+		t.Fatalf("expected mapped Referer %q, got %q", wantRef, seenReferer)
+	}
+	if seenCustom != "tok-99" {
+		t.Fatalf("expected forwarded X-Custom-Token, got %q", seenCustom)
+	}
+	if seenSecFetch != "" {
+		t.Fatalf("expected sec-fetch-* header stripped, got %q", seenSecFetch)
+	}
+	if !strings.Contains(seenCookie, "jar_tok=abc") || !strings.Contains(seenCookie, "browser_flag=1") {
+		t.Fatalf("expected merged cookies sent upstream, got %q", seenCookie)
+	}
+
+	var gotJS, gotHTTPOnly bool
+	wantPath := "/p/mini-web/http/" + u.Host
+	for _, c := range resp.Cookies() {
+		if c.Name == "js_pref" {
+			gotJS = true
+			if c.Path != wantPath || c.Value != "dark" || c.HttpOnly {
+				t.Fatalf("unexpected mirrored cookie: %+v", c)
+			}
+		}
+		if c.Name == "secret_sid" {
+			gotHTTPOnly = true
+		}
+	}
+	if !gotJS || gotHTTPOnly {
+		t.Fatalf("expected only non-HttpOnly cookie mirrored: gotJS=%v gotHTTPOnly=%v", gotJS, gotHTTPOnly)
+	}
+}
+
+func TestRootFallbackProxyAndRedirect(t *testing.T) {
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/js/dyn.js":
+			w.Header().Set("Content-Type", "application/javascript")
+			_, _ = io.WriteString(w, "window.__DYN__=1;")
+		case "/index.php":
+			body, _ := io.ReadAll(r.Body)
+			w.Header().Set("Content-Type", "text/plain")
+			_, _ = io.WriteString(w, r.Method+"|"+r.URL.RawQuery+"|"+string(body))
+		case "/truyen/next":
+			w.Header().Set("Content-Type", "text/html")
+			_, _ = io.WriteString(w, "<html><body>next</body></html>")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer upstream.Close()
+
+	mgr := NewManager(t.TempDir(), t.TempDir())
+	defer mgr.Close()
+	base, err := mgr.EnsureStarted()
+	if err != nil {
+		t.Fatal(err)
+	}
+	u, _ := url.Parse(upstream.URL)
+	proxiedRef := base + "/p/mini-web/http/" + u.Host + "/truyen/1/"
+
+	// 1. Dynamic JS GET via fallback
+	reqJS, _ := http.NewRequest(http.MethodGet, base+"/js/dyn.js", nil)
+	reqJS.Header.Set("Referer", proxiedRef)
+	reqJS.Header.Set("Sec-Fetch-Dest", "script")
+	respJS, err := http.DefaultClient.Do(reqJS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	jsBody, _ := io.ReadAll(respJS.Body)
+	respJS.Body.Close()
+	if respJS.StatusCode != 200 || string(jsBody) != "window.__DYN__=1;" {
+		t.Fatalf("fallback JS failed: status=%d body=%q", respJS.StatusCode, string(jsBody))
+	}
+
+	// 2. AJAX POST with query & body via fallback
+	reqPost, _ := http.NewRequest(http.MethodPost, base+"/index.php?sajax=readchapter", strings.NewReader("id=42"))
+	reqPost.Header.Set("Referer", proxiedRef)
+	reqPost.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	reqPost.Header.Set("X-Requested-With", "XMLHttpRequest")
+	respPost, err := http.DefaultClient.Do(reqPost)
+	if err != nil {
+		t.Fatal(err)
+	}
+	postBody, _ := io.ReadAll(respPost.Body)
+	respPost.Body.Close()
+	if respPost.StatusCode != 200 || string(postBody) != "POST|sajax=readchapter|id=42" {
+		t.Fatalf("fallback POST failed: status=%d body=%q", respPost.StatusCode, string(postBody))
+	}
+
+	// 3. Document navigation GET redirects to /p/...
+	noRedir := &http.Client{CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	reqNav, _ := http.NewRequest(http.MethodGet, base+"/truyen/next", nil)
+	reqNav.Header.Set("Referer", proxiedRef)
+	reqNav.Header.Set("Sec-Fetch-Dest", "iframe")
+	respNav, err := noRedir.Do(reqNav)
+	if err != nil {
+		t.Fatal(err)
+	}
+	respNav.Body.Close()
+	wantLoc := "/p/mini-web/http/" + u.Host + "/truyen/next"
+	if respNav.StatusCode != http.StatusFound || respNav.Header.Get("Location") != wantLoc {
+		t.Fatalf("expected 302 to %q, got status=%d loc=%q", wantLoc, respNav.StatusCode, respNav.Header.Get("Location"))
+	}
+
+	// 4. Unmatched local request without proxied Referer returns 404
+	resp404, err := http.Get(base + "/does-not-exist.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp404.Body.Close()
+	if resp404.StatusCode != http.StatusNotFound {
+		t.Fatalf("expected 404 without proxied Referer, got %d", resp404.StatusCode)
+	}
+}
+
+func TestPageBridgePatchesDynamicURLsAndErrorHook(t *testing.T) {
+	for _, marker := range []string{
+		"trimmed === proxyOrigin",
+		"proxyOrigin + '/'",
+		"patchUrlProp(window.HTMLScriptElement, 'src')",
+		"Element.prototype.setAttribute",
+		"navigator.sendBeacon",
+		"reportPageError",
+		"unhandledrejection",
+	} {
+		if !strings.Contains(pageBridgeJS, marker) {
+			t.Fatalf("expected pageBridgeJS to contain %q", marker)
+		}
+	}
+}
