@@ -10,6 +10,7 @@ import {
 } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
 import { useToastStore } from './toastStore'
+import { useWorkspaceStore } from './workspaceStore'
 import { formatOracleSql } from '../components/editor/sqlFormatter'
 
 export interface ProgramTabRuntime {
@@ -595,6 +596,7 @@ export const useProgramStore = defineStore('program', () => {
       assistSummary.value = await azurApi.refreshSchemaMetadata(tabId, pk)
       if (notify) {
         toast.success(`Reloaded columns & schema cache (${assistSummary.value.objectCount} objects)`)
+        useWorkspaceStore().triggerSuggestTabEditor(tabId)
       }
     } catch (e) {
       if (notify) {

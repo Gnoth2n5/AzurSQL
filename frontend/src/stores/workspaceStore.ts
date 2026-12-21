@@ -34,6 +34,7 @@ export interface SqlTabRuntime {
 export interface EditorActionsProvider {
   formatSql: () => void
   toggleComment: () => void
+  triggerSuggest?: () => void
 }
 
 export const useWorkspaceStore = defineStore('workspace', () => {
@@ -67,6 +68,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function toggleCommentTabEditor(tabId: string) {
     editorActionProviders.get(tabId)?.toggleComment()
+  }
+
+  function triggerSuggestTabEditor(tabId: string) {
+    editorActionProviders.get(tabId)?.triggerSuggest?.()
   }
 
   function getTabSelectedText(tabId: string): string {
@@ -333,6 +338,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     unregisterEditorActions,
     formatTabEditor,
     toggleCommentTabEditor,
+    triggerSuggestTabEditor,
     getTabSelectedText,
     executeTab,
     cancelTab,

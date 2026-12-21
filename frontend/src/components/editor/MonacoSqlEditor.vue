@@ -87,7 +87,13 @@ function revealLocation(line: number, col = 1) {
 }
 
 function triggerSuggest() {
-  editor?.trigger('azursql', 'editor.action.triggerSuggest', {})
+  if (!editor) return
+  syncAssistCtx()
+  editor.focus()
+  editor.trigger('azursql', 'hideSuggestWidget', {})
+  requestAnimationFrame(() => {
+    editor?.trigger('azursql', 'editor.action.triggerSuggest', {})
+  })
 }
 
 function formatSql() {

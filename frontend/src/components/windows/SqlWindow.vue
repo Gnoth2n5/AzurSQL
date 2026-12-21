@@ -60,7 +60,8 @@ onMounted(() => {
   })
   workspace.registerEditorActions(props.tabId, {
     formatSql: () => editorRef.value?.formatSql(),
-    toggleComment: () => editorRef.value?.toggleLineComment()
+    toggleComment: () => editorRef.value?.toggleLineComment(),
+    triggerSuggest: () => editorRef.value?.triggerSuggest()
   })
 })
 
