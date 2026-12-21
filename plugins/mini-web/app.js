@@ -7,6 +7,7 @@
   var state = {
     currentUrl: '',
     history: [],
+    scrollMap: {},
     noImg: false,
     noCSS: false,
     adBlock: true,
@@ -106,6 +107,21 @@
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(state)
     }).catch(function () {});
+  }
+
+  var saveDebounceTimer = null;
+  function saveStateDebounced() {
+    if (saveDebounceTimer) clearTimeout(saveDebounceTimer);
+    saveDebounceTimer = setTimeout(saveState, 600);
+  }
+
+  function restoreScrollForUrl(url) {
+    if (!url || !state.scrollMap) return;
+    var y = Number(state.scrollMap[url]) || 0;
+    if (y <= 0) return;
+    try {
+      pageFrame.contentWindow.postMessage({ type: 'miniweb:restore-scroll', y: y }, '*');
+    } catch (e) {}
   }
 
   function syncProxyOpts() {
@@ -417,6 +433,7 @@
     setLoading(false);
     if (state.currentUrl) {
       pushStyleToPage();
+      restoreScrollForUrl(state.currentUrl);
     }
   });
 
@@ -432,6 +449,17 @@
       setLoading(false);
       recordUrl(d.url);
       pushStyleToPage();
+      restoreScrollForUrl(d.url);
+    } else if (d.type === 'miniweb:scroll' && d.url && typeof d.y === 'number') {
+      if (!state.scrollMap || typeof state.scrollMap !== 'object' || Array.isArray(state.scrollMap)) {
+        state.scrollMap = {};
+      }
+      state.scrollMap[d.url] = Math.max(0, Math.round(d.y));
+      var sk = Object.keys(state.scrollMap);
+      while (sk.length > 40) {
+        delete state.scrollMap[sk.shift()];
+      }
+      saveStateDebounced();
     } else if (d.type === 'miniweb:error') {
       setLoading(false);
       showNotice(d.error || 'Cannot load page', 5000);
@@ -473,6 +501,9 @@
     .then(function (saved) {
       if (saved && typeof saved === 'object') {
         Object.assign(state, saved);
+      }
+      if (!state.scrollMap || typeof state.scrollMap !== 'object' || Array.isArray(state.scrollMap)) {
+        state.scrollMap = {};
       }
     })
     .catch(function () {})

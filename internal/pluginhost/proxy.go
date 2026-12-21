@@ -320,9 +320,7 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	upReq.Header.Set("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36")
-	if upReq.Header.Get("Accept-Language") == "" {
-		upReq.Header.Set("Accept-Language", "vi-VN,vi;q=0.9,zh-CN;q=0.8,en;q=0.7")
-	}
+	upReq.Header.Set("Accept-Language", "vi-VN,vi;q=0.9,zh-CN;q=0.8,en;q=0.7")
 	startedAt := time.Now()
 	if upReq.Header.Get("Accept") == "" {
 		upReq.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,*/*;q=0.8")
@@ -338,7 +336,32 @@ func (m *Manager) handleProxy(w http.ResponseWriter, r *http.Request) {
 
 	pc := m.getProxyClient(pluginID)
 	if browserCookies := r.Cookies(); len(browserCookies) > 0 {
-		pc.jar.SetCookies(targetURL, browserCookies)
+		rootURL := &url.URL{Scheme: targetURL.Scheme, Host: targetURL.Host, Path: "/"}
+		existing := make(map[string]string)
+		for _, ec := range pc.jar.Cookies(rootURL) {
+			existing[ec.Name] = ec.Value
+		}
+		normalized := make([]*http.Cookie, 0, len(browserCookies))
+		changed := false
+		for _, c := range browserCookies {
+			if c == nil || c.Name == "" {
+				continue
+			}
+			if val, ok := existing[c.Name]; !ok || val != c.Value {
+				changed = true
+			}
+			normalized = append(normalized, &http.Cookie{
+				Name:  c.Name,
+				Value: c.Value,
+				Path:  "/",
+			})
+		}
+		if len(normalized) > 0 {
+			pc.jar.SetCookies(rootURL, normalized)
+			if changed {
+				pc.trackAndSave(rootURL)
+			}
+		}
 	}
 	resp, err := pc.client.Do(upReq)
 	if err != nil {

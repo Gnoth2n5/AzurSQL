@@ -6,6 +6,7 @@ import { useToastStore } from '../../stores/toastStore'
 
 const props = defineProps<{
   tabId: string
+  active: boolean
 }>()
 
 const connStore = useConnectionStore()
@@ -63,6 +64,15 @@ async function onMessage(ev: MessageEvent) {
 }
 
 watch(
+  () => props.active,
+  (isActive) => {
+    if (!isActive && frameRef.value && document.activeElement === frameRef.value) {
+      frameRef.value.blur()
+    }
+  }
+)
+
+watch(
   () => connStore.settings.theme,
   () => {
     syncThemeToFrame()
@@ -79,7 +89,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div class="plugin-tab-wrap">
+  <div class="plugin-tab-wrap" :class="{ 'plugin-tab-hidden': !props.active }">
     <iframe
       v-if="tabObj?.pluginUrl"
       ref="frameRef"
@@ -98,6 +108,13 @@ onUnmounted(() => {
   display: flex;
   flex-direction: column;
   background: var(--bg-surface);
+}
+.plugin-tab-hidden {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: -1;
 }
 .plugin-iframe {
   width: 100%;

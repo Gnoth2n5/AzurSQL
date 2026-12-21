@@ -467,12 +467,13 @@ func TestRewriteHTMLPreservesScriptsAndRewritesUnquotedAttrs(t *testing.T) {
 }
 
 func TestProxyRefererHeadersAndCookieSync(t *testing.T) {
-	var seenReferer, seenCustom, seenCookie, seenSecFetch string
+	var seenReferer, seenCustom, seenCookie, seenSecFetch, seenAcceptLang string
 	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		seenReferer = r.Header.Get("Referer")
 		seenCustom = r.Header.Get("X-Custom-Token")
 		seenCookie = r.Header.Get("Cookie")
 		seenSecFetch = r.Header.Get("Sec-Fetch-Dest")
+		seenAcceptLang = r.Header.Get("Accept-Language")
 		http.SetCookie(w, &http.Cookie{Name: "js_pref", Value: "dark", Path: "/", HttpOnly: false})
 		http.SetCookie(w, &http.Cookie{Name: "secret_sid", Value: "xyz", Path: "/", HttpOnly: true})
 		w.Header().Set("Content-Type", "application/json")
@@ -480,7 +481,8 @@ func TestProxyRefererHeadersAndCookieSync(t *testing.T) {
 	}))
 	defer upstream.Close()
 
-	mgr := NewManager(t.TempDir(), t.TempDir())
+	dataDir := t.TempDir()
+	mgr := NewManager(t.TempDir(), dataDir)
 	defer mgr.Close()
 	base, err := mgr.EnsureStarted()
 	if err != nil {
@@ -496,6 +498,7 @@ func TestProxyRefererHeadersAndCookieSync(t *testing.T) {
 	req.Header.Set("Referer", base+"/p/mini-web/http/"+u.Host+"/truyen/book/123/")
 	req.Header.Set("X-Custom-Token", "tok-99")
 	req.Header.Set("Sec-Fetch-Dest", "empty")
+	req.Header.Set("Accept-Language", "en-US,en;q=0.9")
 	req.AddCookie(&http.Cookie{Name: "browser_flag", Value: "1"})
 
 	resp, err := http.DefaultClient.Do(req)
@@ -513,6 +516,10 @@ func TestProxyRefererHeadersAndCookieSync(t *testing.T) {
 	}
 	if seenSecFetch != "" {
 		t.Fatalf("expected sec-fetch-* header stripped, got %q", seenSecFetch)
+	}
+	const wantLang = "vi-VN,vi;q=0.9,zh-CN;q=0.8,en;q=0.7"
+	if seenAcceptLang != wantLang {
+		t.Fatalf("expected Accept-Language %q, got %q", wantLang, seenAcceptLang)
 	}
 	if !strings.Contains(seenCookie, "jar_tok=abc") || !strings.Contains(seenCookie, "browser_flag=1") {
 		t.Fatalf("expected merged cookies sent upstream, got %q", seenCookie)
@@ -533,6 +540,22 @@ func TestProxyRefererHeadersAndCookieSync(t *testing.T) {
 	}
 	if !gotJS || gotHTTPOnly {
 		t.Fatalf("expected only non-HttpOnly cookie mirrored: gotJS=%v gotHTTPOnly=%v", gotJS, gotHTTPOnly)
+	}
+
+	// Second request to a different path without sending browser_flag header should still receive it from root-scoped jar
+	seenCookie = ""
+	resp2, err := http.Get(base + "/p/mini-web/http/" + u.Host + "/other/path")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp2.Body.Close()
+	if !strings.Contains(seenCookie, "browser_flag=1") {
+		t.Fatalf("expected root-scoped browser_flag cookie on /other/path, got %q", seenCookie)
+	}
+	cookieFile := filepath.Join(dataDir, "plugins", "mini-web", "cookies.json")
+	cookieBytes, err := os.ReadFile(cookieFile)
+	if err != nil || !strings.Contains(string(cookieBytes), "browser_flag") {
+		t.Fatalf("expected persisted browser_flag in cookies.json, err=%v content=%q", err, string(cookieBytes))
 	}
 }
 
@@ -628,9 +651,32 @@ func TestPageBridgePatchesDynamicURLsAndErrorHook(t *testing.T) {
 		"navigator.sendBeacon",
 		"reportPageError",
 		"unhandledrejection",
+		"cookieScopePath",
+		"Document.prototype",
+		"miniweb:scroll",
+		"miniweb:restore-scroll",
 	} {
 		if !strings.Contains(pageBridgeJS, marker) {
 			t.Fatalf("expected pageBridgeJS to contain %q", marker)
 		}
+	}
+}
+
+func TestPreferredPortFallback(t *testing.T) {
+	m1 := NewManager(t.TempDir(), t.TempDir())
+	defer m1.Close()
+	m2 := NewManager(t.TempDir(), t.TempDir())
+	defer m2.Close()
+
+	u1, err := m1.EnsureStarted()
+	if err != nil {
+		t.Fatalf("first manager failed to start: %v", err)
+	}
+	u2, err := m2.EnsureStarted()
+	if err != nil {
+		t.Fatalf("second manager failed to fall back to ephemeral port: %v", err)
+	}
+	if u1 == u2 {
+		t.Fatalf("expected distinct listen URLs when preferred port is busy, both got %q", u1)
 	}
 }

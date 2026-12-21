@@ -24,6 +24,8 @@ import (
 	"azursql/internal/applog"
 )
 
+const defaultPluginListenAddr = "127.0.0.1:47821"
+
 var reHeadClose = regexp.MustCompile(`(?i)</head>`)
 
 // Manager discovers external plugins under PluginsDir and serves them plus an optional
@@ -156,9 +158,12 @@ func (m *Manager) EnsureStarted() (string, error) {
 		return m.baseURL, nil
 	}
 
-	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	ln, err := net.Listen("tcp", defaultPluginListenAddr)
 	if err != nil {
-		return "", err
+		ln, err = net.Listen("tcp", "127.0.0.1:0")
+		if err != nil {
+			return "", err
+		}
 	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/runtime/ext-shim.js", m.handleRuntimeJS(extShimJS))

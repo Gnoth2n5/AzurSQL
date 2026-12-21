@@ -785,7 +785,7 @@ const activeGridRowCount = computed(() => {
             />
             <PluginTabWindow
               v-else-if="tab.kind === 'plugin'"
-              v-show="tab.tabId === store.activeTabId"
+              :active="tab.tabId === store.activeTabId"
               :tab-id="tab.tabId"
             />
             <SqlWindow
@@ -1144,6 +1144,7 @@ const activeGridRowCount = computed(() => {
   border-bottom: 1px solid var(--env-dev-fg);
 }
 .tab-content {
+  position: relative;
   flex: 1;
   min-height: 0;
   overflow: hidden;

@@ -375,6 +375,45 @@ const pageBridgeJS = `(function() {
     parsedTarget = new URL('http://localhost/');
   }
 
+  // Scope document.cookie writes to the proxy origin/path so domain=/secure cookies are accepted by WebView2
+  var cookieScopePath = '/p/' + encodeURIComponent(pluginId) + '/' + parsedTarget.protocol.replace(':', '') + '/' + parsedTarget.host;
+  try {
+    var cookieProto = Document.prototype;
+    var origCookieDesc = Object.getOwnPropertyDescriptor(cookieProto, 'cookie');
+    if (!origCookieDesc && window.HTMLDocument && HTMLDocument.prototype) {
+      cookieProto = HTMLDocument.prototype;
+      origCookieDesc = Object.getOwnPropertyDescriptor(cookieProto, 'cookie');
+    }
+    if (origCookieDesc && origCookieDesc.get && origCookieDesc.set && origCookieDesc.configurable) {
+      Object.defineProperty(cookieProto, 'cookie', {
+        configurable: true,
+        enumerable: origCookieDesc.enumerable,
+        get: function() {
+          return origCookieDesc.get.call(this);
+        },
+        set: function(val) {
+          var parts = String(val || '').split(';');
+          var out = [parts[0].trim()];
+          for (var i = 1; i < parts.length; i++) {
+            var attr = parts[i].trim();
+            if (!attr) continue;
+            var low = attr.toLowerCase();
+            if (low.indexOf('domain=') === 0 || low.indexOf('path=') === 0 || low === 'secure') {
+              continue;
+            }
+            if (low === 'samesite=none') {
+              out.push('SameSite=Lax');
+              continue;
+            }
+            out.push(attr);
+          }
+          out.push('path=' + cookieScopePath);
+          return origCookieDesc.set.call(this, out.join('; '));
+        }
+      });
+    }
+  } catch (e) {}
+
   function toProxyUrl(raw) {
     if (!raw || typeof raw !== 'string') return raw;
     var trimmed = raw.trim();
@@ -656,10 +695,49 @@ const pageBridgeJS = `(function() {
     styleEl.textContent = rules.join('\n');
   }
 
+  // Track & restore scroll position across reloads / app restarts
+  var userScrolled = false;
+  var scrollReportTimer = null;
+  function markUserScroll() { userScrolled = true; }
+  window.addEventListener('wheel', markUserScroll, { passive: true });
+  window.addEventListener('touchstart', markUserScroll, { passive: true });
+  window.addEventListener('keydown', function(e) {
+    var k = e && e.key;
+    if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'PageUp' || k === 'PageDown' || k === 'Home' || k === 'End' || k === ' ') {
+      userScrolled = true;
+    }
+  }, true);
+  window.addEventListener('scroll', function() {
+    if (scrollReportTimer) clearTimeout(scrollReportTimer);
+    scrollReportTimer = setTimeout(function() {
+      var y = Math.round(window.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0);
+      try {
+        window.parent.postMessage({ type: 'miniweb:scroll', url: targetUrl, y: y }, '*');
+      } catch (e) {}
+    }, 300);
+  }, { passive: true });
+
+  function tryRestoreScroll(targetY) {
+    if (!targetY || targetY <= 0) return;
+    userScrolled = false;
+    var apply = function() {
+      if (userScrolled) return;
+      var cur = window.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0;
+      if (Math.abs(cur - targetY) > 20) {
+        window.scrollTo(0, targetY);
+      }
+    };
+    apply();
+    setTimeout(apply, 180);
+    setTimeout(apply, 600);
+  }
+
   window.addEventListener('message', function(ev) {
     if (!ev.data) return;
     if (ev.data.type === 'miniweb:style') {
       applyReaderStyle(ev.data);
+    } else if (ev.data.type === 'miniweb:restore-scroll') {
+      tryRestoreScroll(Number(ev.data.y) || 0);
     }
   });
 
