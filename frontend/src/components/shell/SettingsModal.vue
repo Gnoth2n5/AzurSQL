@@ -73,6 +73,7 @@ watch(
 async function save() {
   busy.value = true
   try {
+    form.value.warnPrdUnsafeDml = form.value.unsafeDmlGuardMode !== 'never'
     await connStore.savePreferences(form.value)
     connStore.settingsOpen = false
   } finally {
@@ -309,17 +310,20 @@ function envColorReset() {
               <label>Confirm Commit:</label>
               <select v-model="form.confirmCommitMode">
                 <option value="prd">Confirm on PRD connections only</option>
+                <option value="qas_prd">Confirm on QAS & PRD connections</option>
                 <option value="always">Always confirm before Commit</option>
                 <option value="never">Never confirm</option>
               </select>
             </div>
 
             <div class="fld">
-              <label>PRD Safety Guard:</label>
-              <label class="chk-lbl">
-                <input v-model="form.warnPrdUnsafeDml" type="checkbox" />
-                Warn before running UPDATE / DELETE without WHERE on PRD
-              </label>
+              <label>Unsafe DML Guard:</label>
+              <select v-model="form.unsafeDmlGuardMode">
+                <option value="all">Warn on all connections (DEV / QAS / PRD)</option>
+                <option value="qas_prd">Warn on QAS & PRD connections</option>
+                <option value="prd">Warn on PRD connections only</option>
+                <option value="never">Never warn</option>
+              </select>
             </div>
 
             <hr class="sep" />

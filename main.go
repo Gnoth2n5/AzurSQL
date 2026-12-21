@@ -33,6 +33,7 @@ import (
 var assets embed.FS
 
 func main() {
+	bootStart := time.Now()
 	pprofAddr := flag.String("pprof", "", "Optional loopback address for net/http/pprof diagnostics (e.g. 127.0.0.1:6060)")
 	flag.Parse()
 
@@ -76,6 +77,7 @@ func main() {
 		log.Fatalf("open sqlite db: %v", err)
 	}
 	defer db.Close()
+	applog.Info("PERF", "storage.Open elapsedMs=%d", time.Since(bootStart).Milliseconds())
 
 	repo := storage.NewConnectionRepo(db, prot)
 	browserRepo := storage.NewBrowserRepo(db)
@@ -141,7 +143,10 @@ func main() {
 		histStoreErrs.Store(s.HistoryStoreErrors)
 		histMaxEntries.Store(int64(s.HistoryMaxEntries))
 		if s.StoreQueryHistory && s.HistoryMaxEntries > 0 {
-			_ = toolsRepo.TrimHistory(s.HistoryMaxEntries)
+			maxEntries := s.HistoryMaxEntries
+			go func() {
+				_ = toolsRepo.TrimHistory(maxEntries)
+			}()
 		}
 	}
 	applyRuntimeSettings(settings)
@@ -197,6 +202,7 @@ func main() {
 			toolsAPI.SetContext(ctx)
 			pluginAPI.SetContext(ctx)
 			sessMgr.Start()
+			applog.Info("PERF", "OnStartup elapsedMs=%d", time.Since(bootStart).Milliseconds())
 
 			runtime.OnFileDrop(ctx, func(x, y int, dropped []string) {
 				if len(dropped) > 0 {

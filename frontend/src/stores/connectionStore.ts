@@ -71,6 +71,7 @@ export function createDefaultSettings(): AppSettings {
     commitOnPost: false,
     confirmCommitMode: 'prd',
     warnPrdUnsafeDml: true,
+    unsafeDmlGuardMode: 'all',
     defaultPageSize: 100,
     gridShowNullLabel: true,
     gridZebraRows: true,
@@ -213,12 +214,11 @@ export const useConnectionStore = defineStore('connection', () => {
       return
     }
     try {
-      const [info, st, flds, conns, tns, plgs] = await Promise.all([
+      const [info, st, flds, conns, plgs] = await Promise.all([
         azurApi.getAppInfo(),
         azurApi.getSettings(),
         azurApi.listFolders(),
         azurApi.listConnections(),
-        azurApi.discoverTNS(''),
         azurApi.listPlugins().catch(() => [])
       ])
       appInfo.value = info
@@ -226,9 +226,16 @@ export const useConnectionStore = defineStore('connection', () => {
       applyAppearancePrefs()
       folders.value = flds
       connections.value = conns
-      tnsDiscovery.value = tns
-      tnsEntries.value = tns.entries
       plugins.value = plgs
+
+      // Discover TNS asynchronously so it never blocks initial window paint.
+      azurApi
+        .discoverTNS('')
+        .then((tns) => {
+          tnsDiscovery.value = tns
+          tnsEntries.value = tns.entries
+        })
+        .catch(() => {})
 
       azurApi.onEvent('session:state', (payload) => {
         const s = payload as TabSessionInfo
@@ -566,11 +573,16 @@ export const useConnectionStore = defineStore('connection', () => {
   async function commitActiveTab() {
     if (!activeTab.value) return
     const mode = settings.value.confirmCommitMode
-    const isPrd = activeTab.value.session?.envTag === 'PRD'
-    if (mode === 'always' || (mode === 'prd' && isPrd)) {
+    const env = (activeTab.value.session?.envTag || '').trim().toUpperCase()
+    const shouldConfirm =
+      mode === 'always' ||
+      (mode === 'qas_prd' && (env === 'QAS' || env === 'PRD')) ||
+      (mode === 'prd' && env === 'PRD')
+    if (shouldConfirm) {
       const target = `${activeTab.value.session?.username || ''}@${activeTab.value.session?.database || activeTab.value.title}`
+      const isPrd = env === 'PRD'
       const ok = await dialog.confirm({
-        title: isPrd ? 'Confirm Commit on PRD' : 'Confirm Commit',
+        title: env ? `Confirm Commit on ${env}` : 'Confirm Commit',
         message: `Commit uncommitted transaction on ${target}?`,
         confirmLabel: 'Commit (F10)',
         tone: isPrd ? 'danger' : 'warn'

@@ -37,6 +37,80 @@ export interface EditorActionsProvider {
   triggerSuggest?: () => void
 }
 
+function matchesEnvGuard(mode: string | undefined, envTag: string | undefined): boolean {
+  const m = (mode || '').trim().toLowerCase()
+  const env = (envTag || '').trim().toUpperCase()
+  if (m === 'all' || m === 'always') return true
+  if (m === 'qas_prd') return env === 'QAS' || env === 'PRD'
+  if (m === 'prd') return env === 'PRD'
+  return false
+}
+
+function cursorToOffset(sql: string, line: number, col: number): number {
+  let curLine = 1
+  let i = 0
+  while (i < sql.length && curLine < line) {
+    if (sql[i] === '\n') curLine++
+    i++
+  }
+  return Math.min(sql.length, i + Math.max(0, col - 1))
+}
+
+function extractStatementAtCursor(sql: string, cursorLine: number, cursorCol: number): string {
+  const offset = cursorToOffset(sql, cursorLine, cursorCol)
+  const ranges: Array<{ start: number; end: number }> = []
+  let segStart = 0
+  let i = 0
+  while (i < sql.length) {
+    const ch = sql[i]
+    const next = sql[i + 1]
+    if (ch === '-' && next === '-') {
+      i += 2
+      while (i < sql.length && sql[i] !== '\n') i++
+      continue
+    }
+    if (ch === '/' && next === '*') {
+      i += 2
+      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++
+      i = Math.min(sql.length, i + 2)
+      continue
+    }
+    if (ch === "'") {
+      i++
+      while (i < sql.length) {
+        if (sql[i] === "'") {
+          if (sql[i + 1] === "'") {
+            i += 2
+            continue
+          }
+          i++
+          break
+        }
+        i++
+      }
+      continue
+    }
+    if (ch === ';') {
+      ranges.push({ start: segStart, end: i })
+      segStart = i + 1
+    }
+    i++
+  }
+  if (segStart < sql.length) {
+    ranges.push({ start: segStart, end: sql.length })
+  }
+  const hit = ranges.find((r) => offset >= r.start && offset <= r.end && sql.slice(r.start, r.end).trim() !== '')
+  if (hit) return sql.slice(hit.start, hit.end)
+  for (let k = ranges.length - 1; k >= 0; k--) {
+    if (ranges[k].end <= offset) {
+      const txt = sql.slice(ranges[k].start, ranges[k].end)
+      if (txt.trim() !== '') return txt
+    }
+  }
+  const first = ranges.find((r) => sql.slice(r.start, r.end).trim() !== '')
+  return first ? sql.slice(first.start, first.end) : sql
+}
+
 export const useWorkspaceStore = defineStore('workspace', () => {
   const connStore = useConnectionStore()
   const toast = useToastStore()
@@ -144,21 +218,47 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       st.cursorCol = snap.cursorCol
     }
     const selectedText = selectedTextOverride !== undefined ? selectedTextOverride : (snap?.selectedText ?? '')
-    const sqlToCheck = (selectedText.trim() || st.sqlText)
+    const sqlCandidate =
+      selectedText.trim() ||
+      (st.autoSelect ? extractStatementAtCursor(st.sqlText, st.cursorLine, st.cursorCol) : st.sqlText)
+    const sqlToCheck = sqlCandidate
       .replace(/--[^\n]*/g, ' ')
       .replace(/\/\*[\s\S]*?\*\//g, ' ')
       .replace(/'(?:''|[^'])*'/g, "''")
-    if (connStore.settings.warnPrdUnsafeDml && tabObj?.session?.envTag === 'PRD') {
-      const statements = sqlToCheck.split(';').map((s) => s.trim()).filter(Boolean)
-      const unsafe = statements.some(
-        (s) => (/^(DELETE|UPDATE)\b/i.test(s) && !/\bWHERE\b/i.test(s))
-      )
-      if (unsafe) {
+    const statements = sqlToCheck.split(';').map((s) => s.trim()).filter(Boolean)
+    const envTag = (tabObj?.session?.envTag || '').trim().toUpperCase()
+    const envLabel = envTag || 'current'
+    const isPrd = envTag === 'PRD'
+
+    const dmlMode = connStore.settings.unsafeDmlGuardMode || (connStore.settings.warnPrdUnsafeDml ? 'all' : 'never')
+    if (matchesEnvGuard(dmlMode, envTag)) {
+      const hasTruncate = statements.some((s) => /^TRUNCATE\s+TABLE\b/i.test(s))
+      const hasNoWhere = statements.some((s) => /^(DELETE|UPDATE)\b/i.test(s) && !/\bWHERE\b/i.test(s))
+      if (hasTruncate || hasNoWhere) {
+        const what = hasTruncate && hasNoWhere
+          ? 'TRUNCATE TABLE and UPDATE/DELETE without a WHERE clause'
+          : hasTruncate
+            ? 'TRUNCATE TABLE'
+            : 'UPDATE/DELETE without a WHERE clause'
         const proceed = await dialog.confirm({
-          title: 'PRD Safety Warning',
-          message: 'Detected UPDATE/DELETE without a WHERE clause on a PRD connection. Execute anyway?',
-          confirmLabel: 'Execute on PRD',
-          tone: 'danger'
+          title: envTag ? `${envTag} Safety Warning` : 'Unsafe DML Warning',
+          message: `Detected ${what} on ${envLabel} connection. Execute anyway?`,
+          confirmLabel: envTag ? `Execute on ${envTag}` : 'Execute',
+          tone: isPrd ? 'danger' : 'warn'
+        })
+        if (!proceed) return
+      }
+    }
+
+    if (matchesEnvGuard(connStore.settings.confirmCommitMode, envTag)) {
+      const hasCommit = statements.some((s) => /^COMMIT(?:\s+WORK)?$/i.test(s))
+      if (hasCommit) {
+        const target = `${tabObj?.session?.username || ''}@${tabObj?.session?.database || tabObj?.title || tabId}`
+        const proceed = await dialog.confirm({
+          title: envTag ? `Confirm Commit on ${envTag}` : 'Confirm Commit',
+          message: `Execute COMMIT on ${target}?`,
+          confirmLabel: 'Commit',
+          tone: isPrd ? 'danger' : 'warn'
         })
         if (!proceed) return
       }

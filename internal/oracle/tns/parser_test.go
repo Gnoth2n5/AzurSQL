@@ -99,3 +99,39 @@ func TestDiscoverFilesFromPATHAndOracleHome(t *testing.T) {
 		t.Fatalf("expected %s to be auto-discovered via PATH bin/../network/admin, got %v", oraFile, found)
 	}
 }
+
+func TestDiscoverFilesFastPathAndUNCSkip(t *testing.T) {
+	if !isNetworkPath(`\\server\share\oracle`) || !isNetworkPath(`//server/share/oracle`) {
+		t.Fatalf("expected UNC/network paths to be detected")
+	}
+	if isNetworkPath(`C:\oracle\network\admin`) || isNetworkPath(`/opt/oracle`) {
+		t.Fatalf("local paths must not be treated as network paths")
+	}
+
+	tier1Dir := t.TempDir()
+	tier1File := filepath.Join(tier1Dir, "tnsnames.ora")
+	if err := os.WriteFile(tier1File, []byte("T1=(DESCRIPTION=(CONNECT_DATA=(SID=T1)))"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	tier2Dir := t.TempDir()
+	tier2File := filepath.Join(tier2Dir, "tnsnames.ora")
+	if err := os.WriteFile(tier2File, []byte("T2=(DESCRIPTION=(CONNECT_DATA=(SID=T2)))"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Setenv("TNS_ADMIN", "")
+	t.Setenv("ORACLE_HOME", "")
+	t.Setenv("PATH", `\\nonexistent-host\share\oracle`+string(os.PathListSeparator)+tier2Dir)
+
+	// Tier 1 hit must short-circuit and not scan PATH.
+	found := DiscoverFiles(tier1File, "", "")
+	if len(found) != 1 || found[0] != tier1File {
+		t.Fatalf("expected early return with only %s, got %v", tier1File, found)
+	}
+
+	// Without Tier 1 hit, Tier 2 skips UNC path and still finds local tier2Dir.
+	found2 := DiscoverFiles("", "", "")
+	if len(found2) != 1 || found2[0] != tier2File {
+		t.Fatalf("expected UNC skip and local PATH hit %s, got %v", tier2File, found2)
+	}
+}

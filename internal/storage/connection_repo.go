@@ -351,6 +351,12 @@ func (r *ConnectionRepo) GetSettings() (config.AppSettings, error) {
 	if err := json.Unmarshal([]byte(raw), &def); err != nil {
 		return config.DefaultSettings(), nil
 	}
+	var probe struct {
+		UnsafeDmlGuardMode *string `json:"unsafeDmlGuardMode"`
+	}
+	if err := json.Unmarshal([]byte(raw), &probe); err == nil && probe.UnsafeDmlGuardMode == nil {
+		def.UnsafeDmlGuardMode = ""
+	}
 	return normalizeAppSettings(def), nil
 }
 
@@ -404,10 +410,23 @@ func normalizeAppSettings(s config.AppSettings) config.AppSettings {
 		s.EnvColorPRD = def.EnvColorPRD
 	}
 	switch s.ConfirmCommitMode {
-	case "prd", "always", "never":
+	case "prd", "qas_prd", "always", "never":
 	default:
 		s.ConfirmCommitMode = def.ConfirmCommitMode
 	}
+	if strings.TrimSpace(s.UnsafeDmlGuardMode) == "" {
+		if !s.WarnPrdUnsafeDml {
+			s.UnsafeDmlGuardMode = "never"
+		} else {
+			s.UnsafeDmlGuardMode = def.UnsafeDmlGuardMode
+		}
+	}
+	switch s.UnsafeDmlGuardMode {
+	case "all", "qas_prd", "prd", "never":
+	default:
+		s.UnsafeDmlGuardMode = def.UnsafeDmlGuardMode
+	}
+	s.WarnPrdUnsafeDml = s.UnsafeDmlGuardMode != "never"
 	if s.DefaultPageSize < 25 || s.DefaultPageSize > 2000 {
 		s.DefaultPageSize = def.DefaultPageSize
 	}

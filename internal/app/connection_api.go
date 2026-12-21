@@ -219,6 +219,7 @@ func (a *ConnectionAPI) ChooseDirectory(title string) (string, error) {
 }
 
 func (a *ConnectionAPI) DiscoverTNS(customPath string) (TNSDiscovery, error) {
+	start := time.Now()
 	if strings.TrimSpace(customPath) == "" {
 		if st, err := a.repo.GetSettings(); err == nil {
 			customPath = st.TNSAdminPath
@@ -229,11 +230,13 @@ func (a *ConnectionAPI) DiscoverTNS(customPath string) (TNSDiscovery, error) {
 	if len(files) > 0 {
 		entries, err := tns.ParseFile(files[0])
 		if err != nil {
+			applog.Info("PERF", "DiscoverTNS files=%d active=%q elapsedMs=%d err=%v", len(files), files[0], time.Since(start).Milliseconds(), err)
 			return out, err
 		}
 		out.Active = files[0]
 		out.Entries = entries
 	}
+	applog.Info("PERF", "DiscoverTNS files=%d active=%q elapsedMs=%d", len(out.Files), out.Active, time.Since(start).Milliseconds())
 	return out, nil
 }
 

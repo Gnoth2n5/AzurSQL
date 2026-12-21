@@ -18,8 +18,9 @@ type AppSettings struct {
 	// SQL Window & Grid
 	AutoSelectDefault    bool   `json:"autoSelectDefault"`
 	CommitOnPost         bool   `json:"commitOnPost"`
-	ConfirmCommitMode    string `json:"confirmCommitMode"` // prd | always | never
-	WarnPrdUnsafeDml     bool   `json:"warnPrdUnsafeDml"`
+	ConfirmCommitMode    string `json:"confirmCommitMode"`  // prd | qas_prd | always | never
+	WarnPrdUnsafeDml     bool   `json:"warnPrdUnsafeDml"`   // legacy flag kept synced with UnsafeDmlGuardMode != "never"
+	UnsafeDmlGuardMode   string `json:"unsafeDmlGuardMode"` // all | qas_prd | prd | never
 	DefaultPageSize      int    `json:"defaultPageSize"`
 	GridShowNullLabel    bool   `json:"gridShowNullLabel"`
 	GridZebraRows        bool   `json:"gridZebraRows"`
@@ -115,6 +116,7 @@ func DefaultSettings() AppSettings {
 		CommitOnPost:              false,
 		ConfirmCommitMode:         "prd",
 		WarnPrdUnsafeDml:          true,
+		UnsafeDmlGuardMode:        "all",
 		DefaultPageSize:           100,
 		GridShowNullLabel:         true,
 		GridZebraRows:             true,

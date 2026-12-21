@@ -433,9 +433,19 @@ function closeStripMenus() {
 }
 
 onMounted(async () => {
+  const t0 = performance.now()
   await store.init()
+  const tInit = performance.now()
   await tools.restoreRecoveryIfAvailable()
   if (isWailsRuntime()) {
+    azurApi
+      .logClientEvent(
+        'INFO',
+        'PERF',
+        'Frontend startup ready',
+        `initMs=${Math.round(tInit - t0)} totalMs=${Math.round(performance.now() - t0)}`
+      )
+      .catch(() => {})
     azurApi.onEvent('app:file-dropped', (payload) => {
       const paths = Array.isArray(payload) ? (payload as string[]) : []
       for (const p of paths) {

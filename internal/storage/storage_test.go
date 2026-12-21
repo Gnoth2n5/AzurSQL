@@ -95,7 +95,7 @@ func TestSettingsPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings default: %v", err)
 	}
-	if def.SessionMode != "multi" || def.Theme != "classic" || def.KeepAliveSeconds != 60 || def.ForUpdateLockMode != "optimistic" {
+	if def.SessionMode != "multi" || def.Theme != "classic" || def.KeepAliveSeconds != 60 || def.ForUpdateLockMode != "optimistic" || def.UnsafeDmlGuardMode != "all" {
 		t.Fatalf("unexpected default settings: %+v", def)
 	}
 
@@ -103,6 +103,8 @@ func TestSettingsPersistence(t *testing.T) {
 		SessionMode:       "dual",
 		KeepAliveSeconds:  30,
 		ForUpdateLockMode: "eager",
+		ConfirmCommitMode: "qas_prd",
+		UnsafeDmlGuardMode: "qas_prd",
 		TNSAdminPath:      "/custom/tnsnames.ora",
 		Theme:             "night",
 	})
@@ -113,7 +115,9 @@ func TestSettingsPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings loaded: %v", err)
 	}
-	if loaded.SessionMode != "dual" || loaded.Theme != "night" || loaded.KeepAliveSeconds != 30 || loaded.ForUpdateLockMode != "eager" {
+	if loaded.SessionMode != "dual" || loaded.Theme != "night" || loaded.KeepAliveSeconds != 30 ||
+		loaded.ForUpdateLockMode != "eager" || loaded.ConfirmCommitMode != "qas_prd" ||
+		loaded.UnsafeDmlGuardMode != "qas_prd" || !loaded.WarnPrdUnsafeDml {
 		t.Fatalf("settings mismatch: %+v", loaded)
 	}
 
@@ -121,6 +125,7 @@ func TestSettingsPersistence(t *testing.T) {
 	norm, err := repo.SaveSettings(config.AppSettings{
 		ForUpdateLockMode:    "invalid-mode",
 		ConfirmCommitMode:    "bad",
+		UnsafeDmlGuardMode:   "bad",
 		SqlFormatKeywordCase: "bad",
 		CodeAssistInsertCase: "bad",
 		EnvColorDEV:          "not-hex",
@@ -130,6 +135,7 @@ func TestSettingsPersistence(t *testing.T) {
 		t.Fatalf("SaveSettings invalid mode: %v", err)
 	}
 	if norm.ForUpdateLockMode != "optimistic" || norm.ConfirmCommitMode != "prd" ||
+		norm.UnsafeDmlGuardMode != "all" || !norm.WarnPrdUnsafeDml ||
 		norm.SqlFormatKeywordCase != "upper" || norm.CodeAssistInsertCase != "preserve" ||
 		norm.EnvColorDEV != "#11769C" || norm.DefaultPageSize != 100 || norm.KeyBindings["execute"] != "F8" {
 		t.Fatalf("unexpected normalized settings: %+v", norm)
@@ -144,10 +150,23 @@ func TestSettingsPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings legacy: %v", err)
 	}
-	if !compat.AutoSelectDefault || !compat.WarnPrdUnsafeDml || !compat.AutoReplaceEnabled ||
-		!compat.StoreQueryHistory || compat.AutoReplaceRules["sf"] != "SELECT * FROM " ||
+	if !compat.AutoSelectDefault || !compat.WarnPrdUnsafeDml || compat.UnsafeDmlGuardMode != "all" ||
+		!compat.AutoReplaceEnabled || !compat.StoreQueryHistory || compat.AutoReplaceRules["sf"] != "SELECT * FROM " ||
 		compat.KeyBindings["execute"] != "F8" || compat.ForUpdateLockMode != "eager" {
 		t.Fatalf("legacy settings upgrade lost G10 defaults: %+v", compat)
+	}
+
+	// Legacy migration: warnPrdUnsafeDml=false without unsafeDmlGuardMode maps to "never".
+	legacyDisabled := `{"warnPrdUnsafeDml":false}`
+	if _, err := repo.db.Exec(`INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, settingsKey, legacyDisabled); err != nil {
+		t.Fatalf("seed legacy disabled json: %v", err)
+	}
+	migDisabled, err := repo.GetSettings()
+	if err != nil {
+		t.Fatalf("GetSettings legacy disabled: %v", err)
+	}
+	if migDisabled.UnsafeDmlGuardMode != "never" || migDisabled.WarnPrdUnsafeDml {
+		t.Fatalf("expected legacy warnPrdUnsafeDml=false to migrate to never, got %+v", migDisabled)
 	}
 }
 

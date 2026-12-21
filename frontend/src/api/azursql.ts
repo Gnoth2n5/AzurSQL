@@ -25,8 +25,9 @@ export interface AppSettings {
   // SQL Window & Grid
   autoSelectDefault: boolean
   commitOnPost: boolean
-  confirmCommitMode: 'prd' | 'always' | 'never'
+  confirmCommitMode: 'prd' | 'qas_prd' | 'always' | 'never'
   warnPrdUnsafeDml: boolean
+  unsafeDmlGuardMode: 'all' | 'qas_prd' | 'prd' | 'never'
   defaultPageSize: number
   gridShowNullLabel: boolean
   gridZebraRows: boolean
