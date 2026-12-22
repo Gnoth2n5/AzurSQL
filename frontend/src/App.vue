@@ -1,11 +1,13 @@
 <script setup lang="ts">
-import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useConnectionStore, type WorkspaceTab } from './stores/connectionStore'
 import { useWorkspaceStore } from './stores/workspaceStore'
 import { useProgramStore } from './stores/programStore'
 import { useTestStore } from './stores/testStore'
 import { useToolsStore } from './stores/toolsStore'
 import { useBrowserStore } from './stores/browserStore'
+import { usePipelineStore } from './stores/pipelineStore'
+import { useImportStore } from './stores/importStore'
 import { useToastStore } from './stores/toastStore'
 import { useDialogStore } from './stores/dialogStore'
 import { azurApi, isWailsRuntime, type MemoryUsage, type OpenedFileResult } from './api/azursql'
@@ -17,6 +19,7 @@ import TopNavigation from './components/shell/TopNavigation.vue'
 import ToastHost from './components/shell/ToastHost.vue'
 import AppDialogModal from './components/shell/AppDialogModal.vue'
 import ObjectBrowser from './components/shell/ObjectBrowser.vue'
+import FeatureErrorBoundary from './components/shell/FeatureErrorBoundary.vue'
 import SqlWindow from './components/windows/SqlWindow.vue'
 import ProgramWindow from './components/windows/ProgramWindow.vue'
 import TableInspectorWindow from './components/windows/TableInspectorWindow.vue'
@@ -30,12 +33,18 @@ import HistoryRecallModal from './components/windows/HistoryRecallModal.vue'
 import WorkspaceModal from './components/windows/WorkspaceModal.vue'
 import CompileInvalidModal from './components/windows/CompileInvalidModal.vue'
 
+// Lazy-loaded so Task Pipeline stays fully isolated from initial boot and other windows.
+const TaskPipelineWindow = defineAsyncComponent(() => import('./components/windows/TaskPipelineWindow.vue'))
+const ImportDataModal = defineAsyncComponent(() => import('./components/windows/ImportDataModal.vue'))
+
 const store = useConnectionStore()
 const workspace = useWorkspaceStore()
 const prog = useProgramStore()
 const testStore = useTestStore()
 const tools = useToolsStore()
 const browser = useBrowserStore()
+const pipelineStore = usePipelineStore()
+const importStore = useImportStore()
 const toast = useToastStore()
 const dialog = useDialogStore()
 
@@ -86,6 +95,9 @@ function isTabUnsaved(tabId: string): boolean {
     const ts = testStore.testMap[tabId]
     return Boolean(ts && testStore.isTestDirty(ts))
   }
+  if (tab.kind === 'pipeline') {
+    return pipelineStore.isTabDirtyConfig(tabId)
+  }
   return false
 }
 
@@ -101,7 +113,7 @@ function tabFilePath(tabId: string, kind: WorkspaceTab['kind']): string {
 }
 
 const canSaveActive = computed(() =>
-  ['sql', 'program', 'test'].includes(store.activeTab?.kind ?? '')
+  ['sql', 'program', 'test', 'pipeline'].includes(store.activeTab?.kind ?? '')
 )
 
 async function handleSaveActive(saveAs = false) {
@@ -114,6 +126,8 @@ async function handleSaveActive(saveAs = false) {
     saved = await prog.saveProgramFile(tab.tabId, saveAs)
   } else if (tab.kind === 'test') {
     saved = await testStore.saveTestFile(tab.tabId, saveAs)
+  } else if (tab.kind === 'pipeline') {
+    saved = await pipelineStore.saveCurrentPipeline(tab.tabId)
   }
   if (saved) {
     void tools.saveRecoveryNow()
@@ -160,6 +174,7 @@ async function handleCloseTab(tabId: string) {
   browser.removeTableTab(tabId)
   testStore.removeTabState(tabId)
   tools.removeTabState(tabId)
+  pipelineStore.removeTabState(tabId)
   store.closeTab(tabId)
 }
 
@@ -270,6 +285,8 @@ function handleF8Action() {
     testStore.executeTestTab(store.activeTab.tabId)
   } else if (store.activeTab.kind === 'plan') {
     testStore.runExplainPlan(store.activeTab.tabId)
+  } else if (store.activeTab.kind === 'pipeline') {
+    void pipelineStore.runPipeline(store.activeTab.tabId, false)
   }
 }
 
@@ -294,14 +311,17 @@ function isAnyModalOpen(): boolean {
       store.settingsOpen ||
       prog.invalidModalOpen ||
       tools.historyModalOpen ||
-      tools.workspaceModalOpen
+      tools.workspaceModalOpen ||
+      importStore.open
   )
 }
 
 function onKeyDown(e: KeyboardEvent) {
   if (isAnyModalOpen()) {
     if (e.key === 'Escape' && !dialog.open && !store.settingsOpen) {
-      if (store.logonOpen) {
+      if (importStore.open && !importStore.importing) {
+        importStore.close()
+      } else if (store.logonOpen) {
         store.logonOpen = false
       } else if (tools.historyModalOpen) {
         tools.historyModalOpen = false
@@ -333,6 +353,8 @@ function onKeyDown(e: KeyboardEvent) {
     e.stopPropagation()
     if (store.activeTab?.kind === 'test') {
       testStore.cancelTestTab(store.activeTab.tabId)
+    } else if (store.activeTab?.kind === 'pipeline') {
+      pipelineStore.cancelTab(store.activeTab.tabId)
     } else if (store.activeTabId) {
       workspace.cancelTab(store.activeTabId)
     }
@@ -569,7 +591,13 @@ const activePlan = computed(() =>
   store.activeTabId && store.activeTab?.kind === 'plan' ? testStore.ensurePlanState(store.activeTabId) : null
 )
 const isConnected = computed(() => store.activeTab?.session?.status === 'connected')
-const isRunning = computed(() => Boolean(activeWs.value?.running || activeTest.value?.running))
+const isRunning = computed(() =>
+  Boolean(
+    activeWs.value?.running ||
+      activeTest.value?.running ||
+      (store.activeTab?.kind === 'pipeline' && pipelineStore.isTabRunning(store.activeTab.tabId))
+  )
+)
 const canExecuteActive = computed(() => {
   if (!isConnected.value || !store.activeTab) return false
   const k = store.activeTab.kind
@@ -577,12 +605,15 @@ const canExecuteActive = computed(() => {
   if (k === 'program') return !activeProg.value?.compiling
   if (k === 'test') return !activeTest.value?.running
   if (k === 'plan') return !activePlan.value?.running
+  if (k === 'pipeline') return !pipelineStore.isTabRunning(store.activeTab.tabId)
   return false
 })
 function handleBreakActive() {
   if (!store.activeTabId) return
   if (store.activeTab?.kind === 'test') {
     testStore.cancelTestTab(store.activeTabId)
+  } else if (store.activeTab?.kind === 'pipeline') {
+    pipelineStore.cancelTab(store.activeTabId)
   } else {
     workspace.cancelTab(store.activeTabId)
   }
@@ -788,6 +819,14 @@ const activeGridRowCount = computed(() => {
               :active="tab.tabId === store.activeTabId"
               :tab-id="tab.tabId"
             />
+            <FeatureErrorBoundary
+              v-else-if="tab.kind === 'pipeline'"
+              v-show="tab.tabId === store.activeTabId"
+              feature-name="Task Pipeline"
+              @close="handleCloseTab(tab.tabId)"
+            >
+              <TaskPipelineWindow :tab-id="tab.tabId" />
+            </FeatureErrorBoundary>
             <SqlWindow
               v-else
               v-show="tab.tabId === store.activeTabId"
@@ -862,6 +901,9 @@ const activeGridRowCount = computed(() => {
     <CompileInvalidModal />
     <HistoryRecallModal />
     <WorkspaceModal />
+    <FeatureErrorBoundary v-if="importStore.open" floating feature-name="Import Data" @close="importStore.close()">
+      <ImportDataModal />
+    </FeatureErrorBoundary>
     <ToastHost />
     <AppDialogModal />
   </div>

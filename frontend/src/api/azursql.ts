@@ -795,6 +795,149 @@ export interface PluginExtensionInfo {
   iconPath?: string
 }
 
+export type PipelineParamKind = 'string' | 'number' | 'csv_strings' | 'raw'
+export type PipelineStepType = 'select' | 'import_file' | 'export' | 'dml' | 'plsql' | 'condition' | 'manual_commit'
+
+export interface ImportColumnMap {
+  sourceIndex: number
+  sourceName: string
+  targetColumn: string
+  dataType: 'VARCHAR2' | 'NUMBER' | 'DATE'
+  sqlExpr?: string
+  include: boolean
+  isKey?: boolean
+}
+
+export interface ImportPreviewRequest {
+  filePath: string
+  sheetName?: string
+  delimiter?: string
+  hasHeader: boolean
+  skipEmptyLines?: boolean
+  maxRows?: number
+}
+
+export interface ImportPreviewResult {
+  filePath: string
+  fileType: 'xlsx' | 'csv'
+  sheets?: string[]
+  activeSheet?: string
+  headers: string[]
+  rows: string[][]
+  totalRows: number
+  suggestedColumns: ImportColumnMap[]
+}
+
+export interface ImportBuildRequest {
+  filePath: string
+  sheetName?: string
+  delimiter?: string
+  hasHeader: boolean
+  trimValues: boolean
+  skipEmptyLines?: boolean
+  startRow?: number
+  endRow?: number
+  targetMode: 'table' | 'param'
+  targetOwner?: string
+  targetTable?: string
+  duplicateMode?: 'normal' | 'overwrite' | 'ignore'
+  batchSize?: number
+  columns: ImportColumnMap[]
+}
+
+export interface ImportBuildResult {
+  targetMode: string
+  totalRows: number
+  batches?: string[]
+  extractedValues?: string
+  extractedCount?: number
+}
+
+export interface PipelineParam {
+  key: string
+  label: string
+  kind: PipelineParamKind
+  defaultValue: string
+}
+
+export interface PipelineStep {
+  id: string
+  type: PipelineStepType
+  name: string
+  enabled: boolean
+  sql?: string
+  stopIfEmpty?: boolean
+  exportFormat?: 'xlsx' | 'csv' | 'sql'
+  exportTemplate?: string
+  sourceStepId?: string
+  unsafeGuard?: boolean
+  autoRollback?: boolean
+  requireCheckOnPrd?: boolean
+  enableDbmsOutput?: boolean
+
+  // Import Excel/CSV fields
+  importFilePath?: string
+  importSheet?: string
+  importDelimiter?: string
+  importHasHeader?: boolean
+  importTrimValues?: boolean
+  importTargetMode?: 'table' | 'param'
+  importTargetOwner?: string
+  importTargetTable?: string
+  importTargetParam?: string
+  importDuplicateMode?: 'normal' | 'overwrite' | 'ignore'
+  importBatchSize?: number
+  importColumns?: ImportColumnMap[]
+
+  // Condition Gate fields
+  conditionSourceStepId?: string
+  conditionMetric?: 'rowCount' | 'rowsAffected' | 'importedRows' | 'firstCell'
+  conditionOperator?: '>' | '>=' | '==' | '!=' | '<' | '<=' | 'contains' | 'is_empty'
+  conditionValue?: string
+  conditionFailMessage?: string
+}
+
+export interface PipelineDefinition {
+  id: string
+  name: string
+  description?: string
+  params: PipelineParam[]
+  steps: PipelineStep[]
+  updatedAt?: string
+}
+
+export interface PipelineListResult {
+  pipelines: PipelineDefinition[]
+  warnings?: string[]
+}
+
+export interface PipelineUnsafeCheck {
+  unsafe: boolean
+  reason?: string
+}
+
+interface PipelineAPIBindings {
+  ListPipelines(): Promise<PipelineListResult>
+  SavePipeline(def: PipelineDefinition): Promise<PipelineDefinition>
+  DeletePipeline(id: string): Promise<void>
+  RenderPipelineSQL(sqlText: string, params: PipelineParam[], values: Record<string, string>): Promise<string>
+  ValidateQuickCheckSQL(sqlText: string): Promise<void>
+  CheckPipelineUnsafeDML(sqlText: string): Promise<PipelineUnsafeCheck>
+  PrepareExportPath(tpl: string, values: Record<string, string>): Promise<string>
+  ImportPipelineJSON(): Promise<PipelineDefinition>
+  ExportPipelineJSON(def: PipelineDefinition): Promise<string>
+  OpenLocalFile(filePath: string): Promise<void>
+  OpenPipelinesFolder(): Promise<void>
+  GetStarterTemplate(): Promise<PipelineDefinition>
+  EvaluateCondition(actual: string, op: string, expected: string): Promise<boolean>
+}
+
+interface ImportAPIBindings {
+  ChooseImportFile(): Promise<string>
+  PreviewImportFile(req: ImportPreviewRequest): Promise<ImportPreviewResult>
+  BuildImportBatches(req: ImportBuildRequest): Promise<ImportBuildResult>
+}
+
 interface PluginAPIBindings {
   ListPlugins(): Promise<PluginManifest[]>
   GetPluginURL(pluginId: string): Promise<PluginLaunchInfo>
@@ -814,6 +957,8 @@ declare global {
         TestAPI?: TestAPIBindings
         ToolsAPI?: ToolsAPIBindings
         PluginAPI?: PluginAPIBindings
+        PipelineAPI?: PipelineAPIBindings
+        ImportAPI?: ImportAPIBindings
       }
     }
     runtime?: {
@@ -879,6 +1024,22 @@ function getPluginAPI(): PluginAPIBindings {
   const api = window.go?.app?.PluginAPI
   if (!api) {
     throw new Error('PluginAPI unavailable outside Wails runtime.')
+  }
+  return api
+}
+
+function getPipelineAPI(): PipelineAPIBindings {
+  const api = window.go?.app?.PipelineAPI
+  if (!api) {
+    throw new Error('PipelineAPI unavailable outside Wails runtime.')
+  }
+  return api
+}
+
+function getImportAPI(): ImportAPIBindings {
+  const api = window.go?.app?.ImportAPI
+  if (!api) {
+    throw new Error('ImportAPI unavailable outside Wails runtime.')
   }
   return api
 }
@@ -1062,6 +1223,32 @@ export const azurApi = {
     getPluginAPI().OpenPluginExtensionsFolder(pluginId),
   installExtensionFolder: (pluginId: string): Promise<PluginExtensionInfo> =>
     getPluginAPI().InstallExtensionFolder(pluginId),
+
+  // PipelineAPI (isolated JSON-backed Task Pipeline runbooks)
+  listPipelines: (): Promise<PipelineListResult> => getPipelineAPI().ListPipelines(),
+  savePipeline: (def: PipelineDefinition): Promise<PipelineDefinition> => getPipelineAPI().SavePipeline(def),
+  deletePipeline: (id: string): Promise<void> => getPipelineAPI().DeletePipeline(id),
+  renderPipelineSQL: (sqlText: string, params: PipelineParam[], values: Record<string, string>): Promise<string> =>
+    getPipelineAPI().RenderPipelineSQL(sqlText, params, values),
+  validateQuickCheckSQL: (sqlText: string): Promise<void> => getPipelineAPI().ValidateQuickCheckSQL(sqlText),
+  checkPipelineUnsafeDML: (sqlText: string): Promise<PipelineUnsafeCheck> =>
+    getPipelineAPI().CheckPipelineUnsafeDML(sqlText),
+  prepareExportPath: (tpl: string, values: Record<string, string>): Promise<string> =>
+    getPipelineAPI().PrepareExportPath(tpl, values),
+  importPipelineJSON: (): Promise<PipelineDefinition> => getPipelineAPI().ImportPipelineJSON(),
+  exportPipelineJSON: (def: PipelineDefinition): Promise<string> => getPipelineAPI().ExportPipelineJSON(def),
+  openLocalFile: (filePath: string): Promise<void> => getPipelineAPI().OpenLocalFile(filePath),
+  openPipelinesFolder: (): Promise<void> => getPipelineAPI().OpenPipelinesFolder(),
+  getStarterTemplate: (): Promise<PipelineDefinition> => getPipelineAPI().GetStarterTemplate(),
+  evaluateCondition: (actual: string, op: string, expected: string): Promise<boolean> =>
+    getPipelineAPI().EvaluateCondition(actual, op, expected),
+
+  // Standalone ImportAPI (Excel / CSV Text Importer)
+  chooseImportFile: (): Promise<string> => getImportAPI().ChooseImportFile(),
+  previewImportFile: (req: ImportPreviewRequest): Promise<ImportPreviewResult> =>
+    getImportAPI().PreviewImportFile(req),
+  buildImportBatches: (req: ImportBuildRequest): Promise<ImportBuildResult> =>
+    getImportAPI().BuildImportBatches(req),
 
   onEvent: (name: string, cb: (...args: unknown[]) => void): (() => void) => {
     if (window.runtime?.EventsOn) {

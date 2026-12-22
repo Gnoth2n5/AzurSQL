@@ -6,6 +6,7 @@ import { OBJECT_GROUPS, useBrowserStore } from '../../stores/browserStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useProgramStore } from '../../stores/programStore'
 import { useTestStore } from '../../stores/testStore'
+import { useImportStore } from '../../stores/importStore'
 import { useDialogStore } from '../../stores/dialogStore'
 import { useToastStore } from '../../stores/toastStore'
 
@@ -14,6 +15,7 @@ const browser = useBrowserStore()
 const workspace = useWorkspaceStore()
 const prog = useProgramStore()
 const testStore = useTestStore()
+const importStore = useImportStore()
 const dialog = useDialogStore()
 const toast = useToastStore()
 
@@ -691,6 +693,13 @@ async function ctxDrop(item: ObjectItem) {
         @click="ctxEditData(ctxMenu.item)"
       >
         Edit Data (FOR UPDATE)
+      </div>
+      <div
+        v-if="ctxMenu.item.objectType === 'TABLE'"
+        class="ctx-item"
+        @click="importStore.openStandalone({ owner: ctxMenu.item.owner, tableName: ctxMenu.item.objectName }); ctxMenu.open = false"
+      >
+        Import Data (Excel / CSV)...
       </div>
       <div
         v-if="isRelationObject(ctxMenu.item.objectType)"

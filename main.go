@@ -9,6 +9,7 @@ import (
 	"net/http"
 	_ "net/http/pprof"
 	"os"
+	"path/filepath"
 	stdruntime "runtime"
 	"sync/atomic"
 	"time"
@@ -18,6 +19,7 @@ import (
 	"azursql/internal/config"
 	"azursql/internal/crypto"
 	"azursql/internal/oracle"
+	"azursql/internal/pipeline"
 	"azursql/internal/pluginhost"
 	"azursql/internal/services"
 	"azursql/internal/storage"
@@ -167,6 +169,9 @@ func main() {
 	toolsAPI := app.NewToolsAPI(searchSvc, monitorSvc, toolsRepo)
 	pluginMgr := pluginhost.NewManager(paths.PluginsDir, paths.DataDir)
 	pluginAPI := app.NewPluginAPI(pluginMgr)
+	pipelineStore := pipeline.NewStore(filepath.Join(paths.DataDir, "pipelines"))
+	pipelineAPI := app.NewPipelineAPI(pipelineStore, repo, paths.DataDir)
+	importAPI := app.NewImportAPI()
 
 	if err := wails.Run(&options.App{
 		Title:            "AzurSQL",
@@ -201,6 +206,8 @@ func main() {
 			testAPI.SetContext(ctx)
 			toolsAPI.SetContext(ctx)
 			pluginAPI.SetContext(ctx)
+			pipelineAPI.SetContext(ctx)
+			importAPI.SetContext(ctx)
 			sessMgr.Start()
 			applog.Info("PERF", "OnStartup elapsedMs=%d", time.Since(bootStart).Milliseconds())
 
@@ -265,6 +272,8 @@ func main() {
 			testAPI,
 			toolsAPI,
 			pluginAPI,
+			pipelineAPI,
+			importAPI,
 		},
 	}); err != nil {
 		log.Fatalf("wails run error: %v", err)

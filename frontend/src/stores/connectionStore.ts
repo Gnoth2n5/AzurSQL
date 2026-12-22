@@ -20,7 +20,7 @@ import { setCodeAssistantPrefs } from '../components/editor/codeAssistant'
 export interface WorkspaceTab {
   tabId: string
   title: string
-  kind: 'sql' | 'program' | 'table' | 'diff' | 'test' | 'plan' | 'search' | 'monitor' | 'plugin' | 'welcome'
+  kind: 'sql' | 'program' | 'table' | 'diff' | 'test' | 'plan' | 'search' | 'monitor' | 'plugin' | 'pipeline' | 'welcome'
   session: TabSessionInfo | null
   pluginId?: string
   pluginUrl?: string
@@ -397,6 +397,20 @@ export const useConnectionStore = defineStore('connection', () => {
     return tab
   }
 
+  function createPipelineTab(title = 'Task Pipeline'): WorkspaceTab {
+    tabCounter++
+    const id = `pipe-${tabCounter}`
+    const tab: WorkspaceTab = {
+      tabId: id,
+      title: title || 'Task Pipeline',
+      kind: 'pipeline',
+      session: null
+    }
+    tabs.value.push(tab)
+    activeTabId.value = id
+    return tab
+  }
+
   async function refreshPlugins(notify = false) {
     if (!isWailsRuntime()) return
     try {
@@ -746,6 +760,7 @@ export const useConnectionStore = defineStore('connection', () => {
     createPlanTab,
     createSearchTab,
     createMonitorTab,
+    createPipelineTab,
     closeTab,
     openLogonModal,
     refreshCatalog,

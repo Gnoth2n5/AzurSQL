@@ -5,6 +5,8 @@ import { useProgramStore } from '../../stores/programStore'
 import { useTestStore } from '../../stores/testStore'
 import { useToolsStore } from '../../stores/toolsStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
+import { usePipelineStore } from '../../stores/pipelineStore'
+import { useImportStore } from '../../stores/importStore'
 import { useToastStore } from '../../stores/toastStore'
 import { azurApi } from '../../api/azursql'
 import { formatShortcutBadge } from '../../utils/shortcuts'
@@ -37,6 +39,8 @@ const prog = useProgramStore()
 const testStore = useTestStore()
 const tools = useToolsStore()
 const workspace = useWorkspaceStore()
+const pipelineStore = usePipelineStore()
+const importStore = useImportStore()
 const toast = useToastStore()
 
 function keyHint(action: string, fallback: string): string {
@@ -217,6 +221,9 @@ async function openPluginsFolder() {
           <div class="m-item" @click="runAndClose(() => testStore.openBlankTestTab())">
             <span>New Test Window</span><span class="m-key"></span>
           </div>
+          <div class="m-item" @click="runAndClose(() => void pipelineStore.openPipelineTab())">
+            <span>New Task Pipeline (Runbook)</span><span class="m-key"></span>
+          </div>
           <div class="m-sep"></div>
           <div class="m-item" @click="runAndClose(() => emit('openFile'))">
             <span>Open File...</span><span class="m-key">Ctrl+O</span>
@@ -369,6 +376,12 @@ async function openPluginsFolder() {
           </div>
           <div class="m-item" @click="runAndClose(() => prog.openDiffTab())">
             <span>Compare / Diff Viewer...</span><span class="m-key"></span>
+          </div>
+          <div class="m-item" @click="runAndClose(() => void pipelineStore.openPipelineTab())">
+            <span>Task Pipeline (Runbook)...</span><span class="m-key"></span>
+          </div>
+          <div class="m-item" @click="runAndClose(() => importStore.openStandalone())">
+            <span>Import Data (Excel / CSV)...</span><span class="m-key"></span>
           </div>
           <div
             class="m-item"
