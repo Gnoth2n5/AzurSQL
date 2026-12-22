@@ -103,17 +103,22 @@ func (a *PipelineAPI) CheckPipelineUnsafeDML(sqlText string) (res pipeline.Unsaf
 	return pipeline.CheckUnsafeDML(sqlText), nil
 }
 
-func (a *PipelineAPI) PrepareExportPath(tpl string, values map[string]string) (outPath string, err error) {
-	defer recoverErr("PrepareExportPath", &err)
-	defaultDir := filepath.Join(a.dataDir, "exports")
-	if a.repo != nil {
-		if st, sErr := a.repo.GetSettings(); sErr == nil {
-			if dir := strings.TrimSpace(st.DefaultExportDir); dir != "" {
-				defaultDir = dir
-			}
-		}
+func (a *PipelineAPI) GetDefaultExportDir() (dir string, err error) {
+	defer recoverErr("GetDefaultExportDir", &err)
+	dir = filepath.Join(a.dataDir, "export")
+	if err = os.MkdirAll(dir, 0o755); err != nil {
+		return "", fmt.Errorf("create export directory %s: %w", dir, err)
 	}
-	outPath, err = pipeline.RenderExportPath(tpl, defaultDir, values, time.Now())
+	return dir, nil
+}
+
+func (a *PipelineAPI) PrepareExportPath(tpl string, exportDir string, values map[string]string) (outPath string, err error) {
+	defer recoverErr("PrepareExportPath", &err)
+	baseDir := strings.TrimSpace(exportDir)
+	if baseDir == "" {
+		baseDir = filepath.Join(a.dataDir, "export")
+	}
+	outPath, err = pipeline.RenderExportPath(tpl, baseDir, values, time.Now())
 	if err != nil {
 		return "", err
 	}

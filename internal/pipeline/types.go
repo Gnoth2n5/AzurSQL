@@ -51,6 +51,7 @@ type StepDef struct {
 	SQL               string   `json:"sql,omitempty"`
 	StopIfEmpty       bool     `json:"stopIfEmpty,omitempty"`
 	ExportFormat      string   `json:"exportFormat,omitempty"`
+	ExportDir         string   `json:"exportDir,omitempty"`
 	ExportTemplate    string   `json:"exportTemplate,omitempty"`
 	SourceStepID      string   `json:"sourceStepId,omitempty"`
 	UnsafeGuard       bool     `json:"unsafeGuard,omitempty"`

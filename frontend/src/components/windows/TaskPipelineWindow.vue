@@ -2,6 +2,7 @@
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import {
   azurApi,
+  isWailsRuntime,
   type CellValue,
   type ColumnMeta,
   type PipelineParamKind,
@@ -31,6 +32,7 @@ const isDirtyTx = computed(() => Boolean(tab.value?.session?.dirtyTx))
 const addMenuOpen = ref(false)
 const moreMenuOpen = ref(false)
 const toolbarRef = ref<HTMLElement | null>(null)
+const defaultExportDir = ref('')
 
 // Drag-and-drop step reorder state
 const dragIdx = ref<number | null>(null)
@@ -100,6 +102,9 @@ function onEscKey(e: KeyboardEvent) {
 onMounted(() => {
   window.addEventListener('keydown', onEscKey)
   window.addEventListener('mousedown', closePopovers)
+  if (isWailsRuntime()) {
+    azurApi.getDefaultExportDir().then((d) => { defaultExportDir.value = d }).catch(() => {})
+  }
 })
 
 onUnmounted(() => {
@@ -144,7 +149,8 @@ function stepSubtitle(step: PipelineStep): string {
     return `${baseFileName(step.importFilePath)}${colCount ? ` · ${colCount} col(s)` : ''} ${mode}`
   }
   if (step.type === 'export') {
-    return `Export .${step.exportFormat || 'xlsx'} · ${step.exportTemplate || ''}`
+    const dirLabel = step.exportDir ? baseFileName(step.exportDir) : 'data/export'
+    return `Export .${step.exportFormat || 'xlsx'} · ${step.exportTemplate || ''} · ${dirLabel}`
   }
   if (step.type === 'dml') {
     return step.unsafeGuard ? 'Uncommitted DML · Unsafe Guard enabled' : 'Uncommitted DML'
@@ -231,7 +237,8 @@ function addStep(type: PipelineStepType) {
             : '',
     stopIfEmpty: type === 'select',
     exportFormat: type === 'export' ? 'xlsx' : undefined,
-    exportTemplate: type === 'export' ? 'BACKUP_{{date}}.xlsx' : undefined,
+    exportDir: type === 'export' ? '' : undefined,
+    exportTemplate: type === 'export' ? 'EXPORT_{{date}}.xlsx' : undefined,
     unsafeGuard: type === 'dml',
     autoRollback: type === 'dml' || type === 'plsql' || type === 'import_file',
     requireCheckOnPrd: type === 'manual_commit',
@@ -262,6 +269,25 @@ function addStep(type: PipelineStepType) {
 
 function moveStep(idx: number, dir: -1 | 1) {
   store.reorderStep(props.tabId, idx, idx + dir)
+}
+
+async function browseExportDir(step: PipelineStep) {
+  try {
+    const chosen = await azurApi.chooseDirectory('Select Export Folder')
+    if (!chosen) return
+    step.exportDir = chosen
+    store.markConfigDirty(props.tabId)
+  } catch (e) {
+    toast.error('Choose folder failed: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
+function onExportFormatChange(step: PipelineStep) {
+  store.markConfigDirty(props.tabId)
+  const ext = step.exportFormat || 'xlsx'
+  if (step.exportTemplate && /\.(xlsx|csv|sql)$/i.test(step.exportTemplate)) {
+    step.exportTemplate = step.exportTemplate.replace(/\.(xlsx|csv|sql)$/i, `.${ext}`)
+  }
 }
 
 function deleteStep(idx: number) {
@@ -502,9 +528,20 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
             :disabled="st.running"
             @change="handleSwitchPipeline"
           >
-            <option v-if="!st.selectedId" value="">{{ st.draft.name }} (unsaved)</option>
-            <option v-for="d in store.definitions" :key="d.id" :value="d.id">{{ d.name }}</option>
+            <option v-if="!st.selectedId" value="">{{ st.draft.name.trim() || 'Untitled Pipeline' }} (unsaved)</option>
+            <option v-for="d in store.definitions" :key="d.id" :value="d.id">
+              {{ d.id === st.selectedId ? (st.draft.name.trim() || d.name) : d.name }}
+            </option>
           </select>
+          <button
+            class="icon-btn"
+            title="Rename Pipeline"
+            aria-label="Rename Pipeline"
+            :disabled="st.running"
+            @click="store.renameCurrentPipeline(tabId)"
+          >
+            ✎
+          </button>
 
           <button class="primary" :disabled="st.running" @click="store.runPipeline(tabId, false)">▶ Run</button>
           <button v-if="st.running" class="danger-btn" @click="store.cancelTab(tabId)">■ Break</button>
@@ -547,6 +584,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
             <button class="more-btn" title="More actions" aria-label="More actions" @click="moreMenuOpen = !moreMenuOpen; addMenuOpen = false">⋯</button>
             <div v-if="moreMenuOpen" class="pop-menu pop-right">
               <button class="pop-item-sm" @click="moreMenuOpen = false; store.startBlankPipeline(tabId)">New Blank Pipeline</button>
+              <button class="pop-item-sm" :disabled="st.running" @click="moreMenuOpen = false; store.renameCurrentPipeline(tabId)">Rename Pipeline...</button>
               <button class="pop-item-sm" @click="moreMenuOpen = false; store.loadStarterTemplate(tabId)">Load CR Template</button>
               <button class="pop-item-sm" @click="moreMenuOpen = false; store.resetRuntime(tabId)">Reset Run State</button>
               <div class="pop-sep"></div>
@@ -940,14 +978,33 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
               <template v-else-if="activeConfigStep.type === 'export'">
                 <label class="rd-field">
                   <span>Export Format</span>
-                  <select v-model="activeConfigStep.exportFormat" @change="store.markConfigDirty(tabId)">
+                  <select v-model="activeConfigStep.exportFormat" @change="onExportFormatChange(activeConfigStep)">
                     <option value="xlsx">Excel (.xlsx)</option>
                     <option value="csv">CSV (.csv)</option>
                     <option value="sql">SQL Inserts (.sql)</option>
                   </select>
                 </label>
+                <div class="rd-field">
+                  <span>Output Folder</span>
+                  <div class="rd-row" style="align-items: center;">
+                    <input
+                      v-model="activeConfigStep.exportDir"
+                      class="mono flex-1"
+                      :placeholder="defaultExportDir || 'Default: data/export'"
+                      @input="store.markConfigDirty(tabId)"
+                    />
+                    <button @click="browseExportDir(activeConfigStep)">Browse...</button>
+                    <button
+                      v-if="activeConfigStep.exportDir"
+                      title="Use default data/export folder"
+                      @click="activeConfigStep.exportDir = ''; store.markConfigDirty(tabId)"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
                 <label class="rd-field">
-                  <span>File Path Template <span v-pre class="muted-txt">(supports {{date}}, {{time}}, {{datetime}}, {{PARAM}})</span></span>
+                  <span>File Name Template <span v-pre class="muted-txt">(supports {{date}}, {{time}}, {{datetime}}, {{PARAM}})</span></span>
                   <input v-model="activeConfigStep.exportTemplate" class="mono" @input="store.markConfigDirty(tabId)" />
                 </label>
               </template>
@@ -1037,7 +1094,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
             <div class="rd-body">
               <label class="rd-field">
                 <span>Pipeline Name</span>
-                <input v-model="st.draft.name" @input="store.markConfigDirty(tabId)" />
+                <input v-model="st.draft.name" @input="store.setPipelineName(tabId, st.draft.name)" />
               </label>
               <label class="rd-field">
                 <span>Description</span>
@@ -1242,6 +1299,12 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
   padding: 0 !important;
   font-size: 14px;
   letter-spacing: 0.02em;
+}
+.icon-btn {
+  width: 28px;
+  min-width: 28px;
+  padding: 0 !important;
+  font-size: 13px;
 }
 .pt-select {
   min-width: 190px;

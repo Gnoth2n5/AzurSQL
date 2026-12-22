@@ -254,6 +254,27 @@ export const usePipelineStore = defineStore('pipeline', () => {
     st.dirtyConfig = true
   }
 
+  function setPipelineName(tabId: string, name: string) {
+    const st = ensureTabState(tabId)
+    st.draft.name = name
+    st.dirtyConfig = true
+    updateTabTitle(tabId, name.trim() || 'Task Pipeline')
+  }
+
+  async function renameCurrentPipeline(tabId: string) {
+    const st = ensureTabState(tabId)
+    if (!st.hasActivePipeline || st.running) return
+    const next = await dialog.prompt({
+      title: 'Rename Pipeline',
+      message: 'Enter a name for this pipeline:',
+      defaultValue: st.draft.name || '',
+      placeholder: 'e.g. Daily Inventory Export',
+      confirmLabel: 'Rename'
+    })
+    if (!next || !next.trim()) return
+    setPipelineName(tabId, next.trim())
+  }
+
   function reorderStep(tabId: string, fromIdx: number, toIdx: number) {
     const st = ensureTabState(tabId)
     if (st.running) return
@@ -285,8 +306,16 @@ export const usePipelineStore = defineStore('pipeline', () => {
     const st = ensureTabState(tabId)
     if (!st.hasActivePipeline) return false
     if (!st.draft.name.trim()) {
-      toast.warn('Pipeline name is required.')
-      return false
+      const chosen = await dialog.prompt({
+        title: 'Save Pipeline',
+        message: 'Enter a name for this pipeline before saving:',
+        defaultValue: '',
+        placeholder: 'e.g. Daily Inventory Export',
+        confirmLabel: 'Save'
+      })
+      if (!chosen || !chosen.trim()) return false
+      st.draft.name = chosen.trim()
+      updateTabTitle(tabId, st.draft.name)
     }
     if (!isWailsRuntime()) {
       toast.info('Saved locally (preview mode).')
@@ -688,7 +717,8 @@ export const usePipelineStore = defineStore('pipeline', () => {
             throw new Error(`Source step "${srcStep.name}" has no columns to export.`)
           }
           const outPath = await azurApi.prepareExportPath(
-            step.exportTemplate || '{{TICKET_NO}}_{{date}}.xlsx',
+            step.exportTemplate || 'EXPORT_{{date}}.xlsx',
+            step.exportDir || '',
             st.paramValues
           )
           rt.exportPath = outPath
@@ -929,6 +959,8 @@ export const usePipelineStore = defineStore('pipeline', () => {
     openPipelineTab,
     selectPipeline,
     markConfigDirty,
+    setPipelineName,
+    renameCurrentPipeline,
     reorderStep,
     resetRuntime,
     saveCurrentPipeline,

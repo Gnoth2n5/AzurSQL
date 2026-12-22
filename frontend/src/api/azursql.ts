@@ -868,6 +868,7 @@ export interface PipelineStep {
   sql?: string
   stopIfEmpty?: boolean
   exportFormat?: 'xlsx' | 'csv' | 'sql'
+  exportDir?: string
   exportTemplate?: string
   sourceStepId?: string
   unsafeGuard?: boolean
@@ -923,7 +924,8 @@ interface PipelineAPIBindings {
   RenderPipelineSQL(sqlText: string, params: PipelineParam[], values: Record<string, string>): Promise<string>
   ValidateQuickCheckSQL(sqlText: string): Promise<void>
   CheckPipelineUnsafeDML(sqlText: string): Promise<PipelineUnsafeCheck>
-  PrepareExportPath(tpl: string, values: Record<string, string>): Promise<string>
+  GetDefaultExportDir(): Promise<string>
+  PrepareExportPath(tpl: string, exportDir: string, values: Record<string, string>): Promise<string>
   ImportPipelineJSON(): Promise<PipelineDefinition>
   ExportPipelineJSON(def: PipelineDefinition): Promise<string>
   OpenLocalFile(filePath: string): Promise<void>
@@ -1233,8 +1235,9 @@ export const azurApi = {
   validateQuickCheckSQL: (sqlText: string): Promise<void> => getPipelineAPI().ValidateQuickCheckSQL(sqlText),
   checkPipelineUnsafeDML: (sqlText: string): Promise<PipelineUnsafeCheck> =>
     getPipelineAPI().CheckPipelineUnsafeDML(sqlText),
-  prepareExportPath: (tpl: string, values: Record<string, string>): Promise<string> =>
-    getPipelineAPI().PrepareExportPath(tpl, values),
+  getDefaultExportDir: (): Promise<string> => getPipelineAPI().GetDefaultExportDir(),
+  prepareExportPath: (tpl: string, exportDir: string, values: Record<string, string>): Promise<string> =>
+    getPipelineAPI().PrepareExportPath(tpl, exportDir, values),
   importPipelineJSON: (): Promise<PipelineDefinition> => getPipelineAPI().ImportPipelineJSON(),
   exportPipelineJSON: (def: PipelineDefinition): Promise<string> => getPipelineAPI().ExportPipelineJSON(def),
   openLocalFile: (filePath: string): Promise<void> => getPipelineAPI().OpenLocalFile(filePath),
