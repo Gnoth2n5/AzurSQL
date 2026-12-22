@@ -40,7 +40,7 @@ const dropAfter = ref(false)
 const STEP_CATALOG: Array<{ type: PipelineStepType; badge: string; label: string; desc: string }> = [
   { type: 'select', badge: 'SELECT', label: 'Query (SELECT)', desc: 'Fetch rows and optionally stop if 0 rows' },
   { type: 'import_file', badge: 'IMPORT', label: 'Import Excel / CSV', desc: 'Preview 10 rows, pick columns, insert or extract param' },
-  { type: 'export', badge: 'EXPORT', label: 'Export Backup File', desc: 'Save query results to .xlsx, .csv, or .sql' },
+  { type: 'export', badge: 'EXPORT', label: 'Export File', desc: 'Save query results to .xlsx, .csv, or .sql' },
   { type: 'dml', badge: 'DML', label: 'Execute DML', desc: 'Run UPDATE / DELETE / INSERT (uncommitted)' },
   { type: 'plsql', badge: 'PL/SQL', label: 'PL/SQL Block', desc: 'Execute BEGIN...END with DBMS_OUTPUT' },
   { type: 'condition', badge: 'IF', label: 'Condition Gate', desc: 'Check rowCount/value and stop if false' },
@@ -210,7 +210,7 @@ function addStep(type: PipelineStepType) {
   const defaultName: Record<PipelineStepType, string> = {
     select: 'Query Step',
     import_file: 'Import Excel / CSV',
-    export: 'Export Backup File',
+    export: 'Export File',
     dml: 'Update Data',
     plsql: 'PL/SQL Block',
     condition: 'Condition Gate',

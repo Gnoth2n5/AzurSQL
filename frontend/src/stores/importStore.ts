@@ -14,6 +14,16 @@ import { useToastStore } from './toastStore'
 import { useDialogStore } from './dialogStore'
 
 export type ImportModalMode = 'standalone' | 'pipeline_step'
+export type BeforeImportMode = 'keep' | 'delete' | 'truncate'
+
+export interface ImportResultSummary {
+  target: string
+  rows: number
+  batches: number
+  elapsedMs: number
+  committed: boolean
+  rolledBack: boolean
+}
 
 export interface ImportStepPatch {
   importFilePath: string
@@ -67,9 +77,9 @@ export const useImportStore = defineStore('importer', () => {
   const targetParam = ref('IMPORT_KEYS')
   const duplicateMode = ref<'normal' | 'overwrite' | 'ignore'>('normal')
   const batchSize = ref(100)
-  const deleteBeforeInsert = ref(false)
-  const truncateBeforeInsert = ref(false)
+  const beforeImportMode = ref<BeforeImportMode>('keep')
   const commitAfterImport = ref(false)
+  const lastResult = ref<ImportResultSummary | null>(null)
 
   const columns = ref<ImportColumnMap[]>([])
   const preview = ref<ImportPreviewResult | null>(null)
@@ -90,16 +100,6 @@ export const useImportStore = defineStore('importer', () => {
     }
   }
 
-  function setDeleteBefore(v: boolean) {
-    deleteBeforeInsert.value = v
-    if (v) truncateBeforeInsert.value = false
-  }
-
-  function setTruncateBefore(v: boolean) {
-    truncateBeforeInsert.value = v
-    if (v) deleteBeforeInsert.value = false
-  }
-
   function resetCommon() {
     activeStepTab.value = 'source'
     errorText.value = ''
@@ -109,6 +109,7 @@ export const useImportStore = defineStore('importer', () => {
     importing.value = false
     cancelRequested.value = false
     tableColumns.value = []
+    lastResult.value = null
   }
 
   function openStandalone(opts?: { owner?: string; tableName?: string }) {
@@ -122,8 +123,7 @@ export const useImportStore = defineStore('importer', () => {
     targetOwner.value = opts?.owner || connStore.activeTab?.session?.username || ''
     targetTable.value = opts?.tableName || ''
     duplicateMode.value = 'normal'
-    deleteBeforeInsert.value = false
-    truncateBeforeInsert.value = false
+    beforeImportMode.value = 'keep'
     commitAfterImport.value = false
     startRow.value = 0
     endRow.value = 0
@@ -158,8 +158,7 @@ export const useImportStore = defineStore('importer', () => {
     targetParam.value = step.importTargetParam || 'IMPORT_KEYS'
     duplicateMode.value = step.importDuplicateMode || 'normal'
     batchSize.value = step.importBatchSize || 100
-    deleteBeforeInsert.value = false
-    truncateBeforeInsert.value = false
+    beforeImportMode.value = 'keep'
     commitAfterImport.value = false
 
     columns.value = (step.importColumns || []).map((c) => ({ ...c }))
@@ -187,6 +186,7 @@ export const useImportStore = defineStore('importer', () => {
       filePath.value = chosen
       sheetName.value = ''
       columns.value = []
+      lastResult.value = null
       await refreshPreview(true)
     } catch (e) {
       errorText.value = e instanceof Error ? e.message : String(e)
@@ -352,12 +352,14 @@ export const useImportStore = defineStore('importer', () => {
       return
     }
     errorText.value = ''
+    lastResult.value = null
     cancelRequested.value = false
     const fullTarget = targetOwner.value.trim() && !targetTable.value.includes('.')
       ? `${targetOwner.value.trim().toUpperCase()}.${targetTable.value.trim().toUpperCase()}`
       : targetTable.value.trim().toUpperCase()
 
-    if (truncateBeforeInsert.value) {
+    const beforeMode = beforeImportMode.value
+    if (beforeMode === 'truncate') {
       const ok = await dialog.confirm({
         title: 'Confirm TRUNCATE Table',
         message: `TRUNCATE TABLE ${fullTarget} removes ALL rows immediately and AUTO-COMMITS in Oracle (cannot be rolled back). Continue?`,
@@ -365,7 +367,7 @@ export const useImportStore = defineStore('importer', () => {
         tone: 'danger'
       })
       if (!ok) return
-    } else if (deleteBeforeInsert.value) {
+    } else if (beforeMode === 'delete') {
       const ok = await dialog.confirm({
         title: 'Confirm Delete Before Import',
         message: `Execute DELETE FROM ${fullTarget} before inserting rows?`,
@@ -400,10 +402,10 @@ export const useImportStore = defineStore('importer', () => {
       logClient(
         'INFO',
         'Import started',
-        `target=${fullTarget} env=${env} file=${filePath.value} dupMode=${duplicateMode.value} rows=${built.totalRows} batches=${batches.length} truncate=${truncateBeforeInsert.value} delete=${deleteBeforeInsert.value} commit=${commitAfterImport.value}`
+        `target=${fullTarget} env=${env} file=${filePath.value} dupMode=${duplicateMode.value} rows=${built.totalRows} batches=${batches.length} before=${beforeMode} commit=${commitAfterImport.value}`
       )
 
-      if (truncateBeforeInsert.value) {
+      if (beforeMode === 'truncate') {
         statusText.value = `Truncating ${fullTarget}...`
         const trResp = await azurApi.executeSQL({
           tabId: tab.tabId,
@@ -418,7 +420,7 @@ export const useImportStore = defineStore('importer', () => {
           throw new Error(`TRUNCATE failed: ${trResp.results[0].error}`)
         }
         logClient('WARN', 'Executed TRUNCATE TABLE', `target=${fullTarget}`)
-      } else if (deleteBeforeInsert.value) {
+      } else if (beforeMode === 'delete') {
         statusText.value = `Deleting existing rows from ${fullTarget}...`
         const delResp = await azurApi.executeSQL({
           tabId: tab.tabId,
@@ -467,16 +469,27 @@ export const useImportStore = defineStore('importer', () => {
       }
 
       const elapsedMs = Math.round(performance.now() - startedAt)
+      let committed = false
       if (commitAfterImport.value && isWailsRuntime()) {
         const info = await azurApi.commitTab(tab.tabId)
         connStore.updateTabSession(info)
+        committed = true
         logClient('INFO', 'Import completed & committed', `target=${fullTarget} rows=${built.totalRows} elapsedMs=${elapsedMs}`)
         toast.success(`Imported & committed ${built.totalRows} row(s) into ${fullTarget}.`)
       } else {
         logClient('INFO', 'Import completed (uncommitted)', `target=${fullTarget} rows=${built.totalRows} elapsedMs=${elapsedMs}`)
         toast.success(`Imported ${built.totalRows} row(s) into ${fullTarget} (uncommitted — F10 to Commit).`)
       }
-      open.value = false
+
+      lastResult.value = {
+        target: fullTarget,
+        rows: built.totalRows,
+        batches: batches.length,
+        elapsedMs,
+        committed,
+        rolledBack: false
+      }
+      statusText.value = `Completed: ${built.totalRows} row(s) in ${batches.length} batch(es), ${elapsedMs} ms — ${committed ? 'Committed' : 'Uncommitted'}`
     } catch (e) {
       const msg = e instanceof Error ? e.message : String(e)
       errorText.value = msg
@@ -485,6 +498,54 @@ export const useImportStore = defineStore('importer', () => {
     } finally {
       importing.value = false
     }
+  }
+
+  async function commitAfterResult() {
+    const tab = connStore.activeTab
+    if (!tab || !lastResult.value || lastResult.value.committed || lastResult.value.rolledBack) return
+    try {
+      if (isWailsRuntime()) {
+        const info = await azurApi.commitTab(tab.tabId)
+        connStore.updateTabSession(info)
+      }
+      lastResult.value = { ...lastResult.value, committed: true }
+      statusText.value = `Committed ${lastResult.value.rows} row(s) into ${lastResult.value.target}.`
+      logClient('INFO', 'Post-import commit', `target=${lastResult.value.target} rows=${lastResult.value.rows}`)
+      toast.success(`Committed changes to ${lastResult.value.target}.`)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      errorText.value = 'Commit failed: ' + msg
+      logClient('ERROR', 'Post-import commit failed', `target=${lastResult.value.target} err=${msg}`)
+      toast.error('Commit failed: ' + msg)
+    }
+  }
+
+  async function rollbackAfterResult() {
+    const tab = connStore.activeTab
+    if (!tab || !lastResult.value || lastResult.value.committed || lastResult.value.rolledBack) return
+    try {
+      if (isWailsRuntime()) {
+        const info = await azurApi.rollbackTab(tab.tabId)
+        connStore.updateTabSession(info)
+      }
+      lastResult.value = { ...lastResult.value, rolledBack: true }
+      statusText.value = `Rolled back import on ${lastResult.value.target}.`
+      logClient('WARN', 'Post-import rollback', `target=${lastResult.value.target} rows=${lastResult.value.rows}`)
+      toast.info(`Rolled back changes on ${lastResult.value.target}.`)
+    } catch (e) {
+      const msg = e instanceof Error ? e.message : String(e)
+      errorText.value = 'Rollback failed: ' + msg
+      logClient('ERROR', 'Post-import rollback failed', `target=${lastResult.value.target} err=${msg}`)
+      toast.error('Rollback failed: ' + msg)
+    }
+  }
+
+  function queryImportedTable() {
+    if (!lastResult.value) return
+    const target = lastResult.value.target
+    workspace.openSqlInNewTab(`Check_${target}.sql`, `SELECT * FROM ${target};`, false)
+    open.value = false
+    applyCallback = null
   }
 
   return {
@@ -506,9 +567,9 @@ export const useImportStore = defineStore('importer', () => {
     targetParam,
     duplicateMode,
     batchSize,
-    deleteBeforeInsert,
-    truncateBeforeInsert,
+    beforeImportMode,
     commitAfterImport,
+    lastResult,
     columns,
     preview,
     tableColumns,
@@ -525,11 +586,12 @@ export const useImportStore = defineStore('importer', () => {
     refreshPreview,
     loadOracleTableColumns,
     autoMatchColumns,
-    setDeleteBefore,
-    setTruncateBefore,
     cancelImport,
     applyToPipelineStep,
     importToScript,
-    executeImportNow
+    executeImportNow,
+    commitAfterResult,
+    rollbackAfterResult,
+    queryImportedTable
   }
 })

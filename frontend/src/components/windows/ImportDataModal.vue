@@ -63,6 +63,46 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
       <div class="imp-body">
         <div v-if="store.errorText" class="imp-error mono">{{ store.errorText }}</div>
 
+        <div
+          v-if="store.lastResult"
+          class="imp-result-banner"
+          :class="{
+            'is-committed': store.lastResult.committed,
+            'is-rolled-back': store.lastResult.rolledBack
+          }"
+        >
+          <div class="imp-result-info">
+            <span class="imp-result-title">
+              {{ store.lastResult.rolledBack ? 'Import Rolled Back' : 'Import Completed' }}
+            </span>
+            <span class="mono imp-result-meta">
+              {{ store.lastResult.target }} · {{ store.lastResult.rows }} row(s) · {{ store.lastResult.batches }} batch(es) · {{ store.lastResult.elapsedMs }} ms
+            </span>
+            <span
+              class="imp-tx-badge"
+              :class="{
+                'tx-committed': store.lastResult.committed,
+                'tx-rollback': store.lastResult.rolledBack
+              }"
+            >
+              {{
+                store.lastResult.committed
+                  ? 'Committed'
+                  : store.lastResult.rolledBack
+                    ? 'Rolled Back'
+                    : 'Uncommitted'
+              }}
+            </span>
+          </div>
+          <div class="imp-inline">
+            <button @click="store.queryImportedTable()">Query Table</button>
+            <template v-if="!store.lastResult.committed && !store.lastResult.rolledBack">
+              <button class="primary" @click="store.commitAfterResult()">Commit Now</button>
+              <button class="danger-btn" @click="store.rollbackAfterResult()">Rollback</button>
+            </template>
+          </div>
+        </div>
+
         <!-- TAB 1: SOURCE & PREVIEW -->
         <template v-if="store.activeStepTab === 'source'">
           <div class="imp-row">
@@ -185,49 +225,55 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
             </template>
           </div>
 
-          <div v-if="store.targetMode === 'table'" class="imp-opts-grid">
-            <div class="imp-radio-group">
-              <label class="imp-check">
-                <input v-model="store.duplicateMode" type="radio" value="normal" />
-                <span>Normal insert</span>
-              </label>
-              <label class="imp-check">
-                <input v-model="store.duplicateMode" type="radio" value="overwrite" />
-                <span>Overwrite duplicates</span>
-              </label>
-              <label class="imp-check">
-                <input v-model="store.duplicateMode" type="radio" value="ignore" />
-                <span>Ignore duplicates</span>
-              </label>
-            </div>
-
-            <div class="imp-cleanup-group">
-              <template v-if="store.mode === 'standalone'">
+          <div v-if="store.targetMode === 'table'" class="imp-opts-panel">
+            <div v-if="store.mode === 'standalone'" class="imp-opt-group">
+              <div class="imp-opt-label">Before Import</div>
+              <div class="imp-opt-controls">
                 <label class="imp-check">
-                  <input
-                    type="checkbox"
-                    :checked="store.deleteBeforeInsert"
-                    @change="store.setDeleteBefore(($event.target as HTMLInputElement).checked)"
-                  />
+                  <input v-model="store.beforeImportMode" type="radio" value="keep" />
+                  <span>Keep existing</span>
+                </label>
+                <label class="imp-check">
+                  <input v-model="store.beforeImportMode" type="radio" value="delete" />
                   <span>Delete records</span>
                 </label>
-                <label class="imp-check">
-                  <input
-                    type="checkbox"
-                    :checked="store.truncateBeforeInsert"
-                    @change="store.setTruncateBefore(($event.target as HTMLInputElement).checked)"
-                  />
+                <label class="imp-check imp-danger-opt">
+                  <input v-model="store.beforeImportMode" type="radio" value="truncate" />
                   <span>Truncate table</span>
                 </label>
+              </div>
+            </div>
+
+            <div class="imp-opt-group">
+              <div class="imp-opt-label">Duplicates</div>
+              <div class="imp-opt-controls">
                 <label class="imp-check">
+                  <input v-model="store.duplicateMode" type="radio" value="normal" />
+                  <span>Normal</span>
+                </label>
+                <label class="imp-check">
+                  <input v-model="store.duplicateMode" type="radio" value="overwrite" />
+                  <span>Overwrite</span>
+                </label>
+                <label class="imp-check">
+                  <input v-model="store.duplicateMode" type="radio" value="ignore" />
+                  <span>Ignore</span>
+                </label>
+              </div>
+            </div>
+
+            <div class="imp-opt-group">
+              <div class="imp-opt-label">Execution</div>
+              <div class="imp-opt-controls">
+                <label class="imp-inline-field">
+                  <span>Batch Size</span>
+                  <input v-model.number="store.batchSize" type="number" min="1" max="500" style="width: 68px;" />
+                </label>
+                <label v-if="store.mode === 'standalone'" class="imp-check">
                   <input v-model="store.commitAfterImport" type="checkbox" />
                   <span>Commit after import</span>
                 </label>
-              </template>
-              <label class="imp-field" style="width: 96px;">
-                <span>Batch Size</span>
-                <input v-model.number="store.batchSize" type="number" min="1" max="500" />
-              </label>
+              </div>
             </div>
           </div>
 
@@ -438,23 +484,112 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
   border-radius: 6px;
   background: var(--bg-subbar);
 }
-.imp-opts-grid {
+.imp-modal :deep(input[type='radio']),
+.imp-modal :deep(input[type='checkbox']),
+.imp-modal input[type='radio'],
+.imp-modal input[type='checkbox'] {
+  accent-color: var(--accent);
+}
+.imp-result-banner {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 8px;
+  padding: 8px 11px;
+  border-radius: 6px;
+  border: 1px solid var(--env-qas-fg);
+  background: var(--env-qas-bg);
+}
+.imp-result-banner.is-committed {
+  border-color: var(--env-dev-fg);
+  background: var(--env-dev-bg);
+}
+.imp-result-banner.is-rolled-back {
+  border-color: var(--env-prd-fg);
+  background: var(--env-prd-bg);
+}
+.imp-result-info {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.imp-result-title {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+.imp-result-meta {
+  font-size: 11px;
+  color: var(--text-primary);
+}
+.imp-tx-badge {
+  font-size: 10px;
+  font-weight: 600;
+  padding: 1px 6px;
+  border-radius: 10px;
+  border: 1px solid var(--env-qas-fg);
+  color: var(--env-qas-fg);
+  background: var(--bg-surface);
+}
+.imp-tx-badge.tx-committed {
+  border-color: var(--env-dev-fg);
+  color: var(--env-dev-fg);
+}
+.imp-tx-badge.tx-rollback {
+  border-color: var(--env-prd-fg);
+  color: var(--env-prd-fg);
+}
+.imp-opts-panel {
+  display: flex;
+  flex-wrap: wrap;
   gap: 10px;
-  padding: 8px 10px;
+  padding: 9px 11px;
   border: 1px solid var(--border-color);
   border-radius: 6px;
   background: var(--bg-subbar);
 }
-.imp-radio-group,
-.imp-cleanup-group {
+.imp-opt-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-right: 12px;
+  border-right: 1px solid var(--border-color);
+}
+.imp-opt-group:last-child {
+  padding-right: 0;
+  border-right: none;
+}
+.imp-opt-label {
+  font-size: 10px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--text-muted);
+}
+.imp-opt-controls {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
-  gap: 12px;
+  gap: 10px;
+  min-height: 26px;
+}
+.imp-inline-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.imp-inline-field input {
+  height: 24px;
+  padding: 1px 6px;
+  border-radius: 4px;
+}
+.imp-danger-opt span {
+  color: var(--danger);
 }
 .danger-btn {
   color: var(--danger);
