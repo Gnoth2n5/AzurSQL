@@ -683,10 +683,9 @@ function envColorReset() {
   width: min(720px, 95vw);
   height: min(530px, 90vh);
   background: var(--bg-surface);
-  border: 1px solid var(--border-color);
   display: flex;
   flex-direction: column;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.28);
+  overflow: hidden;
 }
 .modal-hdr {
   display: flex;

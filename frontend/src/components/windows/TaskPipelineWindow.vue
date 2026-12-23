@@ -1238,7 +1238,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
   width: 100%;
   background: var(--bg-chrome);
   border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-radius: 6px;
   padding: 28px 24px;
   text-align: center;
   box-shadow: 0 4px 16px rgba(0, 0, 0, 0.1);
@@ -1355,7 +1355,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
   z-index: var(--z-dropdown, 120);
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border-radius: 5px;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.22);
   padding: 4px;
   display: flex;
@@ -1496,7 +1496,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
 }
 .steps-empty {
   border: 1px dashed var(--border-color);
-  border-radius: 7px;
+  border-radius: 5px;
   padding: 28px 18px;
   text-align: center;
   font-size: 12px;
@@ -1512,7 +1512,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
 /* Rounded Step Cards */
 .step-card {
   border: 1px solid var(--border-color);
-  border-radius: 7px;
+  border-radius: 5px;
   background: var(--bg-surface);
   overflow: hidden;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
@@ -1773,7 +1773,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
   overflow-x: auto;
   white-space: pre-wrap;
 }
-.sc-callout { padding: 8px 10px; border-radius: 5px; font-size: 11px; }
+.sc-callout { padding: 8px 10px; border-radius: 4px; font-size: 11px; }
 .sc-callout.warn {
   background: var(--env-qas-bg);
   border: 1px solid var(--env-qas-fg);
@@ -1784,7 +1784,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
   border: 1px solid var(--border-color);
   color: var(--text-muted);
 }
-.sc-quick-wrap { border: 1px solid var(--border-color); border-radius: 5px; overflow: hidden; }
+.sc-quick-wrap { border: 1px solid var(--border-color); border-radius: 4px; overflow: hidden; }
 .sc-quick-toggle {
   width: 100%;
   height: auto;
@@ -1850,11 +1850,11 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
   max-height: 84vh;
   background: var(--bg-chrome);
   border: 1px solid var(--border-color);
-  border-radius: 8px;
+  border-radius: 6px;
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  box-shadow: 0 18px 46px rgba(0, 0, 0, 0.34);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
 }
 .pipe-modal-sm { width: 580px; }
 .pipe-modal-md { width: 680px; }
@@ -1946,7 +1946,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
 .stmt-card {
   border: 1px solid var(--border-color);
   background: var(--bg-surface);
-  border-radius: 6px;
+  border-radius: 5px;
   padding: 9px;
   display: flex;
   flex-direction: column;

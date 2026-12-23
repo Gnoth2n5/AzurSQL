@@ -117,7 +117,7 @@ input,
 select {
   font-family: "Segoe UI", Tahoma, Arial, sans-serif;
   font-size: 11px;
-  border-radius: 2px;
+  border-radius: 3px;
   border: 1px solid var(--border-color);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -216,4 +216,26 @@ textarea:focus-visible {
 .env-PRD {
   color: var(--env-prd-fg);
   background: var(--env-prd-bg);
+}
+
+input[type='checkbox'],
+input[type='radio'] {
+  accent-color: var(--accent);
+}
+
+/* Shared desktop-IDE modal shell (6px outer, 5px concentric header/footer) */
+[role='dialog'] {
+  border-radius: 6px;
+  border: 1px solid var(--border-color);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
+}
+
+[role='dialog'] > :first-child {
+  border-top-left-radius: 5px;
+  border-top-right-radius: 5px;
+}
+
+[role='dialog'] > :last-child {
+  border-bottom-left-radius: 5px;
+  border-bottom-right-radius: 5px;
 }

@@ -390,8 +390,8 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
   max-height: 86vh;
   background: var(--bg-chrome);
   border: 1px solid var(--border-color);
-  border-radius: 8px;
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.35);
+  border-radius: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
   display: flex;
   flex-direction: column;
   overflow: hidden;
@@ -469,7 +469,7 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
 }
 .imp-error {
   padding: 8px 10px;
-  border-radius: 5px;
+  border-radius: 4px;
   border: 1px solid var(--danger);
   background: var(--env-prd-bg);
   color: var(--danger);
@@ -485,7 +485,7 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
 .imp-opts {
   padding: 8px 10px;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--bg-subbar);
 }
 .imp-modal :deep(input[type='radio']),
@@ -501,7 +501,7 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
   justify-content: space-between;
   gap: 8px;
   padding: 8px 11px;
-  border-radius: 6px;
+  border-radius: 4px;
   border: 1px solid var(--env-qas-fg);
   background: var(--env-qas-bg);
 }
@@ -533,7 +533,7 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
   font-size: 10px;
   font-weight: 600;
   padding: 1px 6px;
-  border-radius: 10px;
+  border-radius: 4px;
   border: 1px solid var(--env-qas-fg);
   color: var(--env-qas-fg);
   background: var(--bg-surface);
@@ -552,7 +552,7 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
   gap: 10px;
   padding: 9px 11px;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--bg-subbar);
 }
 .imp-opt-group {
@@ -646,7 +646,7 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
   max-height: 310px;
   overflow: auto;
   border: 1px solid var(--border-color);
-  border-radius: 6px;
+  border-radius: 4px;
   background: var(--bg-surface);
 }
 .imp-table {
