@@ -35,6 +35,7 @@ export interface EditorActionsProvider {
   formatSql: () => void
   toggleComment: () => void
   triggerSuggest?: () => void
+  pasteAsInList?: (quoteStrings?: boolean) => void
 }
 
 function matchesEnvGuard(mode: string | undefined, envTag: string | undefined): boolean {
@@ -146,6 +147,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function triggerSuggestTabEditor(tabId: string) {
     editorActionProviders.get(tabId)?.triggerSuggest?.()
+  }
+
+  function pasteAsInTabEditor(tabId: string, quoteStrings = true) {
+    editorActionProviders.get(tabId)?.pasteAsInList?.(quoteStrings)
   }
 
   function getTabSelectedText(tabId: string): string {
@@ -444,6 +449,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     formatTabEditor,
     toggleCommentTabEditor,
     triggerSuggestTabEditor,
+    pasteAsInTabEditor,
     getTabSelectedText,
     executeTab,
     cancelTab,

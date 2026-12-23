@@ -122,6 +122,40 @@ const sortSpecs = ref<SortSpec[]>([])
 const sortCaseSensitive = ref(false)
 let warnedPartialSortResultId = ''
 
+// Excel-style Column AutoFilter
+const NULL_FILTER_TOKEN = '\x00__AZUR_NULL__'
+const MAX_FILTER_DISTINCT_RENDER = 300
+const colFilters = reactive<Record<number, Set<string>>>({})
+const colFilterPop = reactive<{
+  open: boolean
+  colOrigIdx: number
+  x: number
+  y: number
+  search: string
+}>({
+  open: false,
+  colOrigIdx: -1,
+  x: 0,
+  y: 0,
+  search: ''
+})
+const colFilterDraft = reactive(new Set<string>())
+
+function cellFilterToken(cell: { text: string; isNull: boolean } | undefined): string {
+  return !cell || cell.isNull ? NULL_FILTER_TOKEN : cell.text
+}
+
+const activeColFilterEntries = computed(() =>
+  Object.entries(colFilters).map(([k, set]) => {
+    const colOrigIdx = Number(k)
+    return {
+      colOrigIdx,
+      colName: props.result.columns[colOrigIdx]?.name ?? `COL_${colOrigIdx}`,
+      count: set.size
+    }
+  })
+)
+
 // Resizable column widths (keyed by original column index)
 const colWidths = reactive<Record<number, number>>({})
 
@@ -287,6 +321,10 @@ watch(
     ctxMenu.open = false
     exportMenuOpen.value = false
     sortSpecs.value = []
+    for (const k of Object.keys(colFilters)) delete colFilters[Number(k)]
+    colFilterPop.open = false
+    colFilterPop.colOrigIdx = -1
+    colFilterPop.search = ''
 
     const sig = getColumnSignature(props.result.columns)
     const defOrder = defaultColOrder(props.result.columns)
@@ -586,9 +624,20 @@ function clearSort() {
 // Filtered & sorted rows mapping to original row indices
 const filteredIndices = computed(() => {
   const q = quickFilter.value.trim().toLowerCase()
+  const activeFilters = Object.entries(colFilters).map(([k, set]) => [Number(k), set] as const)
   const rows = props.result.rows
   const indices: number[] = []
   for (let i = 0; i < rows.length; i++) {
+    if (activeFilters.length > 0) {
+      let ok = true
+      for (const [colIdx, allowed] of activeFilters) {
+        if (!allowed.has(cellFilterToken(getCellDisplay(i, colIdx)))) {
+          ok = false
+          break
+        }
+      }
+      if (!ok) continue
+    }
     if (!q) {
       indices.push(i)
       continue
@@ -647,6 +696,182 @@ const displayRowKeys = computed<number[]>(() => {
 watch(quickFilter, () => {
   resetSelection()
 })
+
+interface DistinctFilterItem {
+  token: string
+  label: string
+  isNull: boolean
+  count: number
+}
+
+function getColumnDistinctItems(colOrigIdx: number): DistinctFilterItem[] {
+  const counts = new Map<string, { label: string; isNull: boolean; count: number }>()
+  const len = props.result.rows.length
+  for (let i = 0; i < len; i++) {
+    const cell = getCellDisplay(i, colOrigIdx)
+    const token = cellFilterToken(cell)
+    const prev = counts.get(token)
+    if (prev) {
+      prev.count++
+    } else {
+      counts.set(token, {
+        label: cell.isNull ? '{NULL}' : cell.text,
+        isNull: cell.isNull,
+        count: 1
+      })
+    }
+  }
+  const items: DistinctFilterItem[] = []
+  counts.forEach((v, token) => {
+    items.push({ token, ...v })
+  })
+  const isNumCol = isNumericColType(props.result.columns[colOrigIdx]?.databaseType)
+  items.sort((a, b) => {
+    if (a.isNull && b.isNull) return 0
+    if (a.isNull) return -1
+    if (b.isNull) return 1
+    if (isNumCol && isPlainNumberString(a.label) && isPlainNumberString(b.label)) {
+      return compareNumericStrings(a.label, b.label)
+    }
+    return a.label.localeCompare(b.label, undefined, { sensitivity: 'base' })
+  })
+  return items
+}
+
+const colFilterAllItems = computed<DistinctFilterItem[]>(() => {
+  if (!colFilterPop.open || colFilterPop.colOrigIdx < 0) return []
+  return getColumnDistinctItems(colFilterPop.colOrigIdx)
+})
+
+const colFilterVisibleState = computed(() => {
+  const q = colFilterPop.search.trim().toLowerCase()
+  const all = colFilterAllItems.value
+  const matched = q ? all.filter((item) => item.label.toLowerCase().includes(q)) : all
+  return {
+    items: matched.slice(0, MAX_FILTER_DISTINCT_RENDER),
+    allMatched: matched,
+    totalMatched: matched.length,
+    truncated: matched.length > MAX_FILTER_DISTINCT_RENDER
+  }
+})
+
+function openColFilterPopup(colOrigIdx: number, ev: MouseEvent | { clientX: number; clientY: number }) {
+  ctxMenu.open = false
+  exportMenuOpen.value = false
+  colDropOpen.value = false
+
+  let rawX = 0
+  let rawY = 0
+  if (ev instanceof MouseEvent && ev.currentTarget instanceof HTMLElement) {
+    const rect = ev.currentTarget.getBoundingClientRect()
+    rawX = rect.left
+    rawY = rect.bottom + 3
+  } else {
+    rawX = ev.clientX
+    rawY = ev.clientY
+  }
+  const popW = 264
+  const popH = 352
+  const x = Math.max(8, Math.min(rawX, window.innerWidth - popW - 8))
+  const y = Math.max(8, Math.min(rawY, window.innerHeight - popH - 8))
+
+  colFilterDraft.clear()
+  const existing = colFilters[colOrigIdx]
+  if (existing) {
+    existing.forEach((tok) => colFilterDraft.add(tok))
+  } else {
+    for (const item of getColumnDistinctItems(colOrigIdx)) {
+      colFilterDraft.add(item.token)
+    }
+  }
+
+  colFilterPop.colOrigIdx = colOrigIdx
+  colFilterPop.x = x
+  colFilterPop.y = y
+  colFilterPop.search = ''
+  colFilterPop.open = true
+}
+
+function toggleFilterDraftToken(token: string) {
+  if (colFilterDraft.has(token)) {
+    colFilterDraft.delete(token)
+  } else {
+    colFilterDraft.add(token)
+  }
+}
+
+function selectAllFilterDraft() {
+  for (const item of colFilterVisibleState.value.allMatched) {
+    colFilterDraft.add(item.token)
+  }
+}
+
+function clearAllFilterDraft() {
+  for (const item of colFilterVisibleState.value.allMatched) {
+    colFilterDraft.delete(item.token)
+  }
+}
+
+function applyColFilter() {
+  const colIdx = colFilterPop.colOrigIdx
+  if (colIdx < 0) return
+  const allCount = colFilterAllItems.value.length
+  if (colFilterDraft.size >= allCount) {
+    delete colFilters[colIdx]
+  } else {
+    colFilters[colIdx] = new Set(colFilterDraft)
+  }
+  colFilterPop.open = false
+  resetSelection()
+  scrollTop.value = 0
+  if (scrollRef.value) scrollRef.value.scrollTop = 0
+}
+
+function clearSingleColFilter(colOrigIdx: number) {
+  delete colFilters[colOrigIdx]
+  if (colFilterPop.open && colFilterPop.colOrigIdx === colOrigIdx) {
+    colFilterPop.open = false
+  }
+  resetSelection()
+  scrollTop.value = 0
+  if (scrollRef.value) scrollRef.value.scrollTop = 0
+}
+
+function clearAllColFilters() {
+  for (const k of Object.keys(colFilters)) delete colFilters[Number(k)]
+  colFilterPop.open = false
+  resetSelection()
+  scrollTop.value = 0
+  if (scrollRef.value) scrollRef.value.scrollTop = 0
+}
+
+function filterByCellValue(vr: number, vc: number, exclude = false) {
+  const rowKey = displayRowKeys.value[vr]
+  const colItem = visibleColumns.value[vc]
+  if (rowKey === undefined || !colItem) return
+  const cell = getCellDisplay(rowKey, colItem.origIdx)
+  const token = cellFilterToken(cell)
+  const shortLabel = cell.isNull
+    ? '{NULL}'
+    : cell.text.length > 32
+      ? cell.text.slice(0, 32) + '...'
+      : cell.text
+
+  if (!exclude) {
+    colFilters[colItem.origIdx] = new Set([token])
+    toast.info(`Filter: ${colItem.col.name} = ${shortLabel}`)
+  } else {
+    const base = colFilters[colItem.origIdx]
+      ? new Set(colFilters[colItem.origIdx])
+      : new Set(getColumnDistinctItems(colItem.origIdx).map((x) => x.token))
+    base.delete(token)
+    colFilters[colItem.origIdx] = base
+    toast.info(`Exclude: ${colItem.col.name} != ${shortLabel}`)
+  }
+  resetSelection()
+  scrollTop.value = 0
+  if (scrollRef.value) scrollRef.value.scrollTop = 0
+}
 
 const totalVirtualHeight = computed(() => displayRowKeys.value.length * ROW_HEIGHT)
 const visibleRange = computed(() => {
@@ -1685,6 +1910,7 @@ function checkBulkRowLimit(vrsLen: number, actionLabel: string): boolean {
     (selectionMode.value === 'cols' || selectionMode.value === 'all') &&
     props.result.hasMore &&
     !quickFilter.value.trim() &&
+    activeColFilterEntries.value.length === 0 &&
     vrsLen >= BULK_EDIT_MAX_ROWS
   ) {
     toast.warn(
@@ -1723,7 +1949,7 @@ async function fillSelectedWithValue() {
   const defaultValue = firstCell && !firstCell.isNull ? firstCell.text : ''
 
   const notes: string[] = []
-  if (quickFilter.value.trim()) notes.push('filtered view')
+  if (quickFilter.value.trim() || activeColFilterEntries.value.length > 0) notes.push('filtered view')
   if (props.result.hasMore) notes.push(`only ${vrs.length} loaded rows; more unfetched rows exist`)
   const message = `Set value for ${colLabel} across ${vrs.length} row(s)${notes.length ? ` (${notes.join('; ')})` : ''}:`
 
@@ -1957,6 +2183,7 @@ function closeAllMenus() {
   ctxMenu.open = false
   exportMenuOpen.value = false
   colDropOpen.value = false
+  colFilterPop.open = false
 }
 
 function onWindowMouseMove(e: MouseEvent) {
@@ -2376,6 +2603,26 @@ function onGridKeyDown(e: KeyboardEvent) {
       <div class="spacer"></div>
 
       <button
+        v-for="f in activeColFilterEntries"
+        :key="'cf-' + f.colOrigIdx"
+        type="button"
+        class="filter-chip mono"
+        :title="'Clear filter on ' + f.colName"
+        @click="clearSingleColFilter(f.colOrigIdx)"
+      >
+        {{ f.colName }} ({{ f.count }}) ×
+      </button>
+      <button
+        v-if="activeColFilterEntries.length > 1"
+        type="button"
+        class="filter-chip clear-all mono"
+        title="Clear all column filters"
+        @click="clearAllColFilters"
+      >
+        Clear Filters ×
+      </button>
+
+      <button
         v-if="sortSpecs.length > 0"
         type="button"
         class="sort-chip mono"
@@ -2391,7 +2638,7 @@ function onGridKeyDown(e: KeyboardEvent) {
       </button>
 
       <span class="tb-stat mono">
-        <template v-if="quickFilter.trim()">{{ filteredIndices.length }}/{{ result.rows.length }}</template>
+        <template v-if="quickFilter.trim() || activeColFilterEntries.length > 0">{{ filteredIndices.length }}/{{ result.rows.length }}</template>
         <template v-else>{{ result.rows.length }}</template>{{ result.hasMore ? '+' : '' }} rows<template v-if="newRows.length > 0"> (+{{ newRows.length }} new)</template> ({{ result.elapsedMs }} ms)
         <template v-if="filterColsOnly && colSearchQuery.trim()"> • {{ visibleColumns.length }}/{{ result.columns.length }} cols</template>
         <template v-if="selectionSummaryText"> • {{ selectionSummaryText }}</template>
@@ -2459,6 +2706,28 @@ function onGridKeyDown(e: KeyboardEvent) {
               @contextmenu.prevent.stop="openContextMenu($event, -1, vcIdx, 'col')"
             >
               <span class="th-text">{{ vcItem.col.name }}</span>
+              <button
+                type="button"
+                class="col-filter-btn"
+                :class="{ active: Boolean(colFilters[vcItem.origIdx]) }"
+                :title="
+                  colFilters[vcItem.origIdx]
+                    ? `Filtered (${colFilters[vcItem.origIdx].size} selected) — Click to edit filter`
+                    : 'Filter column values'
+                "
+                @mousedown.stop.prevent
+                @click.stop="openColFilterPopup(vcItem.origIdx, $event)"
+              >
+                <svg viewBox="0 0 12 12" width="9" height="9">
+                  <path
+                    d="M1.5 2h9L7 6.3v3.3l-2 .9V6.3z"
+                    :fill="colFilters[vcItem.origIdx] ? 'currentColor' : 'none'"
+                    stroke="currentColor"
+                    stroke-width="1.2"
+                    stroke-linejoin="round"
+                  />
+                </svg>
+              </button>
               <button
                 type="button"
                 class="col-sort-btn"
@@ -2740,6 +3009,47 @@ function onGridKeyDown(e: KeyboardEvent) {
 
       <div
         class="ctx-item"
+        :class="{ disabled: ctxMenu.targetVr < 0 || visibleColumns[ctxMenu.targetVc] === undefined }"
+        @click="ctxMenu.targetVr >= 0 && visibleColumns[ctxMenu.targetVc] && filterByCellValue(ctxMenu.targetVr, ctxMenu.targetVc, false); ctxMenu.open = false"
+      >
+        <span>Filter by This Value</span>
+      </div>
+      <div
+        class="ctx-item"
+        :class="{ disabled: ctxMenu.targetVr < 0 || visibleColumns[ctxMenu.targetVc] === undefined }"
+        @click="ctxMenu.targetVr >= 0 && visibleColumns[ctxMenu.targetVc] && filterByCellValue(ctxMenu.targetVr, ctxMenu.targetVc, true); ctxMenu.open = false"
+      >
+        <span>Exclude This Value</span>
+      </div>
+      <div
+        class="ctx-item"
+        :class="{ disabled: visibleColumns[ctxMenu.targetVc] === undefined }"
+        @click="
+          visibleColumns[ctxMenu.targetVc] &&
+            openColFilterPopup(visibleColumns[ctxMenu.targetVc].origIdx, { clientX: ctxMenu.x, clientY: ctxMenu.y })
+        "
+      >
+        <span>Filter Column...</span>
+      </div>
+      <div
+        v-if="visibleColumns[ctxMenu.targetVc] && colFilters[visibleColumns[ctxMenu.targetVc].origIdx]"
+        class="ctx-item"
+        @click="clearSingleColFilter(visibleColumns[ctxMenu.targetVc].origIdx); ctxMenu.open = false"
+      >
+        <span>Clear Column Filter</span>
+      </div>
+      <div
+        v-if="activeColFilterEntries.length > 0"
+        class="ctx-item"
+        @click="clearAllColFilters(); ctxMenu.open = false"
+      >
+        <span>Clear All Column Filters</span>
+      </div>
+
+      <div class="ctx-sep"></div>
+
+      <div
+        class="ctx-item"
         :class="{ disabled: visibleColumns[ctxMenu.targetVc] === undefined }"
         @click="visibleColumns[ctxMenu.targetVc] && setColumnSort(visibleColumns[ctxMenu.targetVc].origIdx, 'asc')"
       >
@@ -2798,6 +3108,65 @@ function onGridKeyDown(e: KeyboardEvent) {
           <div class="ctx-item" @click="ctxMenu.open = false; handleExport('csv')">CSV (.csv)</div>
           <div class="ctx-item" @click="ctxMenu.open = false; handleExport('sql')">SQL INSERT (.sql)</div>
         </div>
+      </div>
+    </div>
+
+    <!-- Excel-style Column AutoFilter Popup -->
+    <div
+      v-if="colFilterPop.open"
+      class="col-filter-pop"
+      :style="{ left: colFilterPop.x + 'px', top: colFilterPop.y + 'px' }"
+      @click.stop
+      @mousedown.stop
+      @keydown.esc.stop="colFilterPop.open = false"
+    >
+      <div class="cfp-hdr">
+        <span class="cfp-title mono">{{ result.columns[colFilterPop.colOrigIdx]?.name }}</span>
+        <button type="button" class="clr-x" title="Close" @click="colFilterPop.open = false">×</button>
+      </div>
+      <div class="cfp-search-wrap">
+        <input
+          v-model="colFilterPop.search"
+          class="cfp-search"
+          placeholder="Search values..."
+          autofocus
+        />
+      </div>
+      <div class="cfp-actions">
+        <button type="button" class="cfp-link" @click="selectAllFilterDraft">Select All</button>
+        <button type="button" class="cfp-link" @click="clearAllFilterDraft">Clear</button>
+        <span class="spacer"></span>
+        <span class="cfp-count mono">{{ colFilterDraft.size }}/{{ colFilterAllItems.length }}</span>
+      </div>
+      <div class="cfp-list">
+        <div v-if="colFilterVisibleState.items.length === 0" class="cfp-empty">No matching values</div>
+        <label
+          v-for="item in colFilterVisibleState.items"
+          :key="item.token"
+          class="cfp-item"
+        >
+          <input
+            type="checkbox"
+            :checked="colFilterDraft.has(item.token)"
+            @change="toggleFilterDraftToken(item.token)"
+          />
+          <span class="cfp-val mono" :class="{ 'cfp-null': item.isNull }" :title="item.label">{{ item.label }}</span>
+          <span class="cfp-num mono">({{ item.count }})</span>
+        </label>
+      </div>
+      <div v-if="result.hasMore" class="cfp-note">
+        Showing distinct values from {{ result.rows.length }} loaded rows — Fetch All for full set.
+      </div>
+      <div v-if="colFilterVisibleState.truncated" class="cfp-note">
+        Showing first {{ MAX_FILTER_DISTINCT_RENDER }} of {{ colFilterVisibleState.totalMatched }} values — narrow with search.
+      </div>
+      <div class="cfp-ftr">
+        <button type="button" class="cfp-btn" @click="clearSingleColFilter(colFilterPop.colOrigIdx)">
+          Clear Filter
+        </button>
+        <button type="button" class="cfp-btn primary" @click="applyColFilter">
+          Apply
+        </button>
       </div>
     </div>
 
@@ -3096,7 +3465,44 @@ function onGridKeyDown(e: KeyboardEvent) {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  padding-right: 22px;
+  padding-right: 38px;
+}
+.col-filter-btn {
+  position: absolute;
+  right: 22px;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 15px;
+  height: 15px;
+  padding: 0;
+  border-radius: 2px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-muted);
+  opacity: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+}
+.data-tbl thead th:hover .col-filter-btn {
+  opacity: 0.85;
+  border-color: var(--border-color);
+  background: var(--bg-surface);
+}
+.col-filter-btn.active {
+  opacity: 1;
+  color: var(--accent);
+  background: var(--bg-selected);
+  border-color: var(--accent);
+}
+.data-tbl thead th.col-selected .col-filter-btn {
+  color: var(--accent-text);
+}
+.data-tbl thead th.col-selected .col-filter-btn.active {
+  background: rgba(255, 255, 255, 0.22);
+  border-color: rgba(255, 255, 255, 0.55);
+  color: var(--accent-text);
 }
 .col-sort-btn {
   position: absolute;
@@ -3159,6 +3565,25 @@ function onGridKeyDown(e: KeyboardEvent) {
   white-space: nowrap;
 }
 .sort-chip:hover {
+  opacity: 0.88;
+}
+.filter-chip {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10.5px;
+  border-radius: 2px;
+  background: var(--bg-selected);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  cursor: pointer;
+  white-space: nowrap;
+}
+.filter-chip.clear-all {
+  background: var(--bg-surface);
+  color: var(--text-muted);
+  border-color: var(--border-color);
+}
+.filter-chip:hover {
   opacity: 0.88;
 }
 .col-resizer {
@@ -3405,5 +3830,159 @@ function onGridKeyDown(e: KeyboardEvent) {
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   font-size: 11px;
   font-weight: 600;
+}
+.col-filter-pop {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  width: 264px;
+  max-height: 360px;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-color);
+  border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+  color: var(--text-primary);
+  font-size: 11.5px;
+}
+.cfp-hdr {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 8px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border-color);
+  border-radius: 3px 3px 0 0;
+}
+.cfp-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.cfp-search-wrap {
+  padding: 6px 8px 4px;
+}
+.cfp-search {
+  width: 100%;
+  height: 24px;
+  padding: 0 6px;
+  font-size: 11.5px;
+  border: 1px solid var(--border-color);
+  border-radius: 3px;
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  outline: none;
+  box-sizing: border-box;
+}
+.cfp-search:focus {
+  border-color: var(--accent);
+}
+.cfp-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 8px 4px;
+  font-size: 11px;
+}
+.cfp-link {
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font-size: 11px;
+  cursor: pointer;
+}
+.cfp-link:hover {
+  text-decoration: underline;
+}
+.cfp-count {
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.cfp-list {
+  flex: 1;
+  max-height: 220px;
+  overflow-y: auto;
+  border-top: 1px solid var(--border-color);
+  border-bottom: 1px solid var(--border-color);
+  padding: 2px 0;
+}
+.cfp-empty {
+  padding: 12px 8px;
+  text-align: center;
+  color: var(--text-muted);
+  font-size: 11px;
+}
+.cfp-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 8px;
+  cursor: pointer;
+  user-select: none;
+}
+.cfp-item:hover {
+  background: var(--bg-selected);
+}
+.cfp-item input[type='checkbox'] {
+  flex-shrink: 0;
+  margin: 0;
+}
+.cfp-val {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 11px;
+}
+.cfp-null {
+  color: var(--text-muted);
+  font-style: italic;
+}
+.cfp-num {
+  flex-shrink: 0;
+  color: var(--text-muted);
+  font-size: 10.5px;
+}
+.cfp-note {
+  padding: 4px 8px;
+  font-size: 10.5px;
+  color: var(--env-qas-fg);
+  background: var(--env-qas-bg);
+  border-bottom: 1px solid var(--border-color);
+}
+.cfp-ftr {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  padding: 6px 8px;
+  background: var(--bg-chrome);
+  border-radius: 0 0 3px 3px;
+}
+.cfp-btn {
+  height: 23px;
+  padding: 0 10px;
+  font-size: 11px;
+  border-radius: 3px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.cfp-btn:hover {
+  background: var(--bg-subtle);
+}
+.cfp-btn.primary {
+  background: var(--accent);
+  color: var(--accent-text);
+  border-color: var(--accent);
+}
+.cfp-btn.primary:hover {
+  opacity: 0.92;
 }
 </style>

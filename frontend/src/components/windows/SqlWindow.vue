@@ -66,7 +66,10 @@ onMounted(() => {
   workspace.registerEditorActions(props.tabId, {
     formatSql: () => editorRef.value?.formatSql(),
     toggleComment: () => editorRef.value?.toggleLineComment(),
-    triggerSuggest: () => editorRef.value?.triggerSuggest()
+    triggerSuggest: () => editorRef.value?.triggerSuggest(),
+    pasteAsInList: (quoteStrings = true) => {
+      void editorRef.value?.pasteAsInList(quoteStrings)
+    }
   })
 })
 

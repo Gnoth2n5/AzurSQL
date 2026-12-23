@@ -371,6 +371,12 @@ async function openPluginsFolder() {
           <div class="m-item" @click="runAndClose(() => store.activeTabId && workspace.toggleCommentTabEditor(store.activeTabId))">
             <span>Toggle Line Comment</span><span class="m-key">{{ keyHint('toggleComment', 'Ctrl+/') }}</span>
           </div>
+          <div class="m-item" @click="runAndClose(() => store.activeTabId && workspace.pasteAsInTabEditor(store.activeTabId, true))">
+            <span>Paste as IN (...) List</span><span class="m-key">Ctrl+Shift+I</span>
+          </div>
+          <div class="m-item" @click="runAndClose(() => store.activeTabId && workspace.pasteAsInTabEditor(store.activeTabId, false))">
+            <span>Paste as IN (...) Numbers</span><span class="m-key"></span>
+          </div>
           <div class="m-sep"></div>
           <div class="m-item" @click="runAndClose(() => tools.openHistoryModal())">
             <span>Query History (FTS5) & Snippets</span><span class="m-key">{{ keyHint('recallHistory', 'Ctrl+E') }}</span>

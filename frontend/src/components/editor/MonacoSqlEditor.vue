@@ -3,8 +3,10 @@ import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { initMonaco, type monaco as MonacoType } from './monacoSetup'
 import { setCodeAssistantContext } from './codeAssistant'
 import { formatOracleSql } from './sqlFormatter'
+import { parseClipboardValues, formatValuesAsInSQL } from './sqlInHelper'
 import { PLSQL_KEYWORDS } from './plsqlLanguage'
 import { useConnectionStore } from '../../stores/connectionStore'
+import { useToastStore } from '../../stores/toastStore'
 
 export interface EditorMarker {
   line: number
@@ -37,6 +39,7 @@ const emit = defineEmits<{
 const KEYWORD_SET = new Set(PLSQL_KEYWORDS.map((k) => k.toUpperCase()))
 
 const connStore = useConnectionStore()
+const toast = useToastStore()
 const hostRef = ref<HTMLElement | null>(null)
 let monacoApi: typeof MonacoType | null = null
 let editor: MonacoType.editor.IStandaloneCodeEditor | null = null
@@ -123,6 +126,48 @@ function toggleLineComment() {
   editor.focus()
 }
 
+async function pasteAsInList(quoteStrings = true) {
+  if (!editor || !monacoApi || props.readOnly) return
+  let raw = ''
+  try {
+    raw = await navigator.clipboard.readText()
+  } catch (e) {
+    toast.error('Cannot read clipboard: ' + (e instanceof Error ? e.message : String(e)))
+    return
+  }
+  const { values, totalRaw } = parseClipboardValues(raw)
+  if (values.length === 0) {
+    toast.info('Clipboard does not contain any values to format as an IN list.')
+    return
+  }
+  const model = editor.getModel()
+  const sel = editor.getSelection()
+  if (!model || !sel) return
+
+  const fullText = model.getValue()
+  const startOffset = model.getOffsetAt(sel.getStartPosition())
+  const endOffset = model.getOffsetAt(sel.getEndPosition())
+  const before = fullText.slice(Math.max(0, startOffset - 240), startOffset)
+  const after = fullText.slice(endOffset, Math.min(fullText.length, endOffset + 32))
+  const res = formatValuesAsInSQL(values, totalRaw, before, after, { quoteStrings })
+
+  const fromPos = model.getPositionAt(Math.max(0, startOffset - res.replaceBackChars))
+  const toPos = model.getPositionAt(Math.min(fullText.length, endOffset + res.replaceForwardChars))
+  editor.executeEdits('azursql-paste-in', [
+    {
+      range: new monacoApi.Range(fromPos.lineNumber, fromPos.column, toPos.lineNumber, toPos.column),
+      text: res.text,
+      forceMoveMarkers: true
+    }
+  ])
+  editor.focus()
+
+  const dupCount = res.totalRaw - res.uniqueCount
+  const dupNote = dupCount > 0 ? ` (${dupCount} duplicate${dupCount > 1 ? 's' : ''} removed)` : ''
+  const chunkNote = res.chunkCount > 1 ? ` • split into ${res.chunkCount} chunks (<=1000)` : ''
+  toast.success(`Pasted ${res.uniqueCount} value${res.uniqueCount > 1 ? 's' : ''} as IN list${dupNote}${chunkNote}`)
+}
+
 defineExpose({
   getSelectedText,
   getEditorSnapshot,
@@ -131,6 +176,7 @@ defineExpose({
   triggerSuggest,
   formatSql,
   toggleLineComment,
+  pasteAsInList,
   focus: () => editor?.focus()
 })
 
@@ -189,6 +235,28 @@ onMounted(() => {
     lineNumbersMinChars: 4,
     ...buildEditorOptions()
   })
+
+  if (!props.readOnly) {
+    editor.addAction({
+      id: 'azursql.pasteAsInStrings',
+      label: 'Paste as IN (...) List',
+      keybindings: [monacoApi.KeyMod.CtrlCmd | monacoApi.KeyMod.Shift | monacoApi.KeyCode.KeyI],
+      contextMenuGroupId: '9_cutcopypaste',
+      contextMenuOrder: 3.5,
+      run: () => {
+        void pasteAsInList(true)
+      }
+    })
+    editor.addAction({
+      id: 'azursql.pasteAsInNumbers',
+      label: 'Paste as IN (...) Numbers',
+      contextMenuGroupId: '9_cutcopypaste',
+      contextMenuOrder: 3.6,
+      run: () => {
+        void pasteAsInList(false)
+      }
+    })
+  }
 
   // AutoReplace shorthand expansion on Space key
   editor.onKeyDown((ev) => {
