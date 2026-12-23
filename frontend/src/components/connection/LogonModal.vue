@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { reactive, ref, watch, computed } from 'vue'
-import { azurApi, type ConnectionProfile } from '../../api/azursql'
+import { reactive, ref, watch, computed, nextTick } from 'vue'
+import { azurApi, type ConnectionProfile, type TNSEntry } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useToastStore } from '../../stores/toastStore'
 import appIcon from '../../assets/app-icon.png'
@@ -36,6 +36,13 @@ const connecting = ref(false)
 const statusMsg = ref('')
 const statusOk = ref<boolean | null>(null)
 
+// Searchable TNS Alias Combobox state
+const tnsOpen = ref(false)
+const tnsSearch = ref('')
+const tnsActiveIdx = ref(0)
+const tnsListRef = ref<HTMLElement | null>(null)
+const tnsInputRef = ref<HTMLInputElement | null>(null)
+
 watch(
   () => [store.logonOpen, store.editingProfile] as const,
   ([open, prof]) => {
@@ -43,6 +50,9 @@ watch(
     statusMsg.value = ''
     statusOk.value = null
     passwordInput.value = ''
+    tnsOpen.value = false
+    tnsSearch.value = ''
+    tnsActiveIdx.value = 0
     if (prof) {
       Object.assign(form, prof)
       origTnsAlias.value = prof.tnsAlias || ''
@@ -53,6 +63,113 @@ watch(
   },
   { immediate: true }
 )
+
+const filteredTnsEntries = computed<TNSEntry[]>(() => {
+  const q = tnsSearch.value.trim().toLowerCase()
+  if (!q) return store.tnsEntries
+  const tokens = q.split(/\s+/).filter(Boolean)
+  const ranked: Array<{ entry: TNSEntry; rank: number }> = []
+  for (const entry of store.tnsEntries) {
+    const aliasLo = entry.alias.toLowerCase()
+    const hay = `${aliasLo} ${(entry.host || '').toLowerCase()} ${(entry.serviceName || '').toLowerCase()} ${(entry.sid || '').toLowerCase()}`
+    if (!tokens.every((tok) => hay.includes(tok))) continue
+    let rank = 3
+    if (aliasLo === q) rank = 0
+    else if (aliasLo.startsWith(q)) rank = 1
+    else if (aliasLo.includes(q)) rank = 2
+    ranked.push({ entry, rank })
+  }
+  ranked.sort((a, b) => a.rank - b.rank)
+  return ranked.map((r) => r.entry)
+})
+
+watch(filteredTnsEntries, () => {
+  tnsActiveIdx.value = 0
+})
+
+function scrollActiveTnsIntoView() {
+  nextTick(() => {
+    const el = tnsListRef.value?.querySelector(`[data-tns-idx="${tnsActiveIdx.value}"]`) as HTMLElement | null
+    el?.scrollIntoView({ block: 'nearest' })
+  })
+}
+
+function openTnsDropdown() {
+  tnsOpen.value = true
+  tnsSearch.value = ''
+  const idx = store.tnsEntries.findIndex((e) => e.alias.toLowerCase() === form.tnsAlias.toLowerCase())
+  tnsActiveIdx.value = idx >= 0 ? idx : 0
+  scrollActiveTnsIntoView()
+}
+
+function onTnsInput(val: string) {
+  tnsSearch.value = val
+  tnsOpen.value = true
+  tnsActiveIdx.value = 0
+}
+
+function selectTnsEntry(entry: TNSEntry) {
+  form.tnsAlias = entry.alias
+  tnsSearch.value = ''
+  tnsOpen.value = false
+}
+
+function closeTnsDropdown() {
+  const q = tnsSearch.value.trim().toLowerCase()
+  if (q) {
+    const exact = store.tnsEntries.find((e) => e.alias.toLowerCase() === q)
+    if (exact) form.tnsAlias = exact.alias
+  }
+  tnsOpen.value = false
+  tnsSearch.value = ''
+}
+
+function toggleTnsDropdown() {
+  if (tnsOpen.value) {
+    tnsOpen.value = false
+    tnsSearch.value = ''
+  } else {
+    tnsInputRef.value?.focus()
+    openTnsDropdown()
+  }
+}
+
+function onTnsKeyDown(e: KeyboardEvent) {
+  const list = filteredTnsEntries.value
+  if (e.key === 'ArrowDown') {
+    e.preventDefault()
+    if (!tnsOpen.value) {
+      openTnsDropdown()
+      return
+    }
+    if (list.length > 0) {
+      tnsActiveIdx.value = (tnsActiveIdx.value + 1) % list.length
+      scrollActiveTnsIntoView()
+    }
+  } else if (e.key === 'ArrowUp') {
+    e.preventDefault()
+    if (!tnsOpen.value) {
+      openTnsDropdown()
+      return
+    }
+    if (list.length > 0) {
+      tnsActiveIdx.value = (tnsActiveIdx.value - 1 + list.length) % list.length
+      scrollActiveTnsIntoView()
+    }
+  } else if (e.key === 'Enter') {
+    if (tnsOpen.value && list[tnsActiveIdx.value]) {
+      e.preventDefault()
+      selectTnsEntry(list[tnsActiveIdx.value])
+    }
+  } else if (e.key === 'Escape') {
+    if (tnsOpen.value) {
+      e.preventDefault()
+      e.stopPropagation()
+      tnsOpen.value = false
+      tnsSearch.value = ''
+    }
+  }
+}
 
 const selectedTnsMeta = computed(() =>
   store.tnsEntries.find((e) => e.alias.toLowerCase() === form.tnsAlias.toLowerCase())
@@ -213,20 +330,75 @@ async function handleConnect() {
         <template v-if="form.connType === 'tns'">
           <div class="form-row">
             <div class="tns-hdr-row">
-              <label>Database (TNS Alias — {{ store.tnsEntries.length }} found)</label>
+              <label>
+                Database (TNS Alias — {{ tnsOpen && tnsSearch.trim() ? filteredTnsEntries.length + '/' + store.tnsEntries.length : store.tnsEntries.length + ' found' }})
+              </label>
               <div class="tns-btns">
                 <button type="button" class="mini-tns-btn" title="Auto-detect tnsnames.ora from Oracle/PATH" @click="handleAutoDetectTNS">Auto-Detect</button>
                 <button type="button" class="mini-tns-btn" title="Select tnsnames.ora file..." @click="handleBrowseTNS">Browse...</button>
               </div>
             </div>
-            <select v-model="form.tnsAlias">
-              <option value="" disabled>
-                {{ store.tnsEntries.length ? 'Select TNS alias...' : 'No tnsnames.ora detected — click Browse...' }}
-              </option>
-              <option v-for="e in store.tnsEntries" :key="e.alias" :value="e.alias">
-                {{ e.alias }} ({{ e.host }}:{{ e.port }} / {{ e.serviceName || e.sid }})
-              </option>
-            </select>
+            <div class="tns-combo">
+              <div class="tns-input-wrap">
+                <input
+                  ref="tnsInputRef"
+                  type="text"
+                  class="tns-input mono"
+                  autocomplete="off"
+                  spellcheck="false"
+                  :value="tnsOpen ? tnsSearch : form.tnsAlias"
+                  :placeholder="
+                    tnsOpen
+                      ? (form.tnsAlias ? 'Current: ' + form.tnsAlias + ' — type to filter...' : 'Search TNS alias, host, or service...')
+                      : (store.tnsEntries.length ? 'Select or search TNS alias...' : 'No tnsnames.ora detected — click Browse...')
+                  "
+                  @focus="openTnsDropdown()"
+                  @click="!tnsOpen && openTnsDropdown()"
+                  @input="onTnsInput(($event.target as HTMLInputElement).value)"
+                  @keydown="onTnsKeyDown"
+                  @blur="closeTnsDropdown()"
+                />
+                <button
+                  v-if="tnsOpen && tnsSearch"
+                  type="button"
+                  class="tns-clear-btn"
+                  title="Clear search"
+                  @mousedown.prevent="tnsSearch = ''; tnsInputRef?.focus()"
+                >
+                  ×
+                </button>
+                <button
+                  type="button"
+                  class="tns-chev-btn"
+                  title="Toggle TNS list"
+                  @mousedown.prevent="toggleTnsDropdown()"
+                >
+                  ▾
+                </button>
+              </div>
+              <div v-if="tnsOpen" ref="tnsListRef" class="tns-dropdown" role="listbox">
+                <div
+                  v-for="(e, idx) in filteredTnsEntries"
+                  :key="e.alias"
+                  :data-tns-idx="idx"
+                  role="option"
+                  :aria-selected="e.alias.toLowerCase() === form.tnsAlias.toLowerCase()"
+                  class="tns-opt"
+                  :class="{
+                    active: idx === tnsActiveIdx,
+                    selected: e.alias.toLowerCase() === form.tnsAlias.toLowerCase()
+                  }"
+                  @mousedown.prevent="selectTnsEntry(e)"
+                  @mouseenter="tnsActiveIdx = idx"
+                >
+                  <span class="tns-opt-alias mono">{{ e.alias }}</span>
+                  <span class="tns-opt-meta mono">{{ e.host }}:{{ e.port }} / {{ e.serviceName || e.sid }}</span>
+                </div>
+                <div v-if="filteredTnsEntries.length === 0" class="tns-opt-empty">
+                  No matching TNS alias
+                </div>
+              </div>
+            </div>
           </div>
           <div v-if="selectedTnsMeta" class="tns-preview mono">
             {{ selectedTnsMeta.host }}:{{ selectedTnsMeta.port }} — {{ selectedTnsMeta.serviceName ? 'SERVICE=' + selectedTnsMeta.serviceName : 'SID=' + selectedTnsMeta.sid }}
@@ -418,6 +590,90 @@ async function handleConnect() {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+.tns-combo {
+  position: relative;
+}
+.tns-input-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+.tns-input {
+  width: 100%;
+  padding-right: 40px;
+}
+.tns-clear-btn,
+.tns-chev-btn {
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  height: 18px;
+  min-width: 18px;
+  padding: 0 3px;
+  cursor: pointer;
+}
+.tns-clear-btn {
+  right: 20px;
+  font-size: 13px;
+}
+.tns-chev-btn {
+  right: 2px;
+  font-size: 11px;
+}
+.tns-clear-btn:hover,
+.tns-chev-btn:hover {
+  color: var(--text-primary);
+}
+.tns-dropdown {
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: calc(100% + 2px);
+  max-height: 220px;
+  overflow-y: auto;
+  background: var(--bg-surface);
+  border: 1px solid var(--accent);
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.25);
+  z-index: 30;
+}
+.tns-opt {
+  display: flex;
+  flex-direction: column;
+  padding: 4px 8px;
+  cursor: pointer;
+  border-bottom: 1px solid var(--bg-subtle);
+}
+.tns-opt:last-child {
+  border-bottom: none;
+}
+.tns-opt.active {
+  background: var(--bg-selected);
+}
+.tns-opt.selected .tns-opt-alias {
+  color: var(--accent);
+}
+.tns-opt-alias {
+  font-size: 11.5px;
+  font-weight: 600;
+  color: var(--text-primary);
+  line-height: 1.3;
+}
+.tns-opt-meta {
+  font-size: 10px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.tns-opt-empty {
+  padding: 8px 10px;
+  font-size: 11px;
+  color: var(--text-muted);
+  text-align: center;
 }
 .spacer {
   flex: 1;

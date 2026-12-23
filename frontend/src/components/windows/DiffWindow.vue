@@ -30,6 +30,12 @@ function swapSides() {
   st.value.left = { ...st.value.right }
   st.value.right = tmp
 }
+
+function clearBoth() {
+  st.value.left.text = ''
+  st.value.right.text = ''
+  st.value.statusMsg = ''
+}
 </script>
 
 <template>
@@ -68,7 +74,7 @@ function swapSides() {
           <button :disabled="st.loading" @click="prog.loadDiffSide(tabId, 'left')">Open File...</button>
         </template>
 
-        <span v-else class="muted mono">{{ st.left.label }}</span>
+        <span v-else class="muted mono">{{ st.left.label || 'Paste or type directly below' }}</span>
       </div>
 
       <div class="side-box">
@@ -103,12 +109,13 @@ function swapSides() {
           <button :disabled="st.loading" @click="prog.loadDiffSide(tabId, 'right')">Open File...</button>
         </template>
 
-        <span v-else class="muted mono">{{ st.right.label }}</span>
+        <span v-else class="muted mono">{{ st.right.label || 'Paste or type directly below' }}</span>
       </div>
 
       <div class="diff-toolbar">
         <button class="primary" :disabled="st.loading" @click="compareBoth">Compare</button>
         <button @click="swapSides">⇄ Swap</button>
+        <button @click="clearBoth">Clear</button>
         <label class="chk">
           <input v-model="st.ignoreWhitespace" type="checkbox" /> Ignore Whitespace
         </label>
@@ -130,10 +137,14 @@ function swapSides() {
         ref="viewerRef"
         :original-text="st.left.text"
         :modified-text="st.right.text"
+        :original-editable="st.left.mode === 'tab'"
+        :modified-editable="st.right.mode === 'tab'"
         :theme="connStore.settings.theme"
         :ignore-whitespace="st.ignoreWhitespace"
         :ignore-case="st.ignoreCase"
         :side-by-side="st.sideBySide"
+        @update:original-text="(v) => { st.left.text = v }"
+        @update:modified-text="(v) => { st.right.text = v }"
       />
     </div>
   </div>
