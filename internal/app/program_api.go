@@ -115,31 +115,6 @@ func (a *ProgramAPI) defaultSqlDirectory() string {
 	return ""
 }
 
-func (a *ProgramAPI) OpenProgramFile() (services.ProgramSource, error) {
-	if a.ctx == nil {
-		return services.ProgramSource{}, fmt.Errorf("wails context unavailable")
-	}
-	path, err := runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
-		Title:            "Open PL/SQL Program File",
-		DefaultDirectory: a.defaultSqlDirectory(),
-		Filters: []runtime.FileFilter{
-			{DisplayName: "PL/SQL Program Files (*.pck, *.spc, *.bdy, *.prc, *.fnc, *.trg, *.vw, *.sql)", Pattern: "*.pck;*.spc;*.bdy;*.prc;*.fnc;*.trg;*.vw;*.sql"},
-			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
-		},
-	})
-	if err != nil {
-		return services.ProgramSource{}, err
-	}
-	if strings.TrimSpace(path) == "" {
-		return services.ProgramSource{}, nil
-	}
-	raw, err := os.ReadFile(path)
-	if err != nil {
-		return services.ProgramSource{}, err
-	}
-	return services.ParseProgramFile(path, string(raw)), nil
-}
-
 func (a *ProgramAPI) saveDialogDir(existingPath string) string {
 	p := strings.TrimSpace(existingPath)
 	if p != "" {

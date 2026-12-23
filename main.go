@@ -166,7 +166,7 @@ func main() {
 		testSvc.CancelTab(tabID)
 		searchSvc.CancelTab(tabID)
 	})
-	queryAPI := app.NewQueryAPI(querySvc, repo)
+	queryAPI := app.NewQueryAPI(querySvc, repo, paths.DataDir)
 	browserAPI := app.NewBrowserAPI(browserSvc, browserRepo)
 	programAPI := app.NewProgramAPI(paths, repo, drv, programSvc, metadataSvc)
 	testAPI := app.NewTestAPI(testSvc, planSvc)

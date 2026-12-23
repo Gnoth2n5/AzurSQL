@@ -1710,13 +1710,6 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
 }
 .sc-filter { width: 170px; height: 24px; padding: 2px 8px; }
 .sc-table-wrap { max-height: 250px; overflow: auto; }
-.map-table-wrap {
-  max-height: 210px;
-  overflow: auto;
-  border: 1px solid var(--border-color);
-  border-radius: 5px;
-  background: var(--bg-surface);
-}
 .sc-table { width: 100%; border-collapse: collapse; font-size: 11px; }
 .sc-table th {
   position: sticky;
@@ -1920,20 +1913,11 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
 }
 .rd-field { display: flex; flex-direction: column; gap: 4px; font-size: 11px; }
 .rd-field input, .rd-field select { height: 26px; padding: 2px 7px; }
-.rd-inline-file { display: flex; gap: 6px; }
 .rd-row { display: flex; align-items: flex-end; gap: 8px; }
 .flex-1 { flex: 1; min-width: 0; }
-.rd-row-actions {
-  display: flex;
-  gap: 6px;
-  padding-bottom: 8px;
-  border-bottom: 1px solid var(--border-color);
-}
 .rd-divider { border-top: 1px solid var(--border-color); margin: 4px 0; }
 .chip-row { display: flex; flex-wrap: wrap; gap: 4px; }
 .chip { padding: 1px 6px; font-size: 10px; color: var(--accent); }
-.map-input { width: 100%; height: 22px; padding: 1px 5px; font-size: 11px; }
-.map-select { width: 100%; height: 22px; padding: 0 3px; font-size: 11px; }
 .param-editor-list { display: flex; flex-direction: column; gap: 5px; }
 .pe-row { display: grid; grid-template-columns: 105px 1fr 90px 26px; gap: 4px; }
 .stmt-top-bar {

@@ -26,7 +26,6 @@ export interface AppSettings {
   autoSelectDefault: boolean
   commitOnPost: boolean
   confirmCommitMode: 'prd' | 'qas_prd' | 'always' | 'never'
-  warnPrdUnsafeDml: boolean
   unsafeDmlGuardMode: 'all' | 'qas_prd' | 'prd' | 'never'
   defaultPageSize: number
   gridShowNullLabel: boolean
@@ -128,7 +127,7 @@ export interface ConnectionProfile {
   lastUsedAt: string
 }
 
-export interface TestResult {
+interface TestResult {
   ok: boolean
   sid: string
   latencyMs: number
@@ -160,42 +159,6 @@ export interface MemoryUsage {
   webViewProcesses: number
 }
 
-interface ConnectionAPIBindings {
-  GetAppInfo(): Promise<AppInfo>
-  GetMemoryUsage(): Promise<MemoryUsage>
-  GetSettings(): Promise<AppSettings>
-  SaveSettings(s: AppSettings): Promise<AppSettings>
-  ResetSettings(): Promise<AppSettings>
-  ChooseDirectory(title: string): Promise<string>
-  DiscoverTNS(customPath: string): Promise<TNSDiscovery>
-  ListTNSEntries(filePath: string): Promise<TNSEntry[]>
-  ChooseTNSFile(): Promise<TNSDiscovery>
-  AutoDetectTNS(): Promise<TNSDiscovery>
-  ListFolders(): Promise<Folder[]>
-  SaveFolder(f: Folder): Promise<Folder>
-  DeleteFolder(id: number): Promise<void>
-  ReorderFolders(orderedIds: number[]): Promise<void>
-  ListConnections(): Promise<ConnectionProfile[]>
-  SaveConnection(p: ConnectionProfile): Promise<ConnectionProfile>
-  DeleteConnection(id: number): Promise<void>
-  ReorderConnections(folderId: number | null, orderedIds: number[]): Promise<void>
-  TestConnection(p: ConnectionProfile, passwordOverride: string): Promise<TestResult>
-  ConnectTab(tabId: string, p: ConnectionProfile, passwordOverride: string): Promise<TabSessionInfo>
-  SwitchTabConnection(tabId: string, profileId: number, passwordOverride: string): Promise<TabSessionInfo>
-  DisconnectTab(tabId: string): Promise<void>
-  ReconnectTab(tabId: string): Promise<TabSessionInfo>
-  CommitTab(tabId: string): Promise<TabSessionInfo>
-  RollbackTab(tabId: string): Promise<TabSessionInfo>
-  ListTabSessions(): Promise<TabSessionInfo[]>
-  SetDirtyEditorCount(n: number): Promise<void>
-  AddRecentFile(path: string): Promise<string[]>
-  ClearRecentFiles(): Promise<string[]>
-  LogClientEvent(level: string, source: string, message: string, detail: string): Promise<void>
-  GetLogFilePath(): Promise<string>
-  OpenLogFile(): Promise<void>
-  OpenLogFolder(): Promise<void>
-}
-
 export interface ColumnMeta {
   name: string
   databaseType: string
@@ -215,7 +178,7 @@ export interface CellValue {
   rawBase64?: string
 }
 
-export interface EditableTarget {
+interface EditableTarget {
   owner: string
   tableName: string
   alias: string
@@ -223,7 +186,7 @@ export interface EditableTarget {
   isForUpdate: boolean
 }
 
-export interface ExecuteRequest {
+interface ExecuteRequest {
   tabId: string
   sql: string
   selectedText: string
@@ -252,14 +215,14 @@ export interface QueryResultSet {
   sourceTable?: string
 }
 
-export interface ExecuteBatchResponse {
+interface ExecuteBatchResponse {
   results: QueryResultSet[]
   dbmsOutput?: string[]
   totalElapsedMs: number
   dirtyTx: boolean
 }
 
-export interface FetchPageResponse {
+interface FetchPageResponse {
   resultId: string
   rows: CellValue[][]
   hasMore: boolean
@@ -278,7 +241,7 @@ export interface RowInsert {
   nulls: Record<string, boolean>
 }
 
-export interface InlineEditRequest {
+interface InlineEditRequest {
   owner: string
   tableName: string
   columnTypes?: Record<string, string>
@@ -287,7 +250,7 @@ export interface InlineEditRequest {
   deletes: string[]
 }
 
-export interface InlineEditResult {
+interface InlineEditResult {
   updated: number
   inserted: number
   deleted: number
@@ -297,7 +260,7 @@ export interface InlineEditResult {
   message: string
 }
 
-export interface ExportRequest {
+interface ExportRequest {
   filePath: string
   format: 'xlsx' | 'csv' | 'sql'
   tableName: string
@@ -307,7 +270,7 @@ export interface ExportRequest {
   rows: CellValue[][]
 }
 
-export interface ExportSummary {
+interface ExportSummary {
   filePath: string
   format: string
   rowCount: number
@@ -372,7 +335,7 @@ export interface CompileError {
   attribute: 'ERROR' | 'WARNING'
 }
 
-export interface ProgramSource {
+interface ProgramSource {
   owner: string
   objectName: string
   objectType: string
@@ -385,7 +348,7 @@ export interface ProgramSource {
   errors: CompileError[]
 }
 
-export interface CompileRequest {
+interface CompileRequest {
   owner: string
   objectName: string
   objectType: string
@@ -394,7 +357,7 @@ export interface CompileRequest {
   bodySource: string
 }
 
-export interface CompileResult {
+interface CompileResult {
   ok: boolean
   owner: string
   objectName: string
@@ -422,13 +385,13 @@ export interface InvalidCompileOutcome {
   message: string
 }
 
-export interface LocalTextFile {
+interface LocalTextFile {
   filePath: string
   name: string
   content: string
 }
 
-export interface SchemaObjectHint {
+interface SchemaObjectHint {
   owner: string
   name: string
   type: string
@@ -466,13 +429,13 @@ export interface BindVariable {
   isNull: boolean
 }
 
-export interface GeneratedTestScript {
+interface GeneratedTestScript {
   script: string
   binds: BindVariable[]
   scriptKey: string
 }
 
-export interface TestExecuteRequest {
+interface TestExecuteRequest {
   tabId: string
   script: string
   scriptKey: string
@@ -481,7 +444,7 @@ export interface TestExecuteRequest {
   maxCursorRows: number
 }
 
-export interface TestExecuteResponse {
+interface TestExecuteResponse {
   binds: BindVariable[]
   cursors: Record<string, QueryResultSet>
   dbmsOutput: string[]
@@ -491,7 +454,7 @@ export interface TestExecuteResponse {
   error: string
 }
 
-export interface BindValueRecord {
+interface BindValueRecord {
   scriptKey: string
   varName: string
   varType: string
@@ -541,7 +504,7 @@ export interface PlanSnapshotRecord {
   createdAt: string
 }
 
-export interface QuickSearchRequest {
+interface QuickSearchRequest {
   tabId: string
   owner: string
   searchValue: string
@@ -609,7 +572,7 @@ export interface OracleSessionRow {
   logonTime: string
 }
 
-export interface OracleLockRow {
+interface OracleLockRow {
   sid: number
   serial: number
   username: string
@@ -675,101 +638,6 @@ export interface WorkspaceRecord {
   updatedAt: string
 }
 
-interface QueryAPIBindings {
-  ExecuteSQL(req: ExecuteRequest): Promise<ExecuteBatchResponse>
-  FetchNextPage(resultId: string, pageSize: number): Promise<FetchPageResponse>
-  FetchAll(resultId: string, maxRows: number): Promise<FetchPageResponse>
-  CancelTab(tabId: string): Promise<void>
-  CloseTabCursors(tabId: string): Promise<void>
-  ApplyInlineEdits(tabId: string, req: InlineEditRequest): Promise<InlineEditResult>
-  ChooseExportPath(defaultName: string, format: string): Promise<string>
-  ExportResult(req: ExportRequest): Promise<ExportSummary>
-}
-
-interface BrowserAPIBindings {
-  ListOwners(tabId: string): Promise<string[]>
-  ListObjects(tabId: string, ownerScope: string, objectType: string, nameFilter: string): Promise<ObjectItem[]>
-  ListTableColumns(tabId: string, owner: string, tableName: string): Promise<ColumnDetail[]>
-  ListTableIndexes(tabId: string, owner: string, tableName: string): Promise<IndexDetail[]>
-  ListTableConstraints(tabId: string, owner: string, tableName: string): Promise<ConstraintDetail[]>
-  ListTableTriggers(tabId: string, owner: string, tableName: string): Promise<ObjectItem[]>
-  ListReferences(tabId: string, owner: string, objectName: string): Promise<ObjectItem[]>
-  GetObjectDDL(tabId: string, owner: string, objectType: string, objectName: string): Promise<string>
-  RecompileObject(tabId: string, owner: string, objectType: string, objectName: string): Promise<string>
-  DropObject(tabId: string, owner: string, objectType: string, objectName: string): Promise<void>
-  ResolveObject(tabId: string, owner: string, name: string): Promise<ObjectItem>
-  GetTableComment(tabId: string, owner: string, tableName: string): Promise<string>
-  ExecuteDDLStatements(tabId: string, statements: string[]): Promise<string[]>
-  ListFavorites(profileId: number): Promise<BrowserFavorite[]>
-  AddFavorite(fav: BrowserFavorite): Promise<BrowserFavorite>
-  RemoveFavorite(profileId: number, owner: string, objectType: string, objectName: string): Promise<void>
-  ListFilters(): Promise<BrowserFilter[]>
-  SaveFilter(f: BrowserFilter): Promise<BrowserFilter>
-  DeleteFilter(id: number): Promise<void>
-}
-
-interface ProgramAPIBindings {
-  LoadProgramSource(tabId: string, owner: string, objectType: string, objectName: string): Promise<ProgramSource>
-  CompileProgram(tabId: string, req: CompileRequest): Promise<CompileResult>
-  ListInvalidObjects(tabId: string, ownerScope: string): Promise<InvalidObject[]>
-  CompileInvalidObjects(tabId: string, items: InvalidObject[]): Promise<InvalidCompileOutcome[]>
-  CancelInvalidCompile(tabId: string): Promise<void>
-  OpenProgramFile(): Promise<ProgramSource>
-  OpenTextFile(): Promise<LocalTextFile>
-  OpenFile(): Promise<OpenedFileResult>
-  OpenFileByPath(filePath: string): Promise<OpenedFileResult>
-  SaveProgramFile(src: ProgramSource, saveAs: boolean): Promise<string>
-  SaveTextFile(filePath: string, defaultName: string, content: string, saveAs: boolean): Promise<string>
-  LoadObjectSourceFromProfile(
-    profileId: number,
-    passwordOverride: string,
-    owner: string,
-    objectType: string,
-    objectName: string,
-    section: string
-  ): Promise<string>
-  RefreshSchemaMetadata(tabId: string, profileKey: string): Promise<SchemaCatalogSummary>
-  GetSchemaObjects(tabId: string, profileKey: string, prefix: string, limit: number): Promise<SchemaObjectHint[]>
-  GetTableColumns(tabId: string, profileKey: string, owner: string, tableName: string): Promise<ColumnHint[]>
-  InvalidateColumnCache(profileKey: string, owner: string, tableName: string): Promise<void>
-  GetPackageMembers(tabId: string, profileKey: string, owner: string, pkgName: string): Promise<PackageMemberHint[]>
-}
-
-interface TestAPIBindings {
-  ExtractBinds(script: string): Promise<string[]>
-  GenerateTestScript(tabId: string, owner: string, packageName: string, objectName: string, overload: string): Promise<GeneratedTestScript>
-  ExecuteTest(req: TestExecuteRequest): Promise<TestExecuteResponse>
-  CancelTestTab(tabId: string): Promise<void>
-  LoadBindValues(scriptKey: string): Promise<BindValueRecord[]>
-  ExplainPlan(tabId: string, sqlText: string): Promise<ExplainPlanResult>
-  SavePlanSnapshot(name: string, sqlText: string, plan: ExplainPlanResult): Promise<PlanSnapshotRecord>
-  ListPlanSnapshots(): Promise<PlanSnapshotRecord[]>
-  DeletePlanSnapshot(id: number): Promise<void>
-}
-
-interface ToolsAPIBindings {
-  StartQuickSearch(req: QuickSearchRequest): Promise<QuickSearchSummary>
-  CancelQuickSearch(searchId: string): Promise<void>
-  ListSearchPresets(): Promise<SearchPreset[]>
-  SaveSearchPreset(p: SearchPreset): Promise<SearchPreset>
-  DeleteSearchPreset(id: number): Promise<void>
-  ListOracleSessions(tabId: string, userFilter: string, machineFilter: string, statusFilter: string): Promise<MonitorSessionsResponse>
-  ListOracleLocks(tabId: string): Promise<MonitorLocksResponse>
-  KillOracleSession(tabId: string, sid: number, serial: number, immediate: boolean): Promise<void>
-  SaveRecoverySnapshot(tabs: RecoveryTab[]): Promise<void>
-  LoadRecoverySnapshot(): Promise<RecoveryTab[]>
-  ClearRecoverySnapshot(): Promise<void>
-  SearchQueryHistory(query: string, limit: number): Promise<QueryHistoryEntry[]>
-  DeleteHistoryEntry(id: number): Promise<void>
-  ClearQueryHistory(): Promise<void>
-  ListSnippets(): Promise<SqlSnippet[]>
-  SaveSnippet(s: SqlSnippet): Promise<SqlSnippet>
-  DeleteSnippet(id: number): Promise<void>
-  ListWorkspaces(): Promise<WorkspaceRecord[]>
-  SaveWorkspace(w: WorkspaceRecord): Promise<WorkspaceRecord>
-  DeleteWorkspace(id: number): Promise<void>
-}
-
 export interface PluginManifest {
   id: string
   name: string
@@ -783,12 +651,12 @@ export interface PluginManifest {
   permissions?: string[]
 }
 
-export interface PluginLaunchInfo {
+interface PluginLaunchInfo {
   manifest: PluginManifest
   url: string
 }
 
-export interface PluginExtensionInfo {
+interface PluginExtensionInfo {
   id: string
   name: string
   version: string
@@ -813,7 +681,7 @@ export interface ImportColumnMap {
   isKey?: boolean
 }
 
-export interface ImportPreviewRequest {
+interface ImportPreviewRequest {
   filePath: string
   sheetName?: string
   delimiter?: string
@@ -833,7 +701,7 @@ export interface ImportPreviewResult {
   suggestedColumns: ImportColumnMap[]
 }
 
-export interface ImportBuildRequest {
+interface ImportBuildRequest {
   filePath: string
   sheetName?: string
   delimiter?: string
@@ -850,7 +718,7 @@ export interface ImportBuildRequest {
   columns: ImportColumnMap[]
 }
 
-export interface ImportBuildResult {
+interface ImportBuildResult {
   targetMode: string
   totalRows: number
   batches?: string[]
@@ -858,7 +726,7 @@ export interface ImportBuildResult {
   extractedCount?: number
 }
 
-export interface PipelineParam {
+interface PipelineParam {
   key: string
   label: string
   kind: PipelineParamKind
@@ -912,37 +780,14 @@ export interface PipelineDefinition {
   updatedAt?: string
 }
 
-export interface PipelineListResult {
+interface PipelineListResult {
   pipelines: PipelineDefinition[]
   warnings?: string[]
 }
 
-export interface PipelineUnsafeCheck {
+interface PipelineUnsafeCheck {
   unsafe: boolean
   reason?: string
-}
-
-interface PipelineAPIBindings {
-  ListPipelines(): Promise<PipelineListResult>
-  SavePipeline(def: PipelineDefinition): Promise<PipelineDefinition>
-  DeletePipeline(id: string): Promise<void>
-  RenderPipelineSQL(sqlText: string, params: PipelineParam[], values: Record<string, string>): Promise<string>
-  ValidateQuickCheckSQL(sqlText: string): Promise<void>
-  CheckPipelineUnsafeDML(sqlText: string): Promise<PipelineUnsafeCheck>
-  GetDefaultExportDir(): Promise<string>
-  PrepareExportPath(tpl: string, exportDir: string, values: Record<string, string>): Promise<string>
-  ImportPipelineJSON(): Promise<PipelineDefinition>
-  ExportPipelineJSON(def: PipelineDefinition): Promise<string>
-  OpenLocalFile(filePath: string): Promise<void>
-  OpenPipelinesFolder(): Promise<void>
-  GetStarterTemplate(): Promise<PipelineDefinition>
-  EvaluateCondition(actual: string, op: string, expected: string): Promise<boolean>
-}
-
-interface ImportAPIBindings {
-  ChooseImportFile(): Promise<string>
-  PreviewImportFile(req: ImportPreviewRequest): Promise<ImportPreviewResult>
-  BuildImportBatches(req: ImportBuildRequest): Promise<ImportBuildResult>
 }
 
 export interface UpdateCheckResult {
@@ -959,41 +804,29 @@ export interface UpdateCheckResult {
   summary: string
 }
 
-export interface UpdateApplyResult {
+interface UpdateApplyResult {
   updatedExe: boolean
   updatedPlugins: boolean
   restartRequired: boolean
   message: string
 }
 
-interface UpdaterAPIBindings {
-  CheckForUpdate(silent: boolean): Promise<UpdateCheckResult>
-  ApplyUpdateAndRestart(): Promise<UpdateApplyResult>
-}
-
-interface PluginAPIBindings {
-  ListPlugins(): Promise<PluginManifest[]>
-  GetPluginURL(pluginId: string): Promise<PluginLaunchInfo>
-  OpenPluginsFolder(): Promise<void>
-  OpenPluginExtensionsFolder(pluginId: string): Promise<void>
-  InstallExtensionFolder(pluginId: string): Promise<PluginExtensionInfo>
-}
+type ApiNamespace =
+  | 'ConnectionAPI'
+  | 'QueryAPI'
+  | 'BrowserAPI'
+  | 'ProgramAPI'
+  | 'TestAPI'
+  | 'ToolsAPI'
+  | 'PluginAPI'
+  | 'PipelineAPI'
+  | 'ImportAPI'
+  | 'UpdaterAPI'
 
 declare global {
   interface Window {
     go?: {
-      app?: {
-        ConnectionAPI?: ConnectionAPIBindings
-        QueryAPI?: QueryAPIBindings
-        BrowserAPI?: BrowserAPIBindings
-        ProgramAPI?: ProgramAPIBindings
-        TestAPI?: TestAPIBindings
-        ToolsAPI?: ToolsAPIBindings
-        PluginAPI?: PluginAPIBindings
-        PipelineAPI?: PipelineAPIBindings
-        ImportAPI?: ImportAPIBindings
-        UpdaterAPI?: UpdaterAPIBindings
-      }
+      app?: Partial<Record<ApiNamespace, Record<string, (...args: unknown[]) => Promise<unknown>>>>
     }
     runtime?: {
       EventsOn(eventName: string, cb: (...args: unknown[]) => void): () => void
@@ -1006,194 +839,118 @@ declare global {
   }
 }
 
-function getConnAPI(): ConnectionAPIBindings {
-  const api = window.go?.app?.ConnectionAPI
+function callAPI<T>(ns: ApiNamespace, method: string, ...args: unknown[]): Promise<T> {
+  const api = window.go?.app?.[ns]
   if (!api) {
-    throw new Error('Wails runtime is not attached. Launch inside AzurSQL.exe desktop shell.')
+    throw new Error(`${ns} unavailable outside Wails runtime.`)
   }
-  return api
-}
-
-function getQueryAPI(): QueryAPIBindings {
-  const api = window.go?.app?.QueryAPI
-  if (!api) {
-    throw new Error('QueryAPI unavailable outside Wails runtime.')
-  }
-  return api
-}
-
-function getBrowserAPI(): BrowserAPIBindings {
-  const api = window.go?.app?.BrowserAPI
-  if (!api) {
-    throw new Error('BrowserAPI unavailable outside Wails runtime.')
-  }
-  return api
-}
-
-function getProgramAPI(): ProgramAPIBindings {
-  const api = window.go?.app?.ProgramAPI
-  if (!api) {
-    throw new Error('ProgramAPI unavailable outside Wails runtime.')
-  }
-  return api
-}
-
-function getTestAPI(): TestAPIBindings {
-  const api = window.go?.app?.TestAPI
-  if (!api) {
-    throw new Error('TestAPI unavailable outside Wails runtime.')
-  }
-  return api
-}
-
-function getToolsAPI(): ToolsAPIBindings {
-  const api = window.go?.app?.ToolsAPI
-  if (!api) {
-    throw new Error('ToolsAPI unavailable outside Wails runtime.')
-  }
-  return api
-}
-
-function getPluginAPI(): PluginAPIBindings {
-  const api = window.go?.app?.PluginAPI
-  if (!api) {
-    throw new Error('PluginAPI unavailable outside Wails runtime.')
-  }
-  return api
-}
-
-function getPipelineAPI(): PipelineAPIBindings {
-  const api = window.go?.app?.PipelineAPI
-  if (!api) {
-    throw new Error('PipelineAPI unavailable outside Wails runtime.')
-  }
-  return api
-}
-
-function getImportAPI(): ImportAPIBindings {
-  const api = window.go?.app?.ImportAPI
-  if (!api) {
-    throw new Error('ImportAPI unavailable outside Wails runtime.')
-  }
-  return api
-}
-
-function getUpdaterAPI(): UpdaterAPIBindings {
-  const api = window.go?.app?.UpdaterAPI
-  if (!api) {
-    throw new Error('UpdaterAPI unavailable outside Wails runtime.')
-  }
-  return api
+  return api[method](...args) as Promise<T>
 }
 
 export const isWailsRuntime = (): boolean => Boolean(window.go?.app?.ConnectionAPI)
 
 export const azurApi = {
-  getAppInfo: (): Promise<AppInfo> => getConnAPI().GetAppInfo(),
-  getMemoryUsage: (): Promise<MemoryUsage> => getConnAPI().GetMemoryUsage(),
-  getSettings: (): Promise<AppSettings> => getConnAPI().GetSettings(),
-  saveSettings: (s: AppSettings): Promise<AppSettings> => getConnAPI().SaveSettings(s),
-  resetSettings: (): Promise<AppSettings> => getConnAPI().ResetSettings(),
-  chooseDirectory: (title: string): Promise<string> => getConnAPI().ChooseDirectory(title),
-  discoverTNS: (customPath = ''): Promise<TNSDiscovery> => getConnAPI().DiscoverTNS(customPath),
-  listTNSEntries: (filePath: string): Promise<TNSEntry[]> => getConnAPI().ListTNSEntries(filePath),
-  chooseTNSFile: (): Promise<TNSDiscovery> => getConnAPI().ChooseTNSFile(),
-  autoDetectTNS: (): Promise<TNSDiscovery> => getConnAPI().AutoDetectTNS(),
-  listFolders: (): Promise<Folder[]> => getConnAPI().ListFolders(),
-  saveFolder: (f: Folder): Promise<Folder> => getConnAPI().SaveFolder(f),
-  deleteFolder: (id: number): Promise<void> => getConnAPI().DeleteFolder(id),
-  reorderFolders: (orderedIds: number[]): Promise<void> => getConnAPI().ReorderFolders(orderedIds),
-  listConnections: (): Promise<ConnectionProfile[]> => getConnAPI().ListConnections(),
-  saveConnection: (p: ConnectionProfile): Promise<ConnectionProfile> => getConnAPI().SaveConnection(p),
-  deleteConnection: (id: number): Promise<void> => getConnAPI().DeleteConnection(id),
+  getAppInfo: (): Promise<AppInfo> => callAPI('ConnectionAPI', 'GetAppInfo'),
+  getMemoryUsage: (): Promise<MemoryUsage> => callAPI('ConnectionAPI', 'GetMemoryUsage'),
+  getSettings: (): Promise<AppSettings> => callAPI('ConnectionAPI', 'GetSettings'),
+  saveSettings: (s: AppSettings): Promise<AppSettings> => callAPI('ConnectionAPI', 'SaveSettings', s),
+  resetSettings: (): Promise<AppSettings> => callAPI('ConnectionAPI', 'ResetSettings'),
+  chooseDirectory: (title: string): Promise<string> => callAPI('ConnectionAPI', 'ChooseDirectory', title),
+  discoverTNS: (customPath = ''): Promise<TNSDiscovery> => callAPI('ConnectionAPI', 'DiscoverTNS', customPath),
+  listTNSEntries: (filePath: string): Promise<TNSEntry[]> => callAPI('ConnectionAPI', 'ListTNSEntries', filePath),
+  chooseTNSFile: (): Promise<TNSDiscovery> => callAPI('ConnectionAPI', 'ChooseTNSFile'),
+  autoDetectTNS: (): Promise<TNSDiscovery> => callAPI('ConnectionAPI', 'AutoDetectTNS'),
+  listFolders: (): Promise<Folder[]> => callAPI('ConnectionAPI', 'ListFolders'),
+  saveFolder: (f: Folder): Promise<Folder> => callAPI('ConnectionAPI', 'SaveFolder', f),
+  deleteFolder: (id: number): Promise<void> => callAPI('ConnectionAPI', 'DeleteFolder', id),
+  reorderFolders: (orderedIds: number[]): Promise<void> => callAPI('ConnectionAPI', 'ReorderFolders', orderedIds),
+  listConnections: (): Promise<ConnectionProfile[]> => callAPI('ConnectionAPI', 'ListConnections'),
+  saveConnection: (p: ConnectionProfile): Promise<ConnectionProfile> => callAPI('ConnectionAPI', 'SaveConnection', p),
+  deleteConnection: (id: number): Promise<void> => callAPI('ConnectionAPI', 'DeleteConnection', id),
   reorderConnections: (folderId: number | null, orderedIds: number[]): Promise<void> =>
-    getConnAPI().ReorderConnections(folderId, orderedIds),
+    callAPI('ConnectionAPI', 'ReorderConnections', folderId, orderedIds),
   testConnection: (p: ConnectionProfile, passwordOverride = ''): Promise<TestResult> =>
-    getConnAPI().TestConnection(p, passwordOverride),
+    callAPI('ConnectionAPI', 'TestConnection', p, passwordOverride),
   connectTab: (tabId: string, p: ConnectionProfile, passwordOverride = ''): Promise<TabSessionInfo> =>
-    getConnAPI().ConnectTab(tabId, p, passwordOverride),
+    callAPI('ConnectionAPI', 'ConnectTab', tabId, p, passwordOverride),
   switchTabConnection: (tabId: string, profileId: number, passwordOverride = ''): Promise<TabSessionInfo> =>
-    getConnAPI().SwitchTabConnection(tabId, profileId, passwordOverride),
-  disconnectTab: (tabId: string): Promise<void> => getConnAPI().DisconnectTab(tabId),
-  reconnectTab: (tabId: string): Promise<TabSessionInfo> => getConnAPI().ReconnectTab(tabId),
-  commitTab: (tabId: string): Promise<TabSessionInfo> => getConnAPI().CommitTab(tabId),
-  rollbackTab: (tabId: string): Promise<TabSessionInfo> => getConnAPI().RollbackTab(tabId),
-  listTabSessions: (): Promise<TabSessionInfo[]> => getConnAPI().ListTabSessions(),
-  setDirtyEditorCount: (n: number): Promise<void> => getConnAPI().SetDirtyEditorCount(n),
-  addRecentFile: (path: string): Promise<string[]> => getConnAPI().AddRecentFile(path),
-  clearRecentFiles: (): Promise<string[]> => getConnAPI().ClearRecentFiles(),
+    callAPI('ConnectionAPI', 'SwitchTabConnection', tabId, profileId, passwordOverride),
+  disconnectTab: (tabId: string): Promise<void> => callAPI('ConnectionAPI', 'DisconnectTab', tabId),
+  reconnectTab: (tabId: string): Promise<TabSessionInfo> => callAPI('ConnectionAPI', 'ReconnectTab', tabId),
+  commitTab: (tabId: string): Promise<TabSessionInfo> => callAPI('ConnectionAPI', 'CommitTab', tabId),
+  rollbackTab: (tabId: string): Promise<TabSessionInfo> => callAPI('ConnectionAPI', 'RollbackTab', tabId),
+  setDirtyEditorCount: (n: number): Promise<void> => callAPI('ConnectionAPI', 'SetDirtyEditorCount', n),
+  addRecentFile: (path: string): Promise<string[]> => callAPI('ConnectionAPI', 'AddRecentFile', path),
+  clearRecentFiles: (): Promise<string[]> => callAPI('ConnectionAPI', 'ClearRecentFiles'),
   logClientEvent: (level: string, source: string, message: string, detail = ''): Promise<void> =>
-    getConnAPI().LogClientEvent(level, source, message, detail),
-  getLogFilePath: (): Promise<string> => getConnAPI().GetLogFilePath(),
-  openLogFile: (): Promise<void> => getConnAPI().OpenLogFile(),
-  openLogFolder: (): Promise<void> => getConnAPI().OpenLogFolder(),
+    callAPI('ConnectionAPI', 'LogClientEvent', level, source, message, detail),
+  openLogFile: (): Promise<void> => callAPI('ConnectionAPI', 'OpenLogFile'),
+  openLogFolder: (): Promise<void> => callAPI('ConnectionAPI', 'OpenLogFolder'),
 
   // QueryAPI
-  executeSQL: (req: ExecuteRequest): Promise<ExecuteBatchResponse> => getQueryAPI().ExecuteSQL(req),
+  executeSQL: (req: ExecuteRequest): Promise<ExecuteBatchResponse> => callAPI('QueryAPI', 'ExecuteSQL', req),
   fetchNextPage: (resultId: string, pageSize = 100): Promise<FetchPageResponse> =>
-    getQueryAPI().FetchNextPage(resultId, pageSize),
+    callAPI('QueryAPI', 'FetchNextPage', resultId, pageSize),
   fetchAll: (resultId: string, maxRows = 100000): Promise<FetchPageResponse> =>
-    getQueryAPI().FetchAll(resultId, maxRows),
-  cancelTab: (tabId: string): Promise<void> => getQueryAPI().CancelTab(tabId),
-  closeTabCursors: (tabId: string): Promise<void> => getQueryAPI().CloseTabCursors(tabId),
+    callAPI('QueryAPI', 'FetchAll', resultId, maxRows),
+  cancelTab: (tabId: string): Promise<void> => callAPI('QueryAPI', 'CancelTab', tabId),
   applyInlineEdits: (tabId: string, req: InlineEditRequest): Promise<InlineEditResult> =>
-    getQueryAPI().ApplyInlineEdits(tabId, req),
+    callAPI('QueryAPI', 'ApplyInlineEdits', tabId, req),
   chooseExportPath: (defaultName: string, format: string): Promise<string> =>
-    getQueryAPI().ChooseExportPath(defaultName, format),
-  exportResult: (req: ExportRequest): Promise<ExportSummary> => getQueryAPI().ExportResult(req),
+    callAPI('QueryAPI', 'ChooseExportPath', defaultName, format),
+  exportResult: (req: ExportRequest): Promise<ExportSummary> => callAPI('QueryAPI', 'ExportResult', req),
 
   // BrowserAPI
-  listOwners: (tabId: string): Promise<string[]> => getBrowserAPI().ListOwners(tabId),
+  listOwners: (tabId: string): Promise<string[]> => callAPI('BrowserAPI', 'ListOwners', tabId),
   listObjects: (tabId: string, ownerScope: string, objectType: string, nameFilter: string): Promise<ObjectItem[]> =>
-    getBrowserAPI().ListObjects(tabId, ownerScope, objectType, nameFilter),
+    callAPI('BrowserAPI', 'ListObjects', tabId, ownerScope, objectType, nameFilter),
   listTableColumns: (tabId: string, owner: string, tableName: string): Promise<ColumnDetail[]> =>
-    getBrowserAPI().ListTableColumns(tabId, owner, tableName),
+    callAPI('BrowserAPI', 'ListTableColumns', tabId, owner, tableName),
   listTableIndexes: (tabId: string, owner: string, tableName: string): Promise<IndexDetail[]> =>
-    getBrowserAPI().ListTableIndexes(tabId, owner, tableName),
+    callAPI('BrowserAPI', 'ListTableIndexes', tabId, owner, tableName),
   listTableConstraints: (tabId: string, owner: string, tableName: string): Promise<ConstraintDetail[]> =>
-    getBrowserAPI().ListTableConstraints(tabId, owner, tableName),
+    callAPI('BrowserAPI', 'ListTableConstraints', tabId, owner, tableName),
   listTableTriggers: (tabId: string, owner: string, tableName: string): Promise<ObjectItem[]> =>
-    getBrowserAPI().ListTableTriggers(tabId, owner, tableName),
+    callAPI('BrowserAPI', 'ListTableTriggers', tabId, owner, tableName),
   listReferences: (tabId: string, owner: string, objectName: string): Promise<ObjectItem[]> =>
-    getBrowserAPI().ListReferences(tabId, owner, objectName),
+    callAPI('BrowserAPI', 'ListReferences', tabId, owner, objectName),
   getObjectDDL: (tabId: string, owner: string, objectType: string, objectName: string): Promise<string> =>
-    getBrowserAPI().GetObjectDDL(tabId, owner, objectType, objectName),
+    callAPI('BrowserAPI', 'GetObjectDDL', tabId, owner, objectType, objectName),
   recompileObject: (tabId: string, owner: string, objectType: string, objectName: string): Promise<string> =>
-    getBrowserAPI().RecompileObject(tabId, owner, objectType, objectName),
+    callAPI('BrowserAPI', 'RecompileObject', tabId, owner, objectType, objectName),
   dropObject: (tabId: string, owner: string, objectType: string, objectName: string): Promise<void> =>
-    getBrowserAPI().DropObject(tabId, owner, objectType, objectName),
+    callAPI('BrowserAPI', 'DropObject', tabId, owner, objectType, objectName),
   resolveObject: (tabId: string, owner: string, name: string): Promise<ObjectItem> =>
-    getBrowserAPI().ResolveObject(tabId, owner, name),
+    callAPI('BrowserAPI', 'ResolveObject', tabId, owner, name),
   getTableComment: (tabId: string, owner: string, tableName: string): Promise<string> =>
-    getBrowserAPI().GetTableComment(tabId, owner, tableName),
+    callAPI('BrowserAPI', 'GetTableComment', tabId, owner, tableName),
   executeDDLStatements: (tabId: string, statements: string[]): Promise<string[]> =>
-    getBrowserAPI().ExecuteDDLStatements(tabId, statements),
-  listFavorites: (profileId: number): Promise<BrowserFavorite[]> => getBrowserAPI().ListFavorites(profileId),
-  addFavorite: (fav: BrowserFavorite): Promise<BrowserFavorite> => getBrowserAPI().AddFavorite(fav),
+    callAPI('BrowserAPI', 'ExecuteDDLStatements', tabId, statements),
+  listFavorites: (profileId: number): Promise<BrowserFavorite[]> => callAPI('BrowserAPI', 'ListFavorites', profileId),
+  addFavorite: (fav: BrowserFavorite): Promise<BrowserFavorite> => callAPI('BrowserAPI', 'AddFavorite', fav),
   removeFavorite: (profileId: number, owner: string, objectType: string, objectName: string): Promise<void> =>
-    getBrowserAPI().RemoveFavorite(profileId, owner, objectType, objectName),
-  listFilters: (): Promise<BrowserFilter[]> => getBrowserAPI().ListFilters(),
-  saveFilter: (f: BrowserFilter): Promise<BrowserFilter> => getBrowserAPI().SaveFilter(f),
-  deleteFilter: (id: number): Promise<void> => getBrowserAPI().DeleteFilter(id),
+    callAPI('BrowserAPI', 'RemoveFavorite', profileId, owner, objectType, objectName),
+  listFilters: (): Promise<BrowserFilter[]> => callAPI('BrowserAPI', 'ListFilters'),
+  saveFilter: (f: BrowserFilter): Promise<BrowserFilter> => callAPI('BrowserAPI', 'SaveFilter', f),
+  deleteFilter: (id: number): Promise<void> => callAPI('BrowserAPI', 'DeleteFilter', id),
 
   // ProgramAPI & Code Assistant
   loadProgramSource: (tabId: string, owner: string, objectType: string, objectName: string): Promise<ProgramSource> =>
-    getProgramAPI().LoadProgramSource(tabId, owner, objectType, objectName),
+    callAPI('ProgramAPI', 'LoadProgramSource', tabId, owner, objectType, objectName),
   compileProgram: (tabId: string, req: CompileRequest): Promise<CompileResult> =>
-    getProgramAPI().CompileProgram(tabId, req),
+    callAPI('ProgramAPI', 'CompileProgram', tabId, req),
   listInvalidObjects: (tabId: string, ownerScope: string): Promise<InvalidObject[]> =>
-    getProgramAPI().ListInvalidObjects(tabId, ownerScope),
+    callAPI('ProgramAPI', 'ListInvalidObjects', tabId, ownerScope),
   compileInvalidObjects: (tabId: string, items: InvalidObject[]): Promise<InvalidCompileOutcome[]> =>
-    getProgramAPI().CompileInvalidObjects(tabId, items),
-  cancelInvalidCompile: (tabId: string): Promise<void> => getProgramAPI().CancelInvalidCompile(tabId),
-  openProgramFile: (): Promise<ProgramSource> => getProgramAPI().OpenProgramFile(),
-  openTextFile: (): Promise<LocalTextFile> => getProgramAPI().OpenTextFile(),
-  openFile: (): Promise<OpenedFileResult> => getProgramAPI().OpenFile(),
-  openFileByPath: (filePath: string): Promise<OpenedFileResult> => getProgramAPI().OpenFileByPath(filePath),
+    callAPI('ProgramAPI', 'CompileInvalidObjects', tabId, items),
+  cancelInvalidCompile: (tabId: string): Promise<void> => callAPI('ProgramAPI', 'CancelInvalidCompile', tabId),
+  openTextFile: (): Promise<LocalTextFile> => callAPI('ProgramAPI', 'OpenTextFile'),
+  openFile: (): Promise<OpenedFileResult> => callAPI('ProgramAPI', 'OpenFile'),
+  openFileByPath: (filePath: string): Promise<OpenedFileResult> => callAPI('ProgramAPI', 'OpenFileByPath', filePath),
   saveProgramFile: (src: ProgramSource, saveAs: boolean): Promise<string> =>
-    getProgramAPI().SaveProgramFile(src, saveAs),
+    callAPI('ProgramAPI', 'SaveProgramFile', src, saveAs),
   saveTextFile: (filePath: string, defaultName: string, content: string, saveAs: boolean): Promise<string> =>
-    getProgramAPI().SaveTextFile(filePath, defaultName, content, saveAs),
+    callAPI('ProgramAPI', 'SaveTextFile', filePath, defaultName, content, saveAs),
   loadObjectSourceFromProfile: (
     profileId: number,
     passwordOverride: string,
@@ -1202,100 +959,97 @@ export const azurApi = {
     objectName: string,
     section: string
   ): Promise<string> =>
-    getProgramAPI().LoadObjectSourceFromProfile(profileId, passwordOverride, owner, objectType, objectName, section),
+    callAPI('ProgramAPI', 'LoadObjectSourceFromProfile', profileId, passwordOverride, owner, objectType, objectName, section),
   refreshSchemaMetadata: (tabId: string, profileKey: string): Promise<SchemaCatalogSummary> =>
-    getProgramAPI().RefreshSchemaMetadata(tabId, profileKey),
+    callAPI('ProgramAPI', 'RefreshSchemaMetadata', tabId, profileKey),
   getSchemaObjects: (tabId: string, profileKey: string, prefix: string, limit = 150): Promise<SchemaObjectHint[]> =>
-    getProgramAPI().GetSchemaObjects(tabId, profileKey, prefix, limit),
+    callAPI('ProgramAPI', 'GetSchemaObjects', tabId, profileKey, prefix, limit),
   getTableColumns: (tabId: string, profileKey: string, owner: string, tableName: string): Promise<ColumnHint[]> =>
-    getProgramAPI().GetTableColumns(tabId, profileKey, owner, tableName),
+    callAPI('ProgramAPI', 'GetTableColumns', tabId, profileKey, owner, tableName),
   invalidateColumnCache: (profileKey: string, owner = '', tableName = ''): Promise<void> =>
-    getProgramAPI().InvalidateColumnCache(profileKey, owner, tableName),
+    callAPI('ProgramAPI', 'InvalidateColumnCache', profileKey, owner, tableName),
   getPackageMembers: (tabId: string, profileKey: string, owner: string, pkgName: string): Promise<PackageMemberHint[]> =>
-    getProgramAPI().GetPackageMembers(tabId, profileKey, owner, pkgName),
+    callAPI('ProgramAPI', 'GetPackageMembers', tabId, profileKey, owner, pkgName),
 
   // TestAPI & Explain Plan
-  extractBinds: (script: string): Promise<string[]> => getTestAPI().ExtractBinds(script),
+  extractBinds: (script: string): Promise<string[]> => callAPI('TestAPI', 'ExtractBinds', script),
   generateTestScript: (
     tabId: string,
     owner: string,
     packageName: string,
     objectName: string,
     overload = ''
-  ): Promise<GeneratedTestScript> => getTestAPI().GenerateTestScript(tabId, owner, packageName, objectName, overload),
-  executeTest: (req: TestExecuteRequest): Promise<TestExecuteResponse> => getTestAPI().ExecuteTest(req),
-  cancelTestTab: (tabId: string): Promise<void> => getTestAPI().CancelTestTab(tabId),
-  loadBindValues: (scriptKey: string): Promise<BindValueRecord[]> => getTestAPI().LoadBindValues(scriptKey),
-  explainPlan: (tabId: string, sqlText: string): Promise<ExplainPlanResult> => getTestAPI().ExplainPlan(tabId, sqlText),
+  ): Promise<GeneratedTestScript> => callAPI('TestAPI', 'GenerateTestScript', tabId, owner, packageName, objectName, overload),
+  executeTest: (req: TestExecuteRequest): Promise<TestExecuteResponse> => callAPI('TestAPI', 'ExecuteTest', req),
+  cancelTestTab: (tabId: string): Promise<void> => callAPI('TestAPI', 'CancelTestTab', tabId),
+  explainPlan: (tabId: string, sqlText: string): Promise<ExplainPlanResult> => callAPI('TestAPI', 'ExplainPlan', tabId, sqlText),
   savePlanSnapshot: (name: string, sqlText: string, plan: ExplainPlanResult): Promise<PlanSnapshotRecord> =>
-    getTestAPI().SavePlanSnapshot(name, sqlText, plan),
-  listPlanSnapshots: (): Promise<PlanSnapshotRecord[]> => getTestAPI().ListPlanSnapshots(),
-  deletePlanSnapshot: (id: number): Promise<void> => getTestAPI().DeletePlanSnapshot(id),
+    callAPI('TestAPI', 'SavePlanSnapshot', name, sqlText, plan),
+  listPlanSnapshots: (): Promise<PlanSnapshotRecord[]> => callAPI('TestAPI', 'ListPlanSnapshots'),
+  deletePlanSnapshot: (id: number): Promise<void> => callAPI('TestAPI', 'DeletePlanSnapshot', id),
 
   // ToolsAPI (Search, Monitor, Recovery, History FTS5, Snippets, Workspaces)
-  startQuickSearch: (req: QuickSearchRequest): Promise<QuickSearchSummary> => getToolsAPI().StartQuickSearch(req),
-  cancelQuickSearch: (searchId: string): Promise<void> => getToolsAPI().CancelQuickSearch(searchId),
-  listSearchPresets: (): Promise<SearchPreset[]> => getToolsAPI().ListSearchPresets(),
-  saveSearchPreset: (p: SearchPreset): Promise<SearchPreset> => getToolsAPI().SaveSearchPreset(p),
-  deleteSearchPreset: (id: number): Promise<void> => getToolsAPI().DeleteSearchPreset(id),
+  startQuickSearch: (req: QuickSearchRequest): Promise<QuickSearchSummary> => callAPI('ToolsAPI', 'StartQuickSearch', req),
+  cancelQuickSearch: (searchId: string): Promise<void> => callAPI('ToolsAPI', 'CancelQuickSearch', searchId),
+  listSearchPresets: (): Promise<SearchPreset[]> => callAPI('ToolsAPI', 'ListSearchPresets'),
+  saveSearchPreset: (p: SearchPreset): Promise<SearchPreset> => callAPI('ToolsAPI', 'SaveSearchPreset', p),
   listOracleSessions: (tabId: string, userFilter: string, machineFilter: string, statusFilter: string): Promise<MonitorSessionsResponse> =>
-    getToolsAPI().ListOracleSessions(tabId, userFilter, machineFilter, statusFilter),
-  listOracleLocks: (tabId: string): Promise<MonitorLocksResponse> => getToolsAPI().ListOracleLocks(tabId),
+    callAPI('ToolsAPI', 'ListOracleSessions', tabId, userFilter, machineFilter, statusFilter),
+  listOracleLocks: (tabId: string): Promise<MonitorLocksResponse> => callAPI('ToolsAPI', 'ListOracleLocks', tabId),
   killOracleSession: (tabId: string, sid: number, serial: number, immediate: boolean): Promise<void> =>
-    getToolsAPI().KillOracleSession(tabId, sid, serial, immediate),
-  saveRecoverySnapshot: (tabs: RecoveryTab[]): Promise<void> => getToolsAPI().SaveRecoverySnapshot(tabs),
-  loadRecoverySnapshot: (): Promise<RecoveryTab[]> => getToolsAPI().LoadRecoverySnapshot(),
-  clearRecoverySnapshot: (): Promise<void> => getToolsAPI().ClearRecoverySnapshot(),
+    callAPI('ToolsAPI', 'KillOracleSession', tabId, sid, serial, immediate),
+  saveRecoverySnapshot: (tabs: RecoveryTab[]): Promise<void> => callAPI('ToolsAPI', 'SaveRecoverySnapshot', tabs),
+  loadRecoverySnapshot: (): Promise<RecoveryTab[]> => callAPI('ToolsAPI', 'LoadRecoverySnapshot'),
   searchQueryHistory: (query: string, limit = 200): Promise<QueryHistoryEntry[]> =>
-    getToolsAPI().SearchQueryHistory(query, limit),
-  deleteHistoryEntry: (id: number): Promise<void> => getToolsAPI().DeleteHistoryEntry(id),
-  clearQueryHistory: (): Promise<void> => getToolsAPI().ClearQueryHistory(),
-  listSnippets: (): Promise<SqlSnippet[]> => getToolsAPI().ListSnippets(),
-  saveSnippet: (s: SqlSnippet): Promise<SqlSnippet> => getToolsAPI().SaveSnippet(s),
-  deleteSnippet: (id: number): Promise<void> => getToolsAPI().DeleteSnippet(id),
-  listWorkspaces: (): Promise<WorkspaceRecord[]> => getToolsAPI().ListWorkspaces(),
-  saveWorkspace: (w: WorkspaceRecord): Promise<WorkspaceRecord> => getToolsAPI().SaveWorkspace(w),
-  deleteWorkspace: (id: number): Promise<void> => getToolsAPI().DeleteWorkspace(id),
+    callAPI('ToolsAPI', 'SearchQueryHistory', query, limit),
+  deleteHistoryEntry: (id: number): Promise<void> => callAPI('ToolsAPI', 'DeleteHistoryEntry', id),
+  clearQueryHistory: (): Promise<void> => callAPI('ToolsAPI', 'ClearQueryHistory'),
+  listSnippets: (): Promise<SqlSnippet[]> => callAPI('ToolsAPI', 'ListSnippets'),
+  saveSnippet: (s: SqlSnippet): Promise<SqlSnippet> => callAPI('ToolsAPI', 'SaveSnippet', s),
+  deleteSnippet: (id: number): Promise<void> => callAPI('ToolsAPI', 'DeleteSnippet', id),
+  listWorkspaces: (): Promise<WorkspaceRecord[]> => callAPI('ToolsAPI', 'ListWorkspaces'),
+  saveWorkspace: (w: WorkspaceRecord): Promise<WorkspaceRecord> => callAPI('ToolsAPI', 'SaveWorkspace', w),
+  deleteWorkspace: (id: number): Promise<void> => callAPI('ToolsAPI', 'DeleteWorkspace', id),
 
   // PluginAPI
-  listPlugins: (): Promise<PluginManifest[]> => getPluginAPI().ListPlugins(),
-  getPluginURL: (pluginId: string): Promise<PluginLaunchInfo> => getPluginAPI().GetPluginURL(pluginId),
-  openPluginsFolder: (): Promise<void> => getPluginAPI().OpenPluginsFolder(),
+  listPlugins: (): Promise<PluginManifest[]> => callAPI('PluginAPI', 'ListPlugins'),
+  getPluginURL: (pluginId: string): Promise<PluginLaunchInfo> => callAPI('PluginAPI', 'GetPluginURL', pluginId),
+  openPluginsFolder: (): Promise<void> => callAPI('PluginAPI', 'OpenPluginsFolder'),
   openPluginExtensionsFolder: (pluginId: string): Promise<void> =>
-    getPluginAPI().OpenPluginExtensionsFolder(pluginId),
+    callAPI('PluginAPI', 'OpenPluginExtensionsFolder', pluginId),
   installExtensionFolder: (pluginId: string): Promise<PluginExtensionInfo> =>
-    getPluginAPI().InstallExtensionFolder(pluginId),
+    callAPI('PluginAPI', 'InstallExtensionFolder', pluginId),
 
   // PipelineAPI (isolated JSON-backed Task Pipeline runbooks)
-  listPipelines: (): Promise<PipelineListResult> => getPipelineAPI().ListPipelines(),
-  savePipeline: (def: PipelineDefinition): Promise<PipelineDefinition> => getPipelineAPI().SavePipeline(def),
-  deletePipeline: (id: string): Promise<void> => getPipelineAPI().DeletePipeline(id),
+  listPipelines: (): Promise<PipelineListResult> => callAPI('PipelineAPI', 'ListPipelines'),
+  savePipeline: (def: PipelineDefinition): Promise<PipelineDefinition> => callAPI('PipelineAPI', 'SavePipeline', def),
+  deletePipeline: (id: string): Promise<void> => callAPI('PipelineAPI', 'DeletePipeline', id),
   renderPipelineSQL: (sqlText: string, params: PipelineParam[], values: Record<string, string>): Promise<string> =>
-    getPipelineAPI().RenderPipelineSQL(sqlText, params, values),
-  validateQuickCheckSQL: (sqlText: string): Promise<void> => getPipelineAPI().ValidateQuickCheckSQL(sqlText),
+    callAPI('PipelineAPI', 'RenderPipelineSQL', sqlText, params, values),
+  validateQuickCheckSQL: (sqlText: string): Promise<void> => callAPI('PipelineAPI', 'ValidateQuickCheckSQL', sqlText),
   checkPipelineUnsafeDML: (sqlText: string): Promise<PipelineUnsafeCheck> =>
-    getPipelineAPI().CheckPipelineUnsafeDML(sqlText),
-  getDefaultExportDir: (): Promise<string> => getPipelineAPI().GetDefaultExportDir(),
+    callAPI('PipelineAPI', 'CheckPipelineUnsafeDML', sqlText),
+  getDefaultExportDir: (): Promise<string> => callAPI('PipelineAPI', 'GetDefaultExportDir'),
   prepareExportPath: (tpl: string, exportDir: string, values: Record<string, string>): Promise<string> =>
-    getPipelineAPI().PrepareExportPath(tpl, exportDir, values),
-  importPipelineJSON: (): Promise<PipelineDefinition> => getPipelineAPI().ImportPipelineJSON(),
-  exportPipelineJSON: (def: PipelineDefinition): Promise<string> => getPipelineAPI().ExportPipelineJSON(def),
-  openLocalFile: (filePath: string): Promise<void> => getPipelineAPI().OpenLocalFile(filePath),
-  openPipelinesFolder: (): Promise<void> => getPipelineAPI().OpenPipelinesFolder(),
-  getStarterTemplate: (): Promise<PipelineDefinition> => getPipelineAPI().GetStarterTemplate(),
+    callAPI('PipelineAPI', 'PrepareExportPath', tpl, exportDir, values),
+  importPipelineJSON: (): Promise<PipelineDefinition> => callAPI('PipelineAPI', 'ImportPipelineJSON'),
+  exportPipelineJSON: (def: PipelineDefinition): Promise<string> => callAPI('PipelineAPI', 'ExportPipelineJSON', def),
+  openLocalFile: (filePath: string): Promise<void> => callAPI('PipelineAPI', 'OpenLocalFile', filePath),
+  openPipelinesFolder: (): Promise<void> => callAPI('PipelineAPI', 'OpenPipelinesFolder'),
+  getStarterTemplate: (): Promise<PipelineDefinition> => callAPI('PipelineAPI', 'GetStarterTemplate'),
   evaluateCondition: (actual: string, op: string, expected: string): Promise<boolean> =>
-    getPipelineAPI().EvaluateCondition(actual, op, expected),
+    callAPI('PipelineAPI', 'EvaluateCondition', actual, op, expected),
 
   // Standalone ImportAPI (Excel / CSV Text Importer)
-  chooseImportFile: (): Promise<string> => getImportAPI().ChooseImportFile(),
+  chooseImportFile: (): Promise<string> => callAPI('ImportAPI', 'ChooseImportFile'),
   previewImportFile: (req: ImportPreviewRequest): Promise<ImportPreviewResult> =>
-    getImportAPI().PreviewImportFile(req),
+    callAPI('ImportAPI', 'PreviewImportFile', req),
   buildImportBatches: (req: ImportBuildRequest): Promise<ImportBuildResult> =>
-    getImportAPI().BuildImportBatches(req),
+    callAPI('ImportAPI', 'BuildImportBatches', req),
 
   // Local Update Channel (UpdaterAPI)
-  checkForUpdate: (silent: boolean): Promise<UpdateCheckResult> => getUpdaterAPI().CheckForUpdate(silent),
-  applyUpdateAndRestart: (): Promise<UpdateApplyResult> => getUpdaterAPI().ApplyUpdateAndRestart(),
+  checkForUpdate: (silent: boolean): Promise<UpdateCheckResult> => callAPI('UpdaterAPI', 'CheckForUpdate', silent),
+  applyUpdateAndRestart: (): Promise<UpdateApplyResult> => callAPI('UpdaterAPI', 'ApplyUpdateAndRestart'),
 
   onEvent: (name: string, cb: (...args: unknown[]) => void): (() => void) => {
     if (window.runtime?.EventsOn) {

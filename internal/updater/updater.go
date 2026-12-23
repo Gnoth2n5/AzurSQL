@@ -16,7 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 	"time"
 )
@@ -183,7 +183,7 @@ func PluginsDirFileHashes(pluginsDir string) (string, map[string]string, []strin
 	if len(files) == 0 {
 		return "", nil, nil, nil
 	}
-	sort.Strings(files)
+	slices.Sort(files)
 
 	fileHashes := make(map[string]string, len(files))
 	h := sha256.New()
@@ -259,7 +259,7 @@ func BuildPluginsZip(pluginsDir string, w io.Writer) (int64, error) {
 		_ = zw.Close()
 		return cw.n, err
 	}
-	sort.Strings(files)
+	slices.Sort(files)
 
 	for _, relSlash := range files {
 		full := filepath.Join(pluginsDir, filepath.FromSlash(relSlash))

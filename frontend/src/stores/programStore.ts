@@ -245,31 +245,6 @@ export const useProgramStore = defineStore('program', () => {
     }
   }
 
-  async function openProgramFromFile() {
-    if (!isWailsRuntime()) return
-    const loaded = await azurApi.openProgramFile()
-    if (!loaded || (!loaded.specSource && !loaded.bodySource && !loaded.filePath)) return
-    const prevTabId = connStore.activeTabId
-    const name = loaded.objectName || loaded.filePath.split(/[/\\]/).pop() || 'Program'
-    const tab = connStore.createProgramTab(name)
-    const st = ensureProgramState(tab.tabId)
-    st.owner = loaded.owner
-    st.objectName = loaded.objectName
-    st.objectType = loaded.objectType || 'PROCEDURE'
-    st.hasBody = loaded.hasBody
-    st.specSource = loaded.specSource
-    st.bodySource = loaded.bodySource
-    st.savedSpecSource = loaded.specSource
-    st.savedBodySource = loaded.bodySource
-    st.filePath = loaded.filePath
-    st.activeSection = !loaded.specSource && loaded.bodySource ? 'body' : 'spec'
-    st.lastMessage = `Opened ${loaded.filePath}`
-    if (loaded.filePath) {
-      connStore.trackRecentFile(loaded.filePath).catch(() => {})
-    }
-    pinTabToActiveProfile(tab.tabId, prevTabId).catch(() => {})
-  }
-
   async function saveProgramFile(tabId: string, saveAs = false): Promise<boolean> {
     if (!isWailsRuntime()) return false
     const st = ensureProgramState(tabId)
@@ -629,7 +604,6 @@ export const useProgramStore = defineStore('program', () => {
     isBodyDirty,
     createBlankProgram,
     openDbObject,
-    openProgramFromFile,
     saveProgramFile,
     compileProgram,
     openDiffTab,

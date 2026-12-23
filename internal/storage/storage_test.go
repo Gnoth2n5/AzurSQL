@@ -117,7 +117,7 @@ func TestSettingsPersistence(t *testing.T) {
 	}
 	if loaded.SessionMode != "dual" || loaded.Theme != "night" || loaded.KeepAliveSeconds != 30 ||
 		loaded.ForUpdateLockMode != "eager" || loaded.ConfirmCommitMode != "qas_prd" ||
-		loaded.UnsafeDmlGuardMode != "qas_prd" || !loaded.WarnPrdUnsafeDml {
+		loaded.UnsafeDmlGuardMode != "qas_prd" {
 		t.Fatalf("settings mismatch: %+v", loaded)
 	}
 
@@ -135,7 +135,7 @@ func TestSettingsPersistence(t *testing.T) {
 		t.Fatalf("SaveSettings invalid mode: %v", err)
 	}
 	if norm.ForUpdateLockMode != "optimistic" || norm.ConfirmCommitMode != "prd" ||
-		norm.UnsafeDmlGuardMode != "all" || !norm.WarnPrdUnsafeDml ||
+		norm.UnsafeDmlGuardMode != "all" ||
 		norm.SqlFormatKeywordCase != "upper" || norm.CodeAssistInsertCase != "preserve" ||
 		norm.EnvColorDEV != "#11769C" || norm.DefaultPageSize != 100 || norm.KeyBindings["execute"] != "F8" {
 		t.Fatalf("unexpected normalized settings: %+v", norm)
@@ -150,7 +150,7 @@ func TestSettingsPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings legacy: %v", err)
 	}
-	if !compat.AutoSelectDefault || !compat.WarnPrdUnsafeDml || compat.UnsafeDmlGuardMode != "all" ||
+	if !compat.AutoSelectDefault || compat.UnsafeDmlGuardMode != "all" ||
 		!compat.AutoReplaceEnabled || !compat.StoreQueryHistory || compat.AutoReplaceRules["sf"] != "SELECT * FROM " ||
 		compat.KeyBindings["execute"] != "F8" || compat.ForUpdateLockMode != "eager" {
 		t.Fatalf("legacy settings upgrade lost G10 defaults: %+v", compat)
@@ -165,7 +165,7 @@ func TestSettingsPersistence(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetSettings legacy disabled: %v", err)
 	}
-	if migDisabled.UnsafeDmlGuardMode != "never" || migDisabled.WarnPrdUnsafeDml {
+	if migDisabled.UnsafeDmlGuardMode != "never" {
 		t.Fatalf("expected legacy warnPrdUnsafeDml=false to migrate to never, got %+v", migDisabled)
 	}
 }

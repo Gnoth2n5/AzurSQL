@@ -68,7 +68,7 @@ function compareNumericStrings(aRaw: string, bRaw: string): number {
 </script>
 
 <script setup lang="ts">
-import { computed, nextTick, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
+import { computed, nextTick, onMounted, onUnmounted, reactive, ref, toRaw, watch } from 'vue'
 import {
   azurApi,
   isWailsRuntime,
@@ -209,6 +209,7 @@ const activeEditInput = ref('')
 const cellEditorRef = ref<HTMLInputElement | null>(null)
 const editBusy = ref(false)
 const exportMenuOpen = ref(false)
+const exporting = ref(false)
 
 function newRowIdxFromKey(rowKey: number): number {
   return -(rowKey + 1)
@@ -238,12 +239,14 @@ const totalsInfo = ref<{
   max: number
 } | null>(null)
 
+type CtxSubKey = '' | 'copy' | 'edit' | 'filter' | 'sort' | 'column' | 'select' | 'fetch' | 'export'
+
 // Right-Click Context Menu State
 const ctxMenu = reactive<{
   open: boolean
   x: number
   y: number
-  exportSubOpen: boolean
+  openSub: CtxSubKey
   flipSubLeft: boolean
   targetVr: number
   targetVc: number
@@ -251,7 +254,7 @@ const ctxMenu = reactive<{
   open: false,
   x: 0,
   y: 0,
-  exportSubOpen: false,
+  openSub: '',
   flipSubLeft: false,
   targetVr: -1,
   targetVc: -1
@@ -2107,6 +2110,7 @@ function computeColumnTotals() {
 }
 
 async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
+  if (exporting.value) return
   try {
     const tbl = props.result.editable?.tableName || 'query_result'
     const filePath = await azurApi.chooseExportPath(tbl.toLowerCase(), format)
@@ -2120,6 +2124,21 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
           tone: 'info'
         })
       : false
+    exporting.value = true
+    toast.info(`Exporting ${format.toUpperCase()}...`)
+    await new Promise<void>((resolve) => requestAnimationFrame(() => window.setTimeout(resolve, 0)))
+    const rawCols = toRaw(props.result.columns).map((c) => ({ ...toRaw(c) }))
+    const rawRows = toRaw(props.result.rows).map((row) =>
+      toRaw(row).map((cell) => {
+        const c = toRaw(cell)
+        return {
+          text: c.isNull ? '' : c.text,
+          isNull: Boolean(c.isNull),
+          isLob: false,
+          isBinary: false
+        }
+      })
+    )
     const sum = await azurApi.exportResult({
       filePath,
       format,
@@ -2128,12 +2147,14 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
         : 'EXPORT_TABLE',
       resultId: props.result.resultId,
       streamAll,
-      columns: props.result.columns,
-      rows: props.result.rows
+      columns: rawCols,
+      rows: rawRows
     })
     toast.success(`Exported ${sum.rowCount} rows -> ${sum.filePath}`)
   } catch (e) {
     toast.error('Export error: ' + (e instanceof Error ? e.message : String(e)))
+  } finally {
+    exporting.value = false
   }
 }
 
@@ -2166,14 +2187,14 @@ function openContextMenu(e: MouseEvent, vr: number, vc: number, source: 'cell' |
     }
   }
 
-  const menuW = 228
-  const menuH = 530
+  const menuW = 216
+  const menuH = editMode.value ? 330 : 300
   const x = Math.min(e.clientX, Math.max(4, window.innerWidth - menuW - 6))
   const y = Math.min(e.clientY, Math.max(4, window.innerHeight - menuH - 6))
   ctxMenu.x = x
   ctxMenu.y = y
-  ctxMenu.exportSubOpen = false
-  ctxMenu.flipSubLeft = x + menuW + 145 > window.innerWidth
+  ctxMenu.openSub = ''
+  ctxMenu.flipSubLeft = x + menuW + 195 > window.innerWidth
   ctxMenu.targetVr = vr >= 0 ? vr : selAnchor.value?.vr ?? 0
   ctxMenu.targetVc = vc >= 0 ? vc : selAnchor.value?.vc ?? 0
   ctxMenu.open = true
@@ -2181,6 +2202,7 @@ function openContextMenu(e: MouseEvent, vr: number, vc: number, source: 'cell' |
 
 function closeAllMenus() {
   ctxMenu.open = false
+  ctxMenu.openSub = ''
   exportMenuOpen.value = false
   colDropOpen.value = false
   colFilterPop.open = false
@@ -2528,7 +2550,8 @@ function onGridKeyDown(e: KeyboardEvent) {
       <div class="exp-wrap" @click.stop>
         <button
           class="tb-icon-btn tb-drop-btn"
-          title="Export Results (Excel .xlsx / CSV / SQL INSERT)"
+          :disabled="exporting"
+          :title="exporting ? 'Exporting...' : 'Export Results (Excel .xlsx / CSV / SQL INSERT)'"
           @click="exportMenuOpen = !exportMenuOpen; ctxMenu.open = false; colDropOpen = false"
         >
           <svg viewBox="0 0 16 16" width="14" height="14">
@@ -2892,84 +2915,187 @@ function onGridKeyDown(e: KeyboardEvent) {
       class="ctx-menu"
       :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
       @click.stop
+      @mouseleave="ctxMenu.openSub = ''"
     >
-      <div class="ctx-item" @click="copySelection(false); ctxMenu.open = false">
+      <div class="ctx-item" @mouseenter="ctxMenu.openSub = ''" @click="copySelection(false); ctxMenu.open = false">
         <span>Copy</span>
         <span class="ctx-sc">Ctrl+C</span>
       </div>
-      <div class="ctx-item" @click="copySelection(true); ctxMenu.open = false">
-        <span>Copy with Header</span>
-        <span class="ctx-sc">Ctrl+Shift+C</span>
+
+      <div
+        class="ctx-item ctx-sub-wrap"
+        @mouseenter="ctxMenu.openSub = 'copy'"
+        @click="ctxMenu.openSub = ctxMenu.openSub === 'copy' ? '' : 'copy'"
+      >
+        <span>Copy Special</span>
+        <span class="ctx-sc">▸</span>
+        <div v-if="ctxMenu.openSub === 'copy'" class="ctx-sub" :class="{ left: ctxMenu.flipSubLeft }" @click.stop>
+          <div class="ctx-item" @click="copySelection(true); ctxMenu.open = false">
+            <span>Copy with Header</span>
+            <span class="ctx-sc">Ctrl+Shift+C</span>
+          </div>
+          <div class="ctx-item" @click="copyHeadersOnly(); ctxMenu.open = false">
+            <span>Copy Header</span>
+          </div>
+          <div class="ctx-item" @click="copyAsExpressionList(); ctxMenu.open = false">
+            <span>Copy as Expression List</span>
+          </div>
+          <div class="ctx-item" @click="copyAsSqlInserts(); ctxMenu.open = false">
+            <span>Copy as SQL INSERT</span>
+          </div>
+        </div>
       </div>
-      <div class="ctx-item" @click="copyHeadersOnly(); ctxMenu.open = false">
-        <span>Copy Header</span>
-      </div>
-      <div class="ctx-item" @click="copyAsExpressionList(); ctxMenu.open = false">
-        <span>Copy as Expression List</span>
-      </div>
-      <div class="ctx-item" @click="copyAsSqlInserts(); ctxMenu.open = false">
-        <span>Copy as SQL INSERT</span>
-      </div>
-      <div class="ctx-item" :class="{ disabled: !editMode }" @click="editMode && pasteFromClipboard(); ctxMenu.open = false">
-        <span>Paste</span>
-        <span class="ctx-sc">Ctrl+V</span>
-      </div>
+
       <div
         v-if="editMode"
-        class="ctx-item"
-        :class="{ disabled: !hasSelection }"
-        @click="hasSelection && fillSelectedWithValue(); ctxMenu.open = false"
+        class="ctx-item ctx-sub-wrap"
+        @mouseenter="ctxMenu.openSub = 'edit'"
+        @click="ctxMenu.openSub = ctxMenu.openSub === 'edit' ? '' : 'edit'"
       >
-        <span>Fill Selected Value...</span>
-      </div>
-      <div
-        v-if="editMode"
-        class="ctx-item"
-        :class="{ disabled: !hasSelection }"
-        @click="hasSelection && fillDownSelected(); ctxMenu.open = false"
-      >
-        <span>Fill Down</span>
-        <span class="ctx-sc">Ctrl+D</span>
-      </div>
-      <div
-        v-if="editMode"
-        class="ctx-item"
-        :class="{ disabled: !hasSelection }"
-        @click="hasSelection && setSelectedToNull(); ctxMenu.open = false"
-      >
-        <span>Set Selected to NULL</span>
-      </div>
-      <div v-if="editMode" class="ctx-item" @click="addNewRow(); ctxMenu.open = false">
-        <span>Insert New Row</span>
-      </div>
-      <div
-        v-if="editMode"
-        class="ctx-item"
-        :class="{ disabled: !hasSelection }"
-        @click="hasSelection && duplicateSelectedRows(); ctxMenu.open = false"
-      >
-        <span>Duplicate Row</span>
-      </div>
-      <div
-        v-if="editMode"
-        class="ctx-item"
-        :class="{ disabled: pendingChangeCount === 0 }"
-        @click="pendingChangeCount > 0 && discardPendingEdits(); ctxMenu.open = false"
-      >
-        <span>Discard Pending Changes</span>
+        <span>Edit</span>
+        <span class="ctx-sc">▸</span>
+        <div v-if="ctxMenu.openSub === 'edit'" class="ctx-sub" :class="{ left: ctxMenu.flipSubLeft }" @click.stop>
+          <div class="ctx-item" @click="pasteFromClipboard(); ctxMenu.open = false">
+            <span>Paste</span>
+            <span class="ctx-sc">Ctrl+V</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: !hasSelection }"
+            @click="hasSelection && fillSelectedWithValue(); ctxMenu.open = false"
+          >
+            <span>Fill Selected Value...</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: !hasSelection }"
+            @click="hasSelection && fillDownSelected(); ctxMenu.open = false"
+          >
+            <span>Fill Down</span>
+            <span class="ctx-sc">Ctrl+D</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: !hasSelection }"
+            @click="hasSelection && setSelectedToNull(); ctxMenu.open = false"
+          >
+            <span>Set Selected to NULL</span>
+          </div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item" @click="addNewRow(); ctxMenu.open = false">
+            <span>Insert New Row</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: !hasSelection }"
+            @click="hasSelection && duplicateSelectedRows(); ctxMenu.open = false"
+          >
+            <span>Duplicate Row</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: pendingChangeCount === 0 }"
+            @click="pendingChangeCount > 0 && discardPendingEdits(); ctxMenu.open = false"
+          >
+            <span>Discard Pending Changes</span>
+          </div>
+        </div>
       </div>
 
       <div class="ctx-sep"></div>
 
-      <div class="ctx-item" @click="selectAll(); ctxMenu.open = false">
-        <span>Select All</span>
-        <span class="ctx-sc">Ctrl+A</span>
+      <div
+        class="ctx-item ctx-sub-wrap"
+        @mouseenter="ctxMenu.openSub = 'filter'"
+        @click="ctxMenu.openSub = ctxMenu.openSub === 'filter' ? '' : 'filter'"
+      >
+        <span>Filter</span>
+        <span class="ctx-sc">▸</span>
+        <div v-if="ctxMenu.openSub === 'filter'" class="ctx-sub" :class="{ left: ctxMenu.flipSubLeft }" @click.stop>
+          <div
+            class="ctx-item"
+            :class="{ disabled: ctxMenu.targetVr < 0 || visibleColumns[ctxMenu.targetVc] === undefined }"
+            @click="ctxMenu.targetVr >= 0 && visibleColumns[ctxMenu.targetVc] && filterByCellValue(ctxMenu.targetVr, ctxMenu.targetVc, false); ctxMenu.open = false"
+          >
+            <span>Filter by This Value</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: ctxMenu.targetVr < 0 || visibleColumns[ctxMenu.targetVc] === undefined }"
+            @click="ctxMenu.targetVr >= 0 && visibleColumns[ctxMenu.targetVc] && filterByCellValue(ctxMenu.targetVr, ctxMenu.targetVc, true); ctxMenu.open = false"
+          >
+            <span>Exclude This Value</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: visibleColumns[ctxMenu.targetVc] === undefined }"
+            @click="
+              visibleColumns[ctxMenu.targetVc] &&
+                openColFilterPopup(visibleColumns[ctxMenu.targetVc].origIdx, { clientX: ctxMenu.x, clientY: ctxMenu.y });
+              ctxMenu.open = false
+            "
+          >
+            <span>Filter Column...</span>
+          </div>
+          <div v-if="activeColFilterEntries.length > 0" class="ctx-sep"></div>
+          <div
+            v-if="visibleColumns[ctxMenu.targetVc] && colFilters[visibleColumns[ctxMenu.targetVc].origIdx]"
+            class="ctx-item"
+            @click="clearSingleColFilter(visibleColumns[ctxMenu.targetVc].origIdx); ctxMenu.open = false"
+          >
+            <span>Clear Column Filter</span>
+          </div>
+          <div
+            v-if="activeColFilterEntries.length > 0"
+            class="ctx-item"
+            @click="clearAllColFilters(); ctxMenu.open = false"
+          >
+            <span>Clear All Column Filters</span>
+          </div>
+        </div>
       </div>
-      <div class="ctx-item" @click="selectSingleRow(ctxMenu.targetVr); ctxMenu.open = false">
-        <span>Select Row</span>
+
+      <div
+        class="ctx-item ctx-sub-wrap"
+        @mouseenter="ctxMenu.openSub = 'sort'"
+        @click="ctxMenu.openSub = ctxMenu.openSub === 'sort' ? '' : 'sort'"
+      >
+        <span>Sort</span>
+        <span class="ctx-sc">▸</span>
+        <div v-if="ctxMenu.openSub === 'sort'" class="ctx-sub" :class="{ left: ctxMenu.flipSubLeft }" @click.stop>
+          <div
+            class="ctx-item"
+            :class="{ disabled: visibleColumns[ctxMenu.targetVc] === undefined }"
+            @click="visibleColumns[ctxMenu.targetVc] && setColumnSort(visibleColumns[ctxMenu.targetVc].origIdx, 'asc')"
+          >
+            <span>Sort Ascending</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: visibleColumns[ctxMenu.targetVc] === undefined }"
+            @click="visibleColumns[ctxMenu.targetVc] && setColumnSort(visibleColumns[ctxMenu.targetVc].origIdx, 'desc')"
+          >
+            <span>Sort Descending</span>
+          </div>
+          <div class="ctx-item" @click="sortCaseSensitive = !sortCaseSensitive; ctxMenu.open = false">
+            <span>Sort Case Sensitive</span>
+            <span v-if="sortCaseSensitive" class="ctx-sc">✓</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: sortSpecs.length === 0 }"
+            @click="sortSpecs.length > 0 && clearSort(); ctxMenu.open = false"
+          >
+            <span>Clear Sort</span>
+          </div>
+        </div>
       </div>
+
+      <div class="ctx-sep"></div>
+
       <div
         class="ctx-item"
+        @mouseenter="ctxMenu.openSub = ''"
         @click="
           openLobForCell(
             displayRowKeys[ctxMenu.targetVr] ?? 0,
@@ -2978,132 +3104,100 @@ function onGridKeyDown(e: KeyboardEvent) {
           ctxMenu.open = false
         "
       >
-        <span>Open Cell Viewer / LOB...</span>
-      </div>
-      <div class="ctx-item" @click="computeColumnTotals(); ctxMenu.open = false">
-        <span>Column Totals</span>
-      </div>
-      <div
-        class="ctx-item"
-        :class="{ disabled: !activeColumnInfo }"
-        @click="activeColumnInfo && openColumnDetailModal(); ctxMenu.open = false"
-      >
-        <span>Column Information...</span>
-      </div>
-      <div
-        class="ctx-item"
-        :class="{ disabled: !(result.sourceTable || resolvedDictTable) || colDictLoading }"
-        @click="(result.sourceTable || resolvedDictTable) && !colDictLoading && loadColumnDictMeta(true); ctxMenu.open = false"
-      >
-        <span>Reload Column Metadata</span>
-      </div>
-      <div
-        class="ctx-item"
-        :class="{ disabled: !isColOrderCustom }"
-        @click="isColOrderCustom && resetColumnOrder(); ctxMenu.open = false"
-      >
-        <span>Reset Column Order</span>
+        <span>View Cell / LOB...</span>
       </div>
 
-      <div class="ctx-sep"></div>
-
       <div
-        class="ctx-item"
-        :class="{ disabled: ctxMenu.targetVr < 0 || visibleColumns[ctxMenu.targetVc] === undefined }"
-        @click="ctxMenu.targetVr >= 0 && visibleColumns[ctxMenu.targetVc] && filterByCellValue(ctxMenu.targetVr, ctxMenu.targetVc, false); ctxMenu.open = false"
+        class="ctx-item ctx-sub-wrap"
+        @mouseenter="ctxMenu.openSub = 'column'"
+        @click="ctxMenu.openSub = ctxMenu.openSub === 'column' ? '' : 'column'"
       >
-        <span>Filter by This Value</span>
-      </div>
-      <div
-        class="ctx-item"
-        :class="{ disabled: ctxMenu.targetVr < 0 || visibleColumns[ctxMenu.targetVc] === undefined }"
-        @click="ctxMenu.targetVr >= 0 && visibleColumns[ctxMenu.targetVc] && filterByCellValue(ctxMenu.targetVr, ctxMenu.targetVc, true); ctxMenu.open = false"
-      >
-        <span>Exclude This Value</span>
-      </div>
-      <div
-        class="ctx-item"
-        :class="{ disabled: visibleColumns[ctxMenu.targetVc] === undefined }"
-        @click="
-          visibleColumns[ctxMenu.targetVc] &&
-            openColFilterPopup(visibleColumns[ctxMenu.targetVc].origIdx, { clientX: ctxMenu.x, clientY: ctxMenu.y })
-        "
-      >
-        <span>Filter Column...</span>
-      </div>
-      <div
-        v-if="visibleColumns[ctxMenu.targetVc] && colFilters[visibleColumns[ctxMenu.targetVc].origIdx]"
-        class="ctx-item"
-        @click="clearSingleColFilter(visibleColumns[ctxMenu.targetVc].origIdx); ctxMenu.open = false"
-      >
-        <span>Clear Column Filter</span>
-      </div>
-      <div
-        v-if="activeColFilterEntries.length > 0"
-        class="ctx-item"
-        @click="clearAllColFilters(); ctxMenu.open = false"
-      >
-        <span>Clear All Column Filters</span>
+        <span>Column</span>
+        <span class="ctx-sc">▸</span>
+        <div v-if="ctxMenu.openSub === 'column'" class="ctx-sub" :class="{ left: ctxMenu.flipSubLeft }" @click.stop>
+          <div class="ctx-item" @click="computeColumnTotals(); ctxMenu.open = false">
+            <span>Column Totals</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: !activeColumnInfo }"
+            @click="activeColumnInfo && openColumnDetailModal(); ctxMenu.open = false"
+          >
+            <span>Column Information...</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: !(result.sourceTable || resolvedDictTable) || colDictLoading }"
+            @click="(result.sourceTable || resolvedDictTable) && !colDictLoading && loadColumnDictMeta(true); ctxMenu.open = false"
+          >
+            <span>Reload Column Metadata</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: !isColOrderCustom }"
+            @click="isColOrderCustom && resetColumnOrder(); ctxMenu.open = false"
+          >
+            <span>Reset Column Order</span>
+          </div>
+        </div>
       </div>
 
-      <div class="ctx-sep"></div>
-
       <div
-        class="ctx-item"
-        :class="{ disabled: visibleColumns[ctxMenu.targetVc] === undefined }"
-        @click="visibleColumns[ctxMenu.targetVc] && setColumnSort(visibleColumns[ctxMenu.targetVc].origIdx, 'asc')"
+        class="ctx-item ctx-sub-wrap"
+        @mouseenter="ctxMenu.openSub = 'select'"
+        @click="ctxMenu.openSub = ctxMenu.openSub === 'select' ? '' : 'select'"
       >
-        <span>Sort Ascending</span>
-      </div>
-      <div
-        class="ctx-item"
-        :class="{ disabled: visibleColumns[ctxMenu.targetVc] === undefined }"
-        @click="visibleColumns[ctxMenu.targetVc] && setColumnSort(visibleColumns[ctxMenu.targetVc].origIdx, 'desc')"
-      >
-        <span>Sort Descending</span>
-      </div>
-      <div class="ctx-item" @click="sortCaseSensitive = !sortCaseSensitive; ctxMenu.open = false">
-        <span>Sort Case Sensitive</span>
-        <span v-if="sortCaseSensitive" class="ctx-sc">✓</span>
-      </div>
-      <div
-        class="ctx-item"
-        :class="{ disabled: sortSpecs.length === 0 }"
-        @click="sortSpecs.length > 0 && clearSort(); ctxMenu.open = false"
-      >
-        <span>Clear Sort</span>
-      </div>
-
-      <div class="ctx-sep"></div>
-
-      <div
-        class="ctx-item"
-        :class="{ disabled: !result.hasMore || running }"
-        @click="result.hasMore && !running && emit('fetchNext'); ctxMenu.open = false"
-      >
-        <span>Fetch Next Page</span>
-        <span class="ctx-sc">Alt+PgDn</span>
-      </div>
-      <div
-        class="ctx-item"
-        :class="{ disabled: !result.hasMore || running }"
-        @click="result.hasMore && !running && emit('fetchAll'); ctxMenu.open = false"
-      >
-        <span>Fetch Last Page (All)</span>
-        <span class="ctx-sc">Alt+End</span>
+        <span>Select</span>
+        <span class="ctx-sc">▸</span>
+        <div v-if="ctxMenu.openSub === 'select'" class="ctx-sub" :class="{ left: ctxMenu.flipSubLeft }" @click.stop>
+          <div class="ctx-item" @click="selectAll(); ctxMenu.open = false">
+            <span>Select All</span>
+            <span class="ctx-sc">Ctrl+A</span>
+          </div>
+          <div class="ctx-item" @click="selectSingleRow(ctxMenu.targetVr); ctxMenu.open = false">
+            <span>Select Row</span>
+          </div>
+        </div>
       </div>
 
       <div class="ctx-sep"></div>
 
       <div
         class="ctx-item ctx-sub-wrap"
-        @mouseenter="ctxMenu.exportSubOpen = true"
-        @mouseleave="ctxMenu.exportSubOpen = false"
-        @click="ctxMenu.exportSubOpen = !ctxMenu.exportSubOpen"
+        :class="{ disabled: !result.hasMore || running }"
+        @mouseenter="ctxMenu.openSub = 'fetch'"
+        @click="ctxMenu.openSub = ctxMenu.openSub === 'fetch' ? '' : 'fetch'"
+      >
+        <span>Fetch Rows</span>
+        <span class="ctx-sc">▸</span>
+        <div v-if="ctxMenu.openSub === 'fetch'" class="ctx-sub up" :class="{ left: ctxMenu.flipSubLeft }" @click.stop>
+          <div
+            class="ctx-item"
+            :class="{ disabled: !result.hasMore || running }"
+            @click="result.hasMore && !running && emit('fetchNext'); ctxMenu.open = false"
+          >
+            <span>Fetch Next Page</span>
+            <span class="ctx-sc">Alt+PgDn</span>
+          </div>
+          <div
+            class="ctx-item"
+            :class="{ disabled: !result.hasMore || running }"
+            @click="result.hasMore && !running && emit('fetchAll'); ctxMenu.open = false"
+          >
+            <span>Fetch Last Page (All)</span>
+            <span class="ctx-sc">Alt+End</span>
+          </div>
+        </div>
+      </div>
+
+      <div
+        class="ctx-item ctx-sub-wrap"
+        @mouseenter="ctxMenu.openSub = 'export'"
+        @click="ctxMenu.openSub = ctxMenu.openSub === 'export' ? '' : 'export'"
       >
         <span>Export Results</span>
         <span class="ctx-sc">▸</span>
-        <div v-if="ctxMenu.exportSubOpen" class="ctx-sub" :class="{ left: ctxMenu.flipSubLeft }">
+        <div v-if="ctxMenu.openSub === 'export'" class="ctx-sub up" :class="{ left: ctxMenu.flipSubLeft }" @click.stop>
           <div class="ctx-item" @click="ctxMenu.open = false; handleExport('xlsx')">Excel (.xlsx)</div>
           <div class="ctx-item" @click="ctxMenu.open = false; handleExport('csv')">CSV (.csv)</div>
           <div class="ctx-item" @click="ctxMenu.open = false; handleExport('sql')">SQL INSERT (.sql)</div>
@@ -3665,7 +3759,7 @@ function onGridKeyDown(e: KeyboardEvent) {
 .ctx-menu {
   position: fixed;
   z-index: var(--z-context);
-  min-width: 220px;
+  min-width: 196px;
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: 3px;
@@ -3702,7 +3796,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   position: absolute;
   top: -3px;
   left: 100%;
-  min-width: 145px;
+  min-width: 185px;
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
   border-radius: 3px;
@@ -3712,6 +3806,10 @@ function onGridKeyDown(e: KeyboardEvent) {
 .ctx-sub.left {
   left: auto;
   right: 100%;
+}
+.ctx-sub.up {
+  top: auto;
+  bottom: -3px;
 }
 .data-tbl td.modified {
   background: var(--env-qas-bg);

@@ -74,7 +74,6 @@ watch(
 async function save() {
   busy.value = true
   try {
-    form.value.warnPrdUnsafeDml = form.value.unsafeDmlGuardMode !== 'never'
     await connStore.savePreferences(form.value)
     connStore.settingsOpen = false
   } finally {

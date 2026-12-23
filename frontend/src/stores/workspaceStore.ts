@@ -1,5 +1,5 @@
 import { defineStore } from 'pinia'
-import { reactive, computed } from 'vue'
+import { reactive } from 'vue'
 import { azurApi, isWailsRuntime, type QueryResultSet } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
 import { useToastStore } from './toastStore'
@@ -200,8 +200,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     })
   }
 
-  const activeState = computed(() => ensureTabState(connStore.activeTabId))
-
   async function executeTab(tabId: string, selectedTextOverride?: string) {
     hookProgressEvents()
     const st = ensureTabState(tabId)
@@ -235,7 +233,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const envLabel = envTag || 'current'
     const isPrd = envTag === 'PRD'
 
-    const dmlMode = connStore.settings.unsafeDmlGuardMode || (connStore.settings.warnPrdUnsafeDml ? 'all' : 'never')
+    const dmlMode = connStore.settings.unsafeDmlGuardMode || 'all'
     if (matchesEnvGuard(dmlMode, envTag)) {
       const hasTruncate = statements.some((s) => /^TRUNCATE\s+TABLE\b/i.test(s))
       const hasNoWhere = statements.some((s) => /^(DELETE|UPDATE)\b/i.test(s) && !/\bWHERE\b/i.test(s))
@@ -438,7 +436,6 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   return {
     stateMap,
-    activeState,
     ensureTabState,
     isSqlDirty,
     removeTabState,

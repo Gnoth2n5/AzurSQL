@@ -10,6 +10,7 @@ export type ShortcutAction =
   | 'formatSql'
   | 'toggleComment'
   | 'reloadCols'
+  | 'pasteAsIn'
 
 export const SHORTCUT_ORDER: ShortcutAction[] = [
   'execute',
@@ -22,7 +23,8 @@ export const SHORTCUT_ORDER: ShortcutAction[] = [
   'toggleSidebar',
   'formatSql',
   'toggleComment',
-  'reloadCols'
+  'reloadCols',
+  'pasteAsIn'
 ]
 
 export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
@@ -36,7 +38,8 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   toggleSidebar: 'Toggle Left Sidebar',
   formatSql: 'Format / Beautify SQL',
   toggleComment: 'Toggle Line Comment',
-  reloadCols: 'Reload Columns & Schema Cache'
+  reloadCols: 'Reload Columns & Schema Cache',
+  pasteAsIn: 'Paste as IN (...) List'
 }
 
 export const DEFAULT_KEY_BINDINGS: Record<ShortcutAction, string> = {
@@ -50,7 +53,8 @@ export const DEFAULT_KEY_BINDINGS: Record<ShortcutAction, string> = {
   toggleSidebar: 'Ctrl+B',
   formatSql: 'Ctrl+Shift+F',
   toggleComment: 'Ctrl+/',
-  reloadCols: 'Ctrl+Shift+R'
+  reloadCols: 'Ctrl+Shift+R',
+  pasteAsIn: 'Ctrl+Shift+I'
 }
 
 function normalizeKeyToken(e: KeyboardEvent): string {

@@ -19,7 +19,6 @@ type AppSettings struct {
 	AutoSelectDefault    bool   `json:"autoSelectDefault"`
 	CommitOnPost         bool   `json:"commitOnPost"`
 	ConfirmCommitMode    string `json:"confirmCommitMode"`  // prd | qas_prd | always | never
-	WarnPrdUnsafeDml     bool   `json:"warnPrdUnsafeDml"`   // legacy flag kept synced with UnsafeDmlGuardMode != "never"
 	UnsafeDmlGuardMode   string `json:"unsafeDmlGuardMode"` // all | qas_prd | prd | never
 	DefaultPageSize      int    `json:"defaultPageSize"`
 	GridShowNullLabel    bool   `json:"gridShowNullLabel"`
@@ -100,6 +99,7 @@ func DefaultKeyBindings() map[string]string {
 		"formatSql":     "Ctrl+Shift+F",
 		"toggleComment": "Ctrl+/",
 		"reloadCols":    "Ctrl+Shift+R",
+		"pasteAsIn":     "Ctrl+Shift+I",
 	}
 }
 
@@ -120,7 +120,6 @@ func DefaultSettings() AppSettings {
 		AutoSelectDefault:         true,
 		CommitOnPost:              false,
 		ConfirmCommitMode:         "prd",
-		WarnPrdUnsafeDml:          true,
 		UnsafeDmlGuardMode:        "all",
 		DefaultPageSize:           100,
 		GridShowNullLabel:         true,

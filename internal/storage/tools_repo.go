@@ -132,11 +132,6 @@ func (r *ToolsRepo) SaveSearchPreset(p SearchPreset) (SearchPreset, error) {
 	return p, nil
 }
 
-func (r *ToolsRepo) DeleteSearchPreset(id int64) error {
-	_, err := r.db.Exec(`DELETE FROM search_presets WHERE id = ?`, id)
-	return err
-}
-
 // --- Auto-Recovery Tabs ---
 
 func (r *ToolsRepo) SaveRecoverySnapshot(tabs []RecoveryTab) error {
@@ -197,11 +192,6 @@ func (r *ToolsRepo) LoadRecoverySnapshot() ([]RecoveryTab, error) {
 		out = append(out, t)
 	}
 	return out, rows.Err()
-}
-
-func (r *ToolsRepo) ClearRecoverySnapshot() error {
-	_, err := r.db.Exec(`DELETE FROM recovery_tabs`)
-	return err
 }
 
 // --- Query History (SQLite FTS5) ---

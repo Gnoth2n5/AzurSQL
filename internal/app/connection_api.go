@@ -109,14 +109,7 @@ func (a *ConnectionAPI) GetLogFilePath() string {
 func (a *ConnectionAPI) OpenLogFile() error {
 	p := a.GetLogFilePath()
 	applog.Info("APP", "Opening debug log file: %s", p)
-	switch stdruntime.GOOS {
-	case "windows":
-		return exec.Command("explorer.exe", p).Start()
-	case "darwin":
-		return exec.Command("open", p).Start()
-	default:
-		return exec.Command("xdg-open", p).Start()
-	}
+	return openWithOS(p)
 }
 
 func (a *ConnectionAPI) OpenLogFolder() error {

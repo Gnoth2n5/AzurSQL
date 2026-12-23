@@ -950,7 +950,7 @@ func readCursorRows(ac *activeCursor, limit int) ([][]CellValue, bool, error) {
 	}
 
 	colCount := len(ac.columns)
-	out := make([][]CellValue, 0, minInt(limit, 100))
+	out := make([][]CellValue, 0, min(limit, 100))
 
 	dest := make([]any, colCount)
 	ptrs := make([]any, colCount)
@@ -994,7 +994,7 @@ func formatCellValue(v any, col ColumnMeta) CellValue {
 				IsLOB:     true,
 				IsBinary:  true,
 				ByteLen:   len(val),
-				RawBase64: base64.StdEncoding.EncodeToString(val[:minInt(len(val), 1024*1024)]),
+				RawBase64: base64.StdEncoding.EncodeToString(val[:min(len(val), 1024*1024)]),
 			}
 		}
 		s := string(val)
@@ -1022,11 +1022,4 @@ func truncateStr(s string, maxLen int) string {
 		return s
 	}
 	return s[:maxLen]
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

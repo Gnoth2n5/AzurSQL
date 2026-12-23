@@ -57,7 +57,6 @@ export interface PipelineTabState {
   totalElapsedMs: number
   stepRuntime: Record<string, StepRuntimeState>
   importPreviews: Record<string, ImportPreviewResult>
-  importLoading: Record<string, boolean>
   expanded: Record<string, boolean>
   drawerOpen: boolean
   drawerMode: 'config' | 'statements' | 'params'
@@ -156,7 +155,6 @@ export const usePipelineStore = defineStore('pipeline', () => {
         totalElapsedMs: 0,
         stepRuntime: {},
         importPreviews: {},
-        importLoading: {},
         expanded: {},
         drawerOpen: false,
         drawerMode: 'config',
@@ -437,54 +435,6 @@ export const usePipelineStore = defineStore('pipeline', () => {
       }
     } catch (e) {
       toast.error('Export pipeline failed: ' + (e instanceof Error ? e.message : String(e)))
-    }
-  }
-
-  async function refreshImportPreview(tabId: string, stepId: string, resetColumns = false) {
-    const st = ensureTabState(tabId)
-    const step = st.draft.steps.find((s) => s.id === stepId)
-    if (!step || !step.importFilePath?.trim()) {
-      toast.warn('Choose an Excel or CSV file first.')
-      return
-    }
-    st.importLoading[stepId] = true
-    try {
-      const prev = await azurApi.previewImportFile({
-        filePath: step.importFilePath,
-        sheetName: step.importSheet || '',
-        delimiter: step.importDelimiter || ',',
-        hasHeader: step.importHasHeader !== false,
-        maxRows: 10
-      })
-      st.importPreviews[stepId] = prev
-      if (prev.activeSheet && !step.importSheet) {
-        step.importSheet = prev.activeSheet
-      }
-      if (resetColumns || !step.importColumns || step.importColumns.length === 0) {
-        step.importColumns = prev.suggestedColumns.map((c) => ({ ...c }))
-        st.dirtyConfig = true
-      }
-    } catch (e) {
-      toast.error('Preview failed: ' + (e instanceof Error ? e.message : String(e)))
-    } finally {
-      st.importLoading[stepId] = false
-    }
-  }
-
-  async function browseAndPreviewImport(tabId: string, stepId: string) {
-    const st = ensureTabState(tabId)
-    const step = st.draft.steps.find((s) => s.id === stepId)
-    if (!step) return
-    try {
-      const chosen = await azurApi.chooseImportFile()
-      if (!chosen) return
-      step.importFilePath = chosen
-      step.importSheet = ''
-      step.importColumns = []
-      st.dirtyConfig = true
-      await refreshImportPreview(tabId, stepId, true)
-    } catch (e) {
-      toast.error('Choose file failed: ' + (e instanceof Error ? e.message : String(e)))
     }
   }
 
@@ -969,8 +919,6 @@ export const usePipelineStore = defineStore('pipeline', () => {
     deleteCurrentPipeline,
     importPipeline,
     exportPipeline,
-    browseAndPreviewImport,
-    refreshImportPreview,
     refreshPreviewStatements,
     runPipeline,
     syncExternalTxChange,

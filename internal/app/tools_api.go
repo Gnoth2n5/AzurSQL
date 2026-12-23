@@ -49,10 +49,6 @@ func (a *ToolsAPI) SaveSearchPreset(p storage.SearchPreset) (storage.SearchPrese
 	return a.repo.SaveSearchPreset(p)
 }
 
-func (a *ToolsAPI) DeleteSearchPreset(id int64) error {
-	return a.repo.DeleteSearchPreset(id)
-}
-
 // --- Session Monitor & Locks ---
 
 func (a *ToolsAPI) ListOracleSessions(tabID, userFilter, machineFilter, statusFilter string) (services.MonitorSessionsResponse, error) {
@@ -75,10 +71,6 @@ func (a *ToolsAPI) SaveRecoverySnapshot(tabs []storage.RecoveryTab) error {
 
 func (a *ToolsAPI) LoadRecoverySnapshot() ([]storage.RecoveryTab, error) {
 	return a.repo.LoadRecoverySnapshot()
-}
-
-func (a *ToolsAPI) ClearRecoverySnapshot() error {
-	return a.repo.ClearRecoverySnapshot()
 }
 
 // --- Query History (FTS5) & Snippets ---

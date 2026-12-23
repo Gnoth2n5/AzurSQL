@@ -286,12 +286,6 @@ export const useToolsStore = defineStore('tools', () => {
     st.customPatterns = p.skipPatterns.filter((x) => !['*_LOG', '*TEMP*', '*_HIS'].includes(x.toUpperCase()))
   }
 
-  async function deleteSearchPreset(id: number) {
-    await azurApi.deleteSearchPreset(id)
-    searchPresets.value = await azurApi.listSearchPresets()
-    toast.success(`Search preset "${name}" saved.`)
-  }
-
   async function refreshMonitor(tabId: string) {
     const st = ensureMonitorState(tabId)
     if (!isWailsRuntime()) return
@@ -605,7 +599,6 @@ export const useToolsStore = defineStore('tools', () => {
     stopQuickSearch,
     saveSearchPreset,
     applySearchPreset,
-    deleteSearchPreset,
     refreshMonitor,
     killOracleSession,
     openHistoryModal,

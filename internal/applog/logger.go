@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"runtime/debug"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -237,7 +237,7 @@ func (l *Logger) pruneOldFilesLocked() {
 	if len(logNames) <= l.maxFiles {
 		return
 	}
-	sort.Strings(logNames)
+	slices.Sort(logNames)
 	excess := len(logNames) - l.maxFiles
 	for i := 0; i < excess; i++ {
 		if logNames[i] == filepath.Base(l.curPath) {

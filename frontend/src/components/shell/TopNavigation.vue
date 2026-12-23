@@ -372,7 +372,7 @@ async function openPluginsFolder() {
             <span>Toggle Line Comment</span><span class="m-key">{{ keyHint('toggleComment', 'Ctrl+/') }}</span>
           </div>
           <div class="m-item" @click="runAndClose(() => store.activeTabId && workspace.pasteAsInTabEditor(store.activeTabId, true))">
-            <span>Paste as IN (...) List</span><span class="m-key">Ctrl+Shift+I</span>
+            <span>Paste as IN (...) List</span><span class="m-key">{{ keyHint('pasteAsIn', 'Ctrl+Shift+I') }}</span>
           </div>
           <div class="m-item" @click="runAndClose(() => store.activeTabId && workspace.pasteAsInTabEditor(store.activeTabId, false))">
             <span>Paste as IN (...) Numbers</span><span class="m-key"></span>

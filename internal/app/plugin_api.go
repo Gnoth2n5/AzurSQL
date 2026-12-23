@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"os"
-	"os/exec"
-	stdruntime "runtime"
 	"strings"
 
 	"azursql/internal/applog"
@@ -51,14 +49,7 @@ func openOSFolder(dir string) error {
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return err
 	}
-	switch stdruntime.GOOS {
-	case "windows":
-		return exec.Command("explorer.exe", dir).Start()
-	case "darwin":
-		return exec.Command("open", dir).Start()
-	default:
-		return exec.Command("xdg-open", dir).Start()
-	}
+	return openWithOS(dir)
 }
 
 func (a *PluginAPI) OpenPluginsFolder() error {

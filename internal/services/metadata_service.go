@@ -349,7 +349,7 @@ func filterSchemaObjectsPrefixFirst(items []SchemaObjectHint, sub string, limit 
 	if limit <= 0 {
 		limit = 200
 	}
-	out := make([]SchemaObjectHint, 0, minInt(limit, len(items)))
+	out := make([]SchemaObjectHint, 0, min(limit, len(items)))
 	if sub == "" {
 		for _, it := range items {
 			out = append(out, it)

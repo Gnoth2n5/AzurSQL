@@ -240,7 +240,6 @@ onMounted(() => {
     editor.addAction({
       id: 'azursql.pasteAsInStrings',
       label: 'Paste as IN (...) List',
-      keybindings: [monacoApi.KeyMod.CtrlCmd | monacoApi.KeyMod.Shift | monacoApi.KeyCode.KeyI],
       contextMenuGroupId: '9_cutcopypaste',
       contextMenuOrder: 3.5,
       run: () => {

@@ -71,7 +71,6 @@ export function createDefaultSettings(): AppSettings {
     autoSelectDefault: true,
     commitOnPost: false,
     confirmCommitMode: 'prd',
-    warnPrdUnsafeDml: true,
     unsafeDmlGuardMode: 'all',
     defaultPageSize: 100,
     gridShowNullLabel: true,
@@ -513,15 +512,6 @@ export const useConnectionStore = defineStore('connection', () => {
     connections.value = conns
   }
 
-  async function reloadTNS(path: string) {
-    if (!isWailsRuntime()) return
-    const entries = await azurApi.listTNSEntries(path)
-    tnsDiscovery.value.activeFile = path
-    tnsEntries.value = entries
-    settings.value.tnsAdminPath = path
-    await azurApi.saveSettings(settings.value)
-  }
-
   async function browseTNSFile() {
     if (!isWailsRuntime()) return
     const d = await azurApi.chooseTNSFile()
@@ -837,7 +827,6 @@ export const useConnectionStore = defineStore('connection', () => {
     closeTab,
     openLogonModal,
     refreshCatalog,
-    reloadTNS,
     browseTNSFile,
     autoDetectTNS,
     connectWithProfile,

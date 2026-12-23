@@ -371,6 +371,12 @@ function onKeyDown(e: KeyboardEvent) {
     if (store.activeTabId) {
       workspace.toggleCommentTabEditor(store.activeTabId)
     }
+  } else if (matchesShortcut(e, kb.pasteAsIn)) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (store.activeTabId) {
+      workspace.pasteAsInTabEditor(store.activeTabId, true)
+    }
   } else if (matchesShortcut(e, kb.reloadCols)) {
     e.preventDefault()
     e.stopPropagation()

@@ -4,7 +4,9 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
+	"time"
 
 	"azursql/internal/applog"
 	"azursql/internal/services"
@@ -16,13 +18,14 @@ import (
 // QueryAPI exposes SQL/PLSQL execution, lazy cursor pagination, inline ROWID edits,
 // and native export dialogs to the Wails frontend.
 type QueryAPI struct {
-	ctx   context.Context
-	query *services.QueryService
-	repo  *storage.ConnectionRepo
+	ctx     context.Context
+	query   *services.QueryService
+	repo    *storage.ConnectionRepo
+	dataDir string
 }
 
-func NewQueryAPI(query *services.QueryService, repo *storage.ConnectionRepo) *QueryAPI {
-	return &QueryAPI{query: query, repo: repo}
+func NewQueryAPI(query *services.QueryService, repo *storage.ConnectionRepo, dataDir string) *QueryAPI {
+	return &QueryAPI{query: query, repo: repo, dataDir: dataDir}
 }
 
 func (a *QueryAPI) SetContext(ctx context.Context) {
@@ -113,7 +116,21 @@ func (a *QueryAPI) ChooseExportPath(defaultName, format string) (string, error) 
 			}
 		}
 	}
-	return runtime.SaveFileDialog(a.ctx, opts)
+	if opts.DefaultDirectory == "" && a.dataDir != "" {
+		fallbackDir := filepath.Join(a.dataDir, "export")
+		if mkErr := os.MkdirAll(fallbackDir, 0o755); mkErr == nil {
+			opts.DefaultDirectory = fallbackDir
+		}
+	}
+	start := time.Now()
+	path, err := runtime.SaveFileDialog(a.ctx, opts)
+	elapsedMs := time.Since(start).Milliseconds()
+	if err != nil {
+		applog.Error("EXPORT", "ChooseExportPath failed format=%s dir=%q elapsedMs=%d err=%v", ext, opts.DefaultDirectory, elapsedMs, err)
+		return "", err
+	}
+	applog.Info("EXPORT", "ChooseExportPath format=%s dir=%q cancelled=%t elapsedMs=%d", ext, opts.DefaultDirectory, path == "", elapsedMs)
+	return path, nil
 }
 
 func (a *QueryAPI) ExportResult(req services.ExportRequest) (services.ExportSummary, error) {
@@ -121,9 +138,15 @@ func (a *QueryAPI) ExportResult(req services.ExportRequest) (services.ExportSumm
 	if ctx == nil {
 		ctx = context.Background()
 	}
+	start := time.Now()
 	sum, err := a.query.ExportResult(ctx, req)
+	elapsedMs := time.Since(start).Milliseconds()
 	if err != nil {
-		applog.Error("EXPORT", "ExportResult failed format=%s path=%s err=%v", req.Format, req.FilePath, err)
+		applog.Error("EXPORT", "ExportResult failed format=%s rowsIn=%d streamAll=%t elapsedMs=%d path=%s err=%v",
+			req.Format, len(req.Rows), req.StreamAll, elapsedMs, req.FilePath, err)
+		return sum, err
 	}
-	return sum, err
+	applog.Info("EXPORT", "ExportResult ok format=%s rowsIn=%d rowsOut=%d streamAll=%t elapsedMs=%d path=%s",
+		sum.Format, len(req.Rows), sum.RowCount, req.StreamAll, elapsedMs, sum.FilePath)
+	return sum, nil
 }
