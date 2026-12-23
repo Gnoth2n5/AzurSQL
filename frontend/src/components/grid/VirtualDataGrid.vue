@@ -223,6 +223,17 @@ const ctxMenu = reactive<{
   targetVc: -1
 })
 
+let selAutoScrollRaf: number | null = null
+let lastSelClientX = 0
+let lastSelClientY = 0
+
+function stopSelAutoScroll() {
+  if (selAutoScrollRaf !== null) {
+    cancelAnimationFrame(selAutoScrollRaf)
+    selAutoScrollRaf = null
+  }
+}
+
 function resetSelection() {
   selectionMode.value = 'none'
   selAnchor.value = null
@@ -728,17 +739,6 @@ function onRowNumMouseEnter(vr: number) {
   selFocus.value = { vr, vc: Math.max(0, visibleColumns.value.length - 1) }
 }
 
-let selAutoScrollRaf: number | null = null
-let lastSelClientX = 0
-let lastSelClientY = 0
-
-function stopSelAutoScroll() {
-  if (selAutoScrollRaf !== null) {
-    cancelAnimationFrame(selAutoScrollRaf)
-    selAutoScrollRaf = null
-  }
-}
-
 function updateDragSelectionFromPoint(clientX: number, clientY: number) {
   if (isDragging.value === 'none' || !selAnchor.value || !scrollRef.value) return
   const maxVr = displayRowKeys.value.length - 1
@@ -830,9 +830,17 @@ function startSelAutoScroll(clientX: number, clientY: number) {
   }
 }
 
-// Pointer-based Column Header Reorder Drag (WebView2-safe)
-let colDragCandidate: { origIdx: number; startX: number; startY: number } | null = null
-const draggingColOrigIdx = ref<number | null>(null)
+// Pointer-based Column Header Reorder Drag (WebView2-safe, supports multi-column drag)
+let colDragCandidate: {
+  origIndices: number[]
+  clickedVc: number
+  collapseOnClick: boolean
+  startX: number
+  startY: number
+} | null = null
+const draggingColOrigIndices = ref<number[]>([])
+const draggingColSet = computed(() => new Set(draggingColOrigIndices.value))
+const isColDragging = computed(() => draggingColOrigIndices.value.length > 0)
 const colDragPos = reactive({ x: 0, y: 0 })
 const colDropTarget = ref<{ targetOrigIdx: number; side: 'left' | 'right' } | null>(null)
 let colAutoScrollRaf: number | null = null
@@ -847,7 +855,7 @@ function stopColAutoScroll() {
 }
 
 function updateColDropTarget(clientX: number, clientY: number) {
-  if (draggingColOrigIdx.value === null) return
+  if (!isColDragging.value) return
   const sr = scrollRef.value
   let probeY = clientY
   if (sr) {
@@ -861,7 +869,7 @@ function updateColDropTarget(clientX: number, clientY: number) {
   const th = el?.closest('th[data-col-orig]') as HTMLElement | null
   if (th) {
     const targetOrigIdx = Number(th.dataset.colOrig)
-    if (targetOrigIdx !== draggingColOrigIdx.value) {
+    if (!draggingColSet.value.has(targetOrigIdx)) {
       const rect = th.getBoundingClientRect()
       const side: 'left' | 'right' = clientX < rect.left + rect.width / 2 ? 'left' : 'right'
       colDropTarget.value = { targetOrigIdx, side }
@@ -872,7 +880,7 @@ function updateColDropTarget(clientX: number, clientY: number) {
 }
 
 function tickColAutoScroll() {
-  if (draggingColOrigIdx.value === null) {
+  if (!isColDragging.value) {
     colAutoScrollRaf = null
     return
   }
@@ -916,15 +924,37 @@ function onColHeaderMouseDown(vc: number, e: MouseEvent) {
     selAnchor.value = { vr: 0, vc }
     selFocus.value = { vr: Math.max(0, displayRowKeys.value.length - 1), vc }
   } else {
-    selectionMode.value = 'cols'
-    selectedColVcs.clear()
-    selectedColVcs.add(vc)
-    selectedRowVrs.clear()
-    selAnchor.value = { vr: 0, vc }
-    selFocus.value = { vr: Math.max(0, displayRowKeys.value.length - 1), vc }
-    const colItem = visibleColumns.value[vc]
-    if (colItem) {
-      colDragCandidate = { origIdx: colItem.origIdx, startX: e.clientX, startY: e.clientY }
+    const alreadyMultiSelected =
+      selectionMode.value === 'cols' && selectedColVcs.has(vc) && selectedColVcs.size > 1
+    if (alreadyMultiSelected) {
+      const origIndices = Array.from(selectedColVcs)
+        .sort((a, b) => a - b)
+        .map((c) => visibleColumns.value[c]?.origIdx)
+        .filter((i): i is number => i !== undefined)
+      colDragCandidate = {
+        origIndices,
+        clickedVc: vc,
+        collapseOnClick: true,
+        startX: e.clientX,
+        startY: e.clientY
+      }
+    } else {
+      selectionMode.value = 'cols'
+      selectedColVcs.clear()
+      selectedColVcs.add(vc)
+      selectedRowVrs.clear()
+      selAnchor.value = { vr: 0, vc }
+      selFocus.value = { vr: Math.max(0, displayRowKeys.value.length - 1), vc }
+      const colItem = visibleColumns.value[vc]
+      if (colItem) {
+        colDragCandidate = {
+          origIndices: [colItem.origIdx],
+          clickedVc: vc,
+          collapseOnClick: false,
+          startX: e.clientX,
+          startY: e.clientY
+        }
+      }
     }
   }
 }
@@ -1446,7 +1476,6 @@ async function postInlineEdits() {
     newRows.value = []
     activeEditCell.value = null
 
-    emit('refreshAfterPost', { message: res.message, reload: hadInserts })
     if (connStore.settings.commitOnPost) {
       const committedInfo = await azurApi.commitTab(props.tabId)
       connStore.updateTabSession(committedInfo)
@@ -1454,6 +1483,7 @@ async function postInlineEdits() {
     } else {
       toast.success(res.message || 'Changes posted to Oracle (press F10 to Commit).')
     }
+    emit('refreshAfterPost', { message: res.message, reload: hadInserts })
   } catch (e) {
     toast.error('Post failed: ' + (e instanceof Error ? e.message : String(e)))
   } finally {
@@ -1593,22 +1623,28 @@ function applyTabularPaste(startVr: number, startVc: number, rawClip: string) {
   let updated = 0
   let addedRows = 0
 
-  // Single scalar value without tabs/newlines fills multi-cell selection if active
-  if (grid.length === 1 && grid[0].length === 1 && selectionMode.value === 'cells') {
+  // Single scalar value without tabs/newlines fills multi-cell or column selection if active
+  if (
+    grid.length === 1 &&
+    grid[0].length === 1 &&
+    (selectionMode.value === 'cells' || selectionMode.value === 'cols')
+  ) {
     const val = grid[0][0]
     const isNull = val === '' || val === '{NULL}'
-    const { vrs, vcs } = getSelectedMatrix()
+    const { vrs, editableVcs } = getEditableSelection()
+    if (vrs.length > 1 && !checkBulkRowLimit(vrs.length, 'Bulk paste')) return
     for (const vr of vrs) {
       const rowKey = displayRowKeys.value[vr]
       if (rowKey === undefined) continue
-      for (const vc of vcs) {
+      for (const vc of editableVcs) {
         const colItem = visibleColumns.value[vc]
-        if (!colItem || colItem.col.isRowId || colItem.col.isBinary) continue
+        if (!colItem) continue
         setCellValueByRowKey(rowKey, colItem.origIdx, isNull ? '' : val, isNull)
         updated++
       }
     }
   } else {
+    if (grid.length > BULK_EDIT_MAX_ROWS && !checkBulkRowLimit(grid.length, 'Bulk paste')) return
     // 1-to-1 per-column paste; auto-appends pending new rows if clipboard spans past the bottom
     for (let rOff = 0; rOff < grid.length; rOff++) {
       const vr = startVr + rOff
@@ -1636,6 +1672,133 @@ function applyTabularPaste(startVr: number, startVc: number, rawClip: string) {
   )
 }
 
+const BULK_EDIT_MAX_ROWS = 100
+
+function checkBulkRowLimit(vrsLen: number, actionLabel: string): boolean {
+  if (vrsLen > BULK_EDIT_MAX_ROWS) {
+    toast.warn(
+      `${actionLabel} is limited to ${BULK_EDIT_MAX_ROWS} rows (selected ${vrsLen}). Write a SQL UPDATE statement for large updates.`
+    )
+    return false
+  }
+  if (
+    (selectionMode.value === 'cols' || selectionMode.value === 'all') &&
+    props.result.hasMore &&
+    !quickFilter.value.trim() &&
+    vrsLen >= BULK_EDIT_MAX_ROWS
+  ) {
+    toast.warn(
+      `${actionLabel} is blocked: query has more than ${BULK_EDIT_MAX_ROWS} rows (${vrsLen}+). Write a SQL UPDATE statement for large updates.`
+    )
+    return false
+  }
+  return true
+}
+
+function getEditableSelection(): { vrs: number[]; editableVcs: number[] } {
+  const { vrs, vcs } = getSelectedMatrix()
+  const editableVcs = vcs.filter((vc) => {
+    const colItem = visibleColumns.value[vc]
+    return Boolean(colItem && !colItem.col.isRowId && !colItem.col.hidden && !colItem.col.isBinary)
+  })
+  return { vrs, editableVcs }
+}
+
+async function fillSelectedWithValue() {
+  if (!editMode.value || !hasSelection.value) return
+  if (activeEditCell.value) commitCellInput(false)
+  const { vrs, editableVcs } = getEditableSelection()
+  if (vrs.length === 0 || editableVcs.length === 0) {
+    toast.warn('No editable cells selected.')
+    return
+  }
+  if (!checkBulkRowLimit(vrs.length, 'Bulk fill')) return
+
+  const firstCol = visibleColumns.value[editableVcs[0]]
+  const colLabel =
+    editableVcs.length === 1 ? (firstCol?.col.name ?? 'column') : `${editableVcs.length} columns`
+  const firstKey = displayRowKeys.value[vrs[0]]
+  const firstCell =
+    firstKey !== undefined && firstCol ? getCellDisplay(firstKey, firstCol.origIdx) : null
+  const defaultValue = firstCell && !firstCell.isNull ? firstCell.text : ''
+
+  const notes: string[] = []
+  if (quickFilter.value.trim()) notes.push('filtered view')
+  if (props.result.hasMore) notes.push(`only ${vrs.length} loaded rows; more unfetched rows exist`)
+  const message = `Set value for ${colLabel} across ${vrs.length} row(s)${notes.length ? ` (${notes.join('; ')})` : ''}:`
+
+  const val = await dialog.prompt({
+    title: 'Fill Selected Cells',
+    message,
+    defaultValue,
+    placeholder: 'Enter value...',
+    confirmLabel: 'Fill'
+  })
+  if (val === null) return
+
+  let updated = 0
+  for (const vr of vrs) {
+    const rowKey = displayRowKeys.value[vr]
+    if (rowKey === undefined) continue
+    for (const vc of editableVcs) {
+      const colItem = visibleColumns.value[vc]
+      if (!colItem) continue
+      setCellValueByRowKey(rowKey, colItem.origIdx, val, false)
+      updated++
+    }
+  }
+  toast.success(`Updated ${updated} cell(s) across ${vrs.length} row(s) (pending Post).`)
+}
+
+function fillDownSelected() {
+  if (!editMode.value || !hasSelection.value) return
+  if (activeEditCell.value) commitCellInput(false)
+  const { vrs, editableVcs } = getEditableSelection()
+  if (editableVcs.length === 0) return
+  if (vrs.length < 2) {
+    toast.info('Select at least 2 rows to Fill Down (Ctrl+D).')
+    return
+  }
+  if (!checkBulkRowLimit(vrs.length, 'Fill Down')) return
+
+  const srcRowKey = displayRowKeys.value[vrs[0]]
+  if (srcRowKey === undefined) return
+  let updated = 0
+  for (const vc of editableVcs) {
+    const colItem = visibleColumns.value[vc]
+    if (!colItem) continue
+    const src = getCellDisplay(srcRowKey, colItem.origIdx)
+    for (let i = 1; i < vrs.length; i++) {
+      const rowKey = displayRowKeys.value[vrs[i]]
+      if (rowKey === undefined) continue
+      setCellValueByRowKey(rowKey, colItem.origIdx, src.isNull ? '' : src.text, src.isNull)
+      updated++
+    }
+  }
+  toast.success(`Filled down ${updated} cell(s) across ${vrs.length - 1} row(s) (pending Post).`)
+}
+
+function setSelectedToNull() {
+  if (!editMode.value || !hasSelection.value) return
+  if (activeEditCell.value) commitCellInput(false)
+  const { vrs, editableVcs } = getEditableSelection()
+  if (vrs.length === 0 || editableVcs.length === 0) return
+  if (!checkBulkRowLimit(vrs.length, 'Set NULL')) return
+
+  let updated = 0
+  for (const vr of vrs) {
+    const rowKey = displayRowKeys.value[vr]
+    if (rowKey === undefined) continue
+    for (const vc of editableVcs) {
+      const colItem = visibleColumns.value[vc]
+      if (!colItem) continue
+      setCellValueByRowKey(rowKey, colItem.origIdx, '', true)
+      updated++
+    }
+  }
+  toast.success(`Set ${updated} cell(s) to NULL across ${vrs.length} row(s) (pending Post).`)
+}
+
 async function pasteFromClipboard() {
   if (!editMode.value) {
     toast.warn('Unlock Edit Mode first to paste into the grid.')
@@ -1646,6 +1809,9 @@ async function pasteFromClipboard() {
   if (selectionMode.value === 'rows') {
     startVr = selectedRowVrs.size > 0 ? Math.min(...selectedRowVrs) : startVr
     startVc = 0
+  } else if (selectionMode.value === 'cols') {
+    startVr = 0
+    startVc = selectedColVcs.size > 0 ? Math.min(...selectedColVcs) : startVc
   }
   if (startVr < 0) return
   try {
@@ -1799,9 +1965,9 @@ function onWindowMouseMove(e: MouseEvent) {
     lastSelClientY = e.clientY
     updateDragSelectionFromPoint(e.clientX, e.clientY)
   }
-  if (colDragCandidate && draggingColOrigIdx.value === null) {
+  if (colDragCandidate && !isColDragging.value) {
     if (Math.hypot(e.clientX - colDragCandidate.startX, e.clientY - colDragCandidate.startY) >= 6) {
-      draggingColOrigIdx.value = colDragCandidate.origIdx
+      draggingColOrigIndices.value = colDragCandidate.origIndices
       colDragPos.x = e.clientX
       colDragPos.y = e.clientY
       lastDragClientX = e.clientX
@@ -1812,7 +1978,7 @@ function onWindowMouseMove(e: MouseEvent) {
       }
     }
   }
-  if (draggingColOrigIdx.value !== null) {
+  if (isColDragging.value) {
     colDragPos.x = e.clientX
     colDragPos.y = e.clientY
     lastDragClientX = e.clientX
@@ -1826,17 +1992,30 @@ function onWindowMouseUp() {
   stopSelAutoScroll()
   stopColAutoScroll()
 
-  const fromOrig = draggingColOrigIdx.value
+  const candidate = colDragCandidate
+  const fromOrigs = draggingColOrigIndices.value
   const drop = colDropTarget.value
   colDragCandidate = null
-  draggingColOrigIdx.value = null
+  draggingColOrigIndices.value = []
   colDropTarget.value = null
 
-  if (fromOrig === null || !drop) return
-  const nextOrder = colOrder.value.filter((i) => i !== fromOrig)
+  if (fromOrigs.length === 0) {
+    if (candidate?.collapseOnClick) {
+      selectionMode.value = 'cols'
+      selectedColVcs.clear()
+      selectedColVcs.add(candidate.clickedVc)
+      selectedRowVrs.clear()
+      selAnchor.value = { vr: 0, vc: candidate.clickedVc }
+      selFocus.value = { vr: Math.max(0, displayRowKeys.value.length - 1), vc: candidate.clickedVc }
+    }
+    return
+  }
+  if (!drop) return
+  const draggedSet = new Set(fromOrigs)
+  const nextOrder = colOrder.value.filter((i) => !draggedSet.has(i))
   const targetIdx = nextOrder.indexOf(drop.targetOrigIdx)
   if (targetIdx < 0) return
-  nextOrder.splice(drop.side === 'left' ? targetIdx : targetIdx + 1, 0, fromOrig)
+  nextOrder.splice(drop.side === 'left' ? targetIdx : targetIdx + 1, 0, ...fromOrigs)
   if (nextOrder.every((v, i) => v === colOrder.value[i])) return
 
   colOrder.value = nextOrder
@@ -1848,14 +2027,20 @@ function onWindowMouseUp() {
     if (oldest !== undefined) savedColOrders.delete(oldest)
   }
 
-  const newVc = visibleColumns.value.findIndex((item) => item.origIdx === fromOrig)
-  if (newVc >= 0) {
+  const movedVcs = fromOrigs
+    .map((o) => visibleColumns.value.findIndex((item) => item.origIdx === o))
+    .filter((v) => v >= 0)
+    .sort((a, b) => a - b)
+  if (movedVcs.length > 0) {
     selectionMode.value = 'cols'
     selectedColVcs.clear()
-    selectedColVcs.add(newVc)
+    for (const v of movedVcs) selectedColVcs.add(v)
     selectedRowVrs.clear()
-    selAnchor.value = { vr: 0, vc: newVc }
-    selFocus.value = { vr: Math.max(0, displayRowKeys.value.length - 1), vc: newVc }
+    selAnchor.value = { vr: 0, vc: movedVcs[0] }
+    selFocus.value = {
+      vr: Math.max(0, displayRowKeys.value.length - 1),
+      vc: movedVcs[movedVcs.length - 1]
+    }
   }
 }
 
@@ -1889,6 +2074,11 @@ function onGridKeyDown(e: KeyboardEvent) {
       e.preventDefault()
       pasteFromClipboard()
     }
+  } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'd') {
+    if (editMode.value && hasSelection.value) {
+      e.preventDefault()
+      fillDownSelected()
+    }
   } else if (e.altKey && e.key === 'PageDown') {
     if (props.result.hasMore && !props.running) {
       e.preventDefault()
@@ -1915,6 +2105,7 @@ function onGridKeyDown(e: KeyboardEvent) {
     if (hasSelection.value) {
       e.preventDefault()
       const { vrs, vcs } = getSelectedMatrix()
+      if (vrs.length > 1 && !checkBulkRowLimit(vrs.length, 'Bulk clear')) return
       for (const vr of vrs) {
         const rowKey = displayRowKeys.value[vr]
         if (rowKey === undefined) continue
@@ -2255,15 +2446,15 @@ function onGridKeyDown(e: KeyboardEvent) {
                 'col-matched': highlightedColOrigIdx === vcItem.origIdx,
                 'col-sorted': Boolean(getSortInfo(vcItem.origIdx)),
                 'col-selected': selectionMode === 'cols' && selectedColVcs.has(vcIdx),
-                'col-dragging': draggingColOrigIdx === vcItem.origIdx,
-                'col-drop-left': draggingColOrigIdx !== null && colDropTarget?.targetOrigIdx === vcItem.origIdx && colDropTarget.side === 'left',
-                'col-drop-right': draggingColOrigIdx !== null && colDropTarget?.targetOrigIdx === vcItem.origIdx && colDropTarget.side === 'right'
+                'col-dragging': draggingColSet.has(vcItem.origIdx),
+                'col-drop-left': isColDragging && colDropTarget?.targetOrigIdx === vcItem.origIdx && colDropTarget.side === 'left',
+                'col-drop-right': isColDragging && colDropTarget?.targetOrigIdx === vcItem.origIdx && colDropTarget.side === 'right'
               }"
               :style="{
                 width: (colWidths[vcItem.origIdx] ?? 120) + 'px',
                 minWidth: (colWidths[vcItem.origIdx] ?? 120) + 'px'
               }"
-              :title="vcItem.col.name + ' (' + vcItem.col.databaseType + ') — Click to select, drag to reorder'"
+              :title="vcItem.col.name + ' (' + vcItem.col.databaseType + ') — Shift/Ctrl+Click to multi-select, drag to reorder'"
               @mousedown.left="onColHeaderMouseDown(vcIdx, $event)"
               @contextmenu.prevent.stop="openContextMenu($event, -1, vcIdx, 'col')"
             >
@@ -2454,6 +2645,31 @@ function onGridKeyDown(e: KeyboardEvent) {
         <span>Paste</span>
         <span class="ctx-sc">Ctrl+V</span>
       </div>
+      <div
+        v-if="editMode"
+        class="ctx-item"
+        :class="{ disabled: !hasSelection }"
+        @click="hasSelection && fillSelectedWithValue(); ctxMenu.open = false"
+      >
+        <span>Fill Selected Value...</span>
+      </div>
+      <div
+        v-if="editMode"
+        class="ctx-item"
+        :class="{ disabled: !hasSelection }"
+        @click="hasSelection && fillDownSelected(); ctxMenu.open = false"
+      >
+        <span>Fill Down</span>
+        <span class="ctx-sc">Ctrl+D</span>
+      </div>
+      <div
+        v-if="editMode"
+        class="ctx-item"
+        :class="{ disabled: !hasSelection }"
+        @click="hasSelection && setSelectedToNull(); ctxMenu.open = false"
+      >
+        <span>Set Selected to NULL</span>
+      </div>
       <div v-if="editMode" class="ctx-item" @click="addNewRow(); ctxMenu.open = false">
         <span>Insert New Row</span>
       </div>
@@ -2587,11 +2803,11 @@ function onGridKeyDown(e: KeyboardEvent) {
 
     <!-- Column Drag Ghost Pill -->
     <div
-      v-if="draggingColOrigIdx !== null"
+      v-if="isColDragging"
       class="col-drag-ghost mono"
       :style="{ left: colDragPos.x + 12 + 'px', top: colDragPos.y + 10 + 'px' }"
     >
-      {{ result.columns[draggingColOrigIdx]?.name }}
+      {{ result.columns[draggingColOrigIndices[0]]?.name }}<template v-if="draggingColOrigIndices.length > 1"> (+{{ draggingColOrigIndices.length - 1 }})</template>
     </div>
 
     <LobModal

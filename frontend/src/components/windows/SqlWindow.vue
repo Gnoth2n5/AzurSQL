@@ -43,7 +43,12 @@ function runExplain() {
 function onRefreshAfterPost(payload: { message: string; reload: boolean }) {
   st.value.errorText = ''
   if (payload.reload) {
-    workspace.executeTab(props.tabId)
+    const stmt = activeResult.value?.statement?.trim()
+    if (stmt) {
+      workspace.executeTab(props.tabId, stmt)
+    } else {
+      workspace.executeTab(props.tabId)
+    }
   }
 }
 
@@ -127,7 +132,7 @@ const activeResult = computed(() => {
             @click="st.activeResultIdx = idx"
           >
             Result {{ idx + 1 }}
-            <span v-if="res.columns && res.columns.length">({{ res.rows.length }}{{ res.hasMore ? '+' : '' }})</span>
+            <span v-if="res.columns && res.columns.length">({{ res.rows?.length ?? 0 }}{{ res.hasMore ? '+' : '' }})</span>
           </button>
           <button
             class="res-tab"

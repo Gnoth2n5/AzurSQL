@@ -279,10 +279,15 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         pageSize: connStore.settings.defaultPageSize || 100,
         enableDbmsOutput: st.enableDbmsOutput
       })
-      st.results = resp.results
+      const results = (resp.results ?? []).map((r) => ({
+        ...r,
+        columns: r.columns ?? [],
+        rows: r.rows ?? []
+      }))
+      st.results = results
       st.dbmsOutput = resp.dbmsOutput ?? []
       st.totalElapsedMs = resp.totalElapsedMs
-      const firstGrid = resp.results.findIndex((r) => r.columns && r.columns.length > 0 && !r.error)
+      const firstGrid = results.findIndex((r) => r.columns.length > 0 && !r.error)
       st.activeResultIdx = firstGrid >= 0 ? firstGrid : st.enableDbmsOutput && st.dbmsOutput.length > 0 ? -2 : -1
 
       const activeTabObj = connStore.tabs.find((t) => t.tabId === tabId)
@@ -290,17 +295,17 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         activeTabObj.session.dirtyTx = resp.dirtyTx
       }
 
-      const firstErr = resp.results.find((r) => Boolean(r.error))
+      const firstErr = results.find((r) => Boolean(r.error))
       if (firstErr?.error) {
         toast.error(firstErr.error.slice(0, 140))
-      } else if (resp.results.length > 0) {
-        const nonQuery = resp.results.filter((r) => !r.columns || r.columns.length === 0)
-        if (nonQuery.length === resp.results.length) {
+      } else if (results.length > 0) {
+        const nonQuery = results.filter((r) => r.columns.length === 0)
+        if (nonQuery.length === results.length) {
           const msg = nonQuery.map((r) => r.message).filter(Boolean).join('; ') || 'Statement executed'
           toast.success(`${msg} (${resp.totalElapsedMs} ms)`)
         } else if (firstGrid >= 0) {
-          const rs = resp.results[firstGrid]
-          if ((rs?.rows?.length ?? 0) === 0) {
+          const rs = results[firstGrid]
+          if (rs.rows.length === 0) {
             toast.info(`Query returned 0 rows (${resp.totalElapsedMs} ms)`)
           } else {
             const lockNote = rs.editable?.isForUpdate && resp.dirtyTx ? ' — locked for update' : ''
