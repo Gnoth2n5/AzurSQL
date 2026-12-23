@@ -524,7 +524,37 @@ onUnmounted(() => {
     clearInterval(memTimer)
     memTimer = null
   }
+  stopUpdateTimer()
 })
+
+let updateStartupTimer: number | null = null
+let updatePollTimer: number | null = null
+
+function stopUpdateTimer() {
+  if (updateStartupTimer !== null) {
+    clearTimeout(updateStartupTimer)
+    updateStartupTimer = null
+  }
+  if (updatePollTimer !== null) {
+    clearInterval(updatePollTimer)
+    updatePollTimer = null
+  }
+}
+
+watch(
+  () => [store.settings.autoCheckUpdates, store.settings.updateChannelUrl] as const,
+  ([autoOn, url]) => {
+    stopUpdateTimer()
+    if (!isWailsRuntime() || !autoOn || !(url || '').trim()) return
+    updateStartupTimer = window.setTimeout(() => {
+      void store.checkForUpdate(true)
+    }, 2500)
+    updatePollTimer = window.setInterval(() => {
+      void store.checkForUpdate(true)
+    }, 30000)
+  },
+  { immediate: true }
+)
 
 const memUsage = ref<MemoryUsage | null>(null)
 let memTimer: number | null = null
@@ -892,8 +922,24 @@ const activeGridRowCount = computed(() => {
           @click="refreshMemoryStats"
         >RAM {{ memDisplay }}</span>
       </template>
+      <template v-if="store.updateInfo?.available">
+        <span class="sb-sep">|</span>
+        <button
+          type="button"
+          class="sb-update-pill"
+          :disabled="store.updateApplying"
+          :title="store.updateInfo.summary + ' — Click to download & restart'"
+          @click="store.applyUpdateNow()"
+        >
+          {{ store.updateApplying ? 'Updating...' : '↑ Update' }}
+        </button>
+      </template>
       <span class="sb-sep">|</span>
-      <span class="mono">{{ store.appInfo?.version || '1.5.0' }}</span>
+      <span
+        class="sb-ver mono"
+        title="Click to check for local updates"
+        @click="store.checkForUpdate(false)"
+      >{{ store.appInfo?.version || '1.5.0' }}</span>
     </footer>
 
     <LogonModal />
@@ -1222,6 +1268,29 @@ const activeGridRowCount = computed(() => {
 }
 .sb-mem.mem-high {
   color: #F28B82;
+}
+.sb-update-pill {
+  height: 17px;
+  padding: 0 6px;
+  border-radius: 3px;
+  border: 1px solid var(--env-dev-fg);
+  background: var(--env-dev-bg);
+  color: var(--env-dev-fg);
+  font-size: 10px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.sb-update-pill:hover:not(:disabled) {
+  filter: brightness(1.08);
+}
+.sb-ver {
+  cursor: pointer;
+  padding: 0 3px;
+  border-radius: 2px;
+}
+.sb-ver:hover {
+  background: var(--sb-hover);
+  color: #FFFFFF;
 }
 .drop-overlay {
   position: fixed;

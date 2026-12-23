@@ -61,6 +61,11 @@ type AppSettings struct {
 	AutoRecoverySeconds int      `json:"autoRecoverySeconds"`
 	RecentFiles         []string `json:"recentFiles"`
 
+	// Local Update Channel
+	UpdateChannelURL    string `json:"updateChannelUrl"`
+	AutoCheckUpdates    bool   `json:"autoCheckUpdates"`
+	SyncPluginsOnUpdate bool   `json:"syncPluginsOnUpdate"`
+
 	// Key Configuration
 	KeyBindings map[string]string `json:"keyBindings"`
 }
@@ -150,6 +155,9 @@ func DefaultSettings() AppSettings {
 		HistoryStoreErrors:        true,
 		AutoRecoverySeconds:       20,
 		RecentFiles:               []string{},
+		UpdateChannelURL:          "http://127.0.0.1:17890",
+		AutoCheckUpdates:          false,
+		SyncPluginsOnUpdate:       true,
 		KeyBindings:               DefaultKeyBindings(),
 	}
 }

@@ -1,4 +1,4 @@
-.PHONY: test smoke smoke-win frontend-install frontend-build winres build-win package-win clean
+.PHONY: test smoke smoke-win frontend-install frontend-build winres build-win package-win serve-update clean
 
 APP_NAME := AzurSQL.exe
 OUT_DIR  := build/bin
@@ -55,6 +55,9 @@ package-win: winres build-win
 		'- Ctrl+N     New SQL Window' \
 		'- Ctrl+Tab   Switch open tabs' \
 		> $(PORTABLE_DIR)/README.txt
+
+serve-update:
+	go run ./cmd/update-server -dir ./$(PORTABLE_DIR) -addr 0.0.0.0:17890
 
 clean:
 	rm -rf $(OUT_DIR) $(PORTABLE_DIR) frontend/dist rsrc_windows_*.syso

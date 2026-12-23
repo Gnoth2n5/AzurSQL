@@ -23,6 +23,7 @@ import (
 	"azursql/internal/pluginhost"
 	"azursql/internal/services"
 	"azursql/internal/storage"
+	"azursql/internal/updater"
 
 	"github.com/wailsapp/wails/v2"
 	"github.com/wailsapp/wails/v2/pkg/options"
@@ -51,6 +52,9 @@ func main() {
 	paths, err := config.ResolvePaths("")
 	if err != nil {
 		log.Fatalf("resolve portable paths: %v", err)
+	}
+	if exePath, exeErr := os.Executable(); exeErr == nil {
+		updater.CleanupOldExecutable(exePath)
 	}
 
 	if fileLog, logErr := applog.Init(paths.LogDir); logErr == nil {
@@ -172,6 +176,7 @@ func main() {
 	pipelineStore := pipeline.NewStore(filepath.Join(paths.DataDir, "pipelines"))
 	pipelineAPI := app.NewPipelineAPI(pipelineStore, repo, paths.DataDir)
 	importAPI := app.NewImportAPI()
+	updaterAPI := app.NewUpdaterAPI(paths, repo)
 
 	if err := wails.Run(&options.App{
 		Title:            "AzurSQL",
@@ -208,6 +213,7 @@ func main() {
 			pluginAPI.SetContext(ctx)
 			pipelineAPI.SetContext(ctx)
 			importAPI.SetContext(ctx)
+			updaterAPI.SetContext(ctx)
 			sessMgr.Start()
 			applog.Info("PERF", "OnStartup elapsedMs=%d", time.Since(bootStart).Milliseconds())
 
@@ -218,6 +224,9 @@ func main() {
 			})
 		},
 		OnBeforeClose: func(ctx context.Context) (prevent bool) {
+			if updaterAPI.IsRestarting() {
+				return false
+			}
 			hasTx := sessMgr.HasDirtyTransactions()
 			dirtyCount := connAPI.DirtyEditorCount()
 			if !hasTx && dirtyCount == 0 {
@@ -274,6 +283,7 @@ func main() {
 			pluginAPI,
 			pipelineAPI,
 			importAPI,
+			updaterAPI,
 		},
 	}); err != nil {
 		log.Fatalf("wails run error: %v", err)

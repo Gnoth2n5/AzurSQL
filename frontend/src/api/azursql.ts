@@ -68,6 +68,11 @@ export interface AppSettings {
   autoRecoverySeconds: number
   recentFiles: string[]
 
+  // Local Update Channel
+  updateChannelUrl: string
+  autoCheckUpdates: boolean
+  syncPluginsOnUpdate: boolean
+
   // Key Configuration
   keyBindings: Record<string, string>
 }
@@ -940,6 +945,32 @@ interface ImportAPIBindings {
   BuildImportBatches(req: ImportBuildRequest): Promise<ImportBuildResult>
 }
 
+export interface UpdateCheckResult {
+  available: boolean
+  exeChanged: boolean
+  pluginsChanged: boolean
+  channelUrl: string
+  currentSha256: string
+  remoteVersion: string
+  remoteSha256: string
+  remoteSize: number
+  builtAt: string
+  pluginsAvailable: boolean
+  summary: string
+}
+
+export interface UpdateApplyResult {
+  updatedExe: boolean
+  updatedPlugins: boolean
+  restartRequired: boolean
+  message: string
+}
+
+interface UpdaterAPIBindings {
+  CheckForUpdate(silent: boolean): Promise<UpdateCheckResult>
+  ApplyUpdateAndRestart(): Promise<UpdateApplyResult>
+}
+
 interface PluginAPIBindings {
   ListPlugins(): Promise<PluginManifest[]>
   GetPluginURL(pluginId: string): Promise<PluginLaunchInfo>
@@ -961,6 +992,7 @@ declare global {
         PluginAPI?: PluginAPIBindings
         PipelineAPI?: PipelineAPIBindings
         ImportAPI?: ImportAPIBindings
+        UpdaterAPI?: UpdaterAPIBindings
       }
     }
     runtime?: {
@@ -1042,6 +1074,14 @@ function getImportAPI(): ImportAPIBindings {
   const api = window.go?.app?.ImportAPI
   if (!api) {
     throw new Error('ImportAPI unavailable outside Wails runtime.')
+  }
+  return api
+}
+
+function getUpdaterAPI(): UpdaterAPIBindings {
+  const api = window.go?.app?.UpdaterAPI
+  if (!api) {
+    throw new Error('UpdaterAPI unavailable outside Wails runtime.')
   }
   return api
 }
@@ -1252,6 +1292,10 @@ export const azurApi = {
     getImportAPI().PreviewImportFile(req),
   buildImportBatches: (req: ImportBuildRequest): Promise<ImportBuildResult> =>
     getImportAPI().BuildImportBatches(req),
+
+  // Local Update Channel (UpdaterAPI)
+  checkForUpdate: (silent: boolean): Promise<UpdateCheckResult> => getUpdaterAPI().CheckForUpdate(silent),
+  applyUpdateAndRestart: (): Promise<UpdateApplyResult> => getUpdaterAPI().ApplyUpdateAndRestart(),
 
   onEvent: (name: string, cb: (...args: unknown[]) => void): (() => void) => {
     if (window.runtime?.EventsOn) {

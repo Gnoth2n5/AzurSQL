@@ -118,6 +118,25 @@ async function browseDirectory(field: 'defaultSqlDir' | 'defaultExportDir', titl
   }
 }
 
+async function handleCheckUpdateNow() {
+  if (!isWailsRuntime()) return
+  const nextUrl = (form.value.updateChannelUrl || '').trim()
+  const cur = connStore.settings
+  if (
+    nextUrl !== (cur.updateChannelUrl || '').trim() ||
+    form.value.autoCheckUpdates !== cur.autoCheckUpdates ||
+    form.value.syncPluginsOnUpdate !== cur.syncPluginsOnUpdate
+  ) {
+    await connStore.savePreferences({
+      ...cloneSettings(cur),
+      updateChannelUrl: nextUrl,
+      autoCheckUpdates: form.value.autoCheckUpdates,
+      syncPluginsOnUpdate: form.value.syncPluginsOnUpdate
+    })
+  }
+  await connStore.checkForUpdate(false)
+}
+
 function addAutoReplaceRule() {
   const k = newArKey.value.trim().toLowerCase()
   const v = newArVal.value
@@ -570,6 +589,45 @@ function envColorReset() {
                 <input v-model.number="form.autoRecoverySeconds" type="number" min="0" max="600" />
                 <span class="hint-inline">(0 = disabled)</span>
               </div>
+            </div>
+
+            <hr class="sep" />
+            <div class="sec-title">Local Update Channel</div>
+
+            <div class="fld">
+              <label>Update Channel URL:</label>
+              <div class="tns-pick">
+                <input
+                  v-model="form.updateChannelUrl"
+                  class="mono"
+                  placeholder="http://127.0.0.1:17890 (blank = disabled)"
+                  style="flex: 1; min-width: 0;"
+                />
+                <button type="button" :disabled="connStore.updateChecking" @click="handleCheckUpdateNow">
+                  {{ connStore.updateChecking ? 'Checking...' : 'Check Now' }}
+                </button>
+              </div>
+            </div>
+
+            <div class="fld">
+              <label>Auto-Check Updates:</label>
+              <label class="chk-lbl">
+                <input v-model="form.autoCheckUpdates" type="checkbox" />
+                Automatically check on startup and every 30s (manual by default)
+              </label>
+            </div>
+
+            <div class="fld">
+              <label>Sync Plugins:</label>
+              <label class="chk-lbl">
+                <input v-model="form.syncPluginsOnUpdate" type="checkbox" />
+                Also synchronize bundled plugins/ folder when updating
+              </label>
+            </div>
+
+            <div class="fld">
+              <span></span>
+              <span class="fld-hint">Run <code>make serve-update</code> inside WSL to open the local update channel.</span>
             </div>
           </template>
 

@@ -10,7 +10,8 @@ import {
   type PluginManifest,
   type TabSessionInfo,
   type TNSDiscovery,
-  type TNSEntry
+  type TNSEntry,
+  type UpdateCheckResult
 } from '../api/azursql'
 import { useToastStore } from './toastStore'
 import { useDialogStore } from './dialogStore'
@@ -105,6 +106,9 @@ export function createDefaultSettings(): AppSettings {
     historyStoreErrors: true,
     autoRecoverySeconds: 20,
     recentFiles: [],
+    updateChannelUrl: 'http://127.0.0.1:17890',
+    autoCheckUpdates: false,
+    syncPluginsOnUpdate: true,
     keyBindings: { ...DEFAULT_KEY_BINDINGS }
   }
 }
@@ -138,6 +142,9 @@ export const useConnectionStore = defineStore('connection', () => {
   const uncommittedTxMap = reactive<Record<string, UncommittedTxState>>({})
   const plugins = ref<PluginManifest[]>([])
   const pluginsHidden = ref(false)
+  const updateChecking = ref(false)
+  const updateApplying = ref(false)
+  const updateInfo = ref<UpdateCheckResult | null>(null)
   const lastNonPluginTabId = ref<string>('sql-1')
 
   const activeTab = computed(() => tabs.value.find((t) => t.tabId === activeTabId.value) ?? null)
@@ -733,6 +740,67 @@ export const useConnectionStore = defineStore('connection', () => {
     }
   }
 
+  async function checkForUpdate(silent = false) {
+    if (!isWailsRuntime() || updateChecking.value) return
+    const url = (settings.value.updateChannelUrl || '').trim()
+    if (!url) {
+      updateInfo.value = null
+      if (!silent) toast.warn('Update channel URL is not configured (Configure → Preferences → Files & History).')
+      return
+    }
+    updateChecking.value = true
+    try {
+      const res = await azurApi.checkForUpdate(silent)
+      updateInfo.value = res.available ? res : null
+      if (!silent) {
+        if (res.available) {
+          toast.success(res.summary + ' — click "↑ Update" on the status bar to install.')
+        } else {
+          toast.info(res.summary || 'AzurSQL is up to date.')
+        }
+      }
+    } catch (e) {
+      if (!silent) {
+        toast.error('Update check failed: ' + (e instanceof Error ? e.message : String(e)))
+      }
+    } finally {
+      updateChecking.value = false
+    }
+  }
+
+  async function applyUpdateNow() {
+    if (!isWailsRuntime() || updateApplying.value) return
+    const info = updateInfo.value
+    const hasDirty = tabs.value.some((t) => Boolean(t.session?.dirtyTx))
+    const parts: string[] = []
+    if (!info || info.exeChanged) parts.push('AzurSQL.exe')
+    if (info?.pluginsChanged) parts.push('plugins/ folder')
+    const what = parts.length ? parts.join(' + ') : 'update'
+    const sizeText = info?.remoteSize ? ` (${(info.remoteSize / (1024 * 1024)).toFixed(1)} MB)` : ''
+    const builtText = info?.builtAt ? `\nBuild: ${info.builtAt}` : ''
+    const txWarn = hasDirty
+      ? '\n\nWarning: You have uncommitted Oracle transactions. Installing will restart AzurSQL.'
+      : '\n\nAzurSQL will download, verify SHA-256, replace the executable, and restart automatically.'
+    const ok = await dialog.confirm({
+      title: 'Install Local Update',
+      message: `Download and install ${what}${sizeText}?${builtText}${txWarn}`,
+      confirmLabel: 'Download & Restart',
+      tone: hasDirty ? 'danger' : 'info'
+    })
+    if (!ok) return
+
+    updateApplying.value = true
+    try {
+      const res = await azurApi.applyUpdateAndRestart()
+      updateInfo.value = null
+      toast.success(res.message || 'Update applied.')
+    } catch (e) {
+      toast.error('Update failed: ' + (e instanceof Error ? e.message : String(e)))
+    } finally {
+      updateApplying.value = false
+    }
+  }
+
   return {
     appInfo,
     settings,
@@ -746,6 +814,11 @@ export const useConnectionStore = defineStore('connection', () => {
     activeTab,
     plugins,
     pluginsHidden,
+    updateChecking,
+    updateApplying,
+    updateInfo,
+    checkForUpdate,
+    applyUpdateNow,
     lastNonPluginTabId,
     logonOpen,
     editingProfile,

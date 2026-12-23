@@ -417,6 +417,9 @@ async function openPluginsFolder() {
           <div class="m-item" @click="runAndClose(() => store.toggleTheme())">
             <span>Switch Theme ({{ store.settings.theme === 'classic' ? 'Night' : 'Azur Teal Light' }})</span>
           </div>
+          <div class="m-item" @click="runAndClose(() => void store.checkForUpdate(false))">
+            <span>{{ store.updateChecking ? 'Checking for Updates...' : 'Check for Updates...' }}</span>
+          </div>
           <div class="m-sep"></div>
           <div class="m-item" @click="runAndClose(() => emit('toggleSidebar'))">
             <span>{{ sidebarCollapsed ? 'Show Sidebar' : 'Hide Sidebar' }}</span><span class="m-key">{{ keyHint('toggleSidebar', 'Ctrl+B') }}</span>
