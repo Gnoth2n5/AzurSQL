@@ -75,13 +75,17 @@ withDefaults(
       :fill="fill !== 'none' ? fill : color"
     />
 
-    <!-- Settings / Gear -->
-    <g v-else-if="name === 'settings'" :stroke="color" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
-      <circle cx="8" cy="8" r="2.1" />
-      <path
-        d="M6.8 1.9h2.4l.4 1.55c.4.12.76.28 1.1.49l1.38-.8 1.7 1.7-.8 1.38c.21.34.37.7.49 1.1L15 7.8v2.4l-1.55.4c-.12.4-.28.76-.49 1.1l.8 1.38-1.7 1.7-1.38-.8c-.34.21-.7.37-1.1.49L9.2 15H6.8l-.4-1.55a4.6 4.6 0 0 1-1.1-.49l-1.38.8-1.7-1.7.8-1.38a4.6 4.6 0 0 1-.49-1.1L1 10.2V7.8l1.55-.4c.12-.4.28-.76.49-1.1l-.8-1.38 1.7-1.7 1.38.8c.34-.21.7-.37 1.1-.49L6.8 1.9Z"
-        transform="translate(0 -0.45) scale(1 0.96)"
-      />
+    <!-- Settings / Gear (symmetric 24x24 scaled to 16x16) -->
+    <g
+      v-else-if="name === 'settings'"
+      transform="scale(0.666667)"
+      :stroke="color"
+      stroke-width="2"
+      stroke-linecap="round"
+      stroke-linejoin="round"
+    >
+      <path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z" />
+      <circle cx="12" cy="12" r="3" />
     </g>
 
     <!-- Edit / Rename Pencil -->
