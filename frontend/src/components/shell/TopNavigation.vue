@@ -11,6 +11,7 @@ import { useToastStore } from '../../stores/toastStore'
 import { azurApi } from '../../api/azursql'
 import { formatShortcutBadge } from '../../utils/shortcuts'
 import appIcon from '../../assets/app-icon.png'
+import AppIcon from './AppIcon.vue'
 
 defineProps<{
   isConnected: boolean
@@ -467,28 +468,16 @@ async function openPluginsFolder() {
       <!-- Right Utility Controls in Dark Menu Bar -->
       <div class="menu-right">
         <button class="dk-btn" title="Toggle Sidebar (Ctrl+B)" aria-label="Toggle sidebar" @click="emit('toggleSidebar')">
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-            <rect x="1.5" y="2.5" width="13" height="11" rx="1.5" stroke="currentColor" stroke-width="1.3" />
-            <path d="M5.5 2.5v11" stroke="currentColor" stroke-width="1.3" />
-          </svg>
+          <AppIcon name="sidebar" :size="13" />
         </button>
 
         <button class="dk-btn" title="Switch Theme" aria-label="Switch theme" @click="store.toggleTheme">
-          <svg v-if="store.settings.theme === 'classic'" width="13" height="13" viewBox="0 0 16 16" fill="none">
-            <path d="M12.5 10.2A5 5 0 015.8 3.5a5.5 5.5 0 106.7 6.7z" stroke="currentColor" stroke-width="1.3" stroke-linejoin="round" />
-          </svg>
-          <svg v-else width="13" height="13" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="3" stroke="currentColor" stroke-width="1.3" />
-            <path d="M8 1.8v1.5M8 12.7v1.5M1.8 8h1.5M12.7 8h1.5" stroke="currentColor" stroke-width="1.3" stroke-linecap="round" />
-          </svg>
+          <AppIcon :name="store.settings.theme === 'classic' ? 'moon' : 'sun'" :size="13" />
           <span class="dk-txt">{{ store.settings.theme === 'classic' ? 'Night' : 'Light' }}</span>
         </button>
 
         <button class="dk-btn" title="Preferences & Fonts" aria-label="Settings" @click="store.settingsOpen = true">
-          <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-            <circle cx="8" cy="8" r="2.2" stroke="currentColor" stroke-width="1.3" />
-            <path d="M8 1.8v1.6M8 12.6v1.6M1.8 8h1.6M12.6 8h1.6M3.6 3.6l1.1 1.1M11.3 11.3l1.1 1.1M12.4 3.6l-1.1 1.1M4.7 11.3l-1.1 1.1" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
-          </svg>
+          <AppIcon name="settings" :size="13" />
           <span class="dk-txt">Settings</span>
         </button>
 
@@ -498,7 +487,7 @@ async function openPluginsFolder() {
           aria-label="Toggle action toolbar"
           @click="actionBarCollapsed = !actionBarCollapsed"
         >
-          {{ actionBarCollapsed ? '▾' : '▴' }}
+          <AppIcon :name="actionBarCollapsed ? 'chevron-down' : 'chevron-up'" :size="12" />
         </button>
       </div>
 
@@ -534,33 +523,22 @@ async function openPluginsFolder() {
     <!-- Tier 2: Compact PL/SQL Dev Action Toolbar (#F0F2F5) -->
     <div v-show="!actionBarCollapsed" class="action-bar">
       <button class="primary" title="Connect / Logon to Oracle" aria-label="Logon" @click="store.openLogonModal(null)">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M6.5 7.5a3 3 0 112.8 4L8 12.8l-1.5 1.5H4.8v-1.7l2-2" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
+        <AppIcon name="key" :size="13" />
         <span>Logon</span>
       </button>
 
       <button title="New SQL Window (Ctrl+N)" aria-label="New SQL" @click="emit('newSql')">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M3.5 2h6l3 3v9h-9V2z" stroke="var(--accent)" stroke-width="1.3" />
-          <path d="M8 6.5v4M6 8.5h4" stroke="var(--accent-lime)" stroke-width="1.5" stroke-linecap="round" />
-        </svg>
+        <AppIcon name="file-plus" :size="13" color="var(--accent)" fill="var(--accent-lime)" />
         <span>New SQL</span>
       </button>
 
       <button title="Open .sql / .pck / .prc / .tst file (Ctrl+O)" aria-label="Open file" @click="emit('openFile')">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M2 4.5h4l1.3 1.5H14v7H2v-8.5z" stroke="var(--accent)" stroke-width="1.3" stroke-linejoin="round" />
-        </svg>
+        <AppIcon name="folder-open" :size="13" color="var(--accent)" />
         <span class="tb-txt-opt">Open</span>
       </button>
 
       <button :disabled="!canSave" title="Save File (Ctrl+S)" aria-label="Save file" @click="emit('save')">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M3 2.5h8l2.5 2.5v8.5h-10.5v-11z" stroke="var(--accent)" stroke-width="1.3" stroke-linejoin="round" />
-          <path d="M5.5 2.5v3.5h4.5v-3.5" stroke="var(--accent)" stroke-width="1.2" />
-          <rect x="5" y="9" width="6" height="4.5" stroke="var(--accent)" stroke-width="1.2" />
-        </svg>
+        <AppIcon name="save" :size="13" color="var(--accent)" />
         <span class="tb-txt-opt">Save</span>
       </button>
 
@@ -572,9 +550,7 @@ async function openPluginsFolder() {
         :aria-label="isProgramTab ? 'Compile' : 'Execute'"
         @click="emit('execute')"
       >
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M4 3l9 5-9 5V3z" fill="var(--accent-lime)" stroke="var(--env-dev-fg)" stroke-width="1" stroke-linejoin="round" />
-        </svg>
+        <AppIcon name="play" :size="12" color="var(--env-dev-fg)" fill="var(--accent-lime)" />
         <span>{{ isProgramTab ? 'Compile' : 'Execute' }}</span>
       </button>
 
@@ -585,19 +561,12 @@ async function openPluginsFolder() {
         aria-label="Break execution"
         @click="emit('breakExec')"
       >
-        <svg width="12" height="12" viewBox="0 0 16 16" fill="none">
-          <rect x="3" y="3" width="10" height="10" rx="1" fill="currentColor" />
-        </svg>
+        <AppIcon name="stop" :size="11" />
         <span class="tb-txt-opt">Break</span>
       </button>
 
       <button :disabled="!isConnected" title="Explain Plan (F5)" aria-label="Explain plan" @click="emit('explain')">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <rect x="2" y="2.5" width="4" height="3" stroke="var(--accent)" stroke-width="1.3" />
-          <rect x="10" y="6.5" width="4" height="3" stroke="var(--accent)" stroke-width="1.3" />
-          <rect x="10" y="11" width="4" height="3" stroke="var(--accent)" stroke-width="1.3" />
-          <path d="M4 5.5v7h6M4 8h6" stroke="var(--accent)" stroke-width="1.2" />
-        </svg>
+        <AppIcon name="plan" :size="13" color="var(--accent)" />
         <span class="tb-txt-opt">Explain</span>
       </button>
 
@@ -610,9 +579,7 @@ async function openPluginsFolder() {
         aria-label="Commit transaction"
         @click="store.commitActiveTab"
       >
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M3 8.5l3.2 3.2L13 4.5" stroke="var(--env-dev-fg)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
+        <AppIcon name="check" :size="13" color="var(--env-dev-fg)" />
         <span>Commit</span>
       </button>
 
@@ -623,36 +590,24 @@ async function openPluginsFolder() {
         aria-label="Rollback transaction"
         @click="store.rollbackActiveTab"
       >
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M6 4L2.5 7.5 6 11" stroke="var(--danger)" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
-          <path d="M3 7.5h6.5a3.5 3.5 0 010 7H8" stroke="var(--danger)" stroke-width="1.4" stroke-linecap="round" />
-        </svg>
+        <AppIcon name="rollback" :size="13" color="var(--danger)" />
         <span class="tb-txt-opt">Rollback</span>
       </button>
 
       <div class="tb-sep"></div>
 
       <button :disabled="!isConnected" title="Quick Data Search (Multi-Thread)" aria-label="Quick search" @click="tools.openQuickSearchTab()">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <circle cx="7" cy="7" r="4.3" stroke="var(--accent)" stroke-width="1.4" />
-          <path d="M10.4 10.4l3.3 3.3" stroke="var(--accent)" stroke-width="1.5" stroke-linecap="round" />
-        </svg>
+        <AppIcon name="search" :size="13" color="var(--accent)" />
         <span class="tb-txt-opt">Search</span>
       </button>
 
       <button title="Query History & Snippets (Ctrl+E)" aria-label="Query history" @click="tools.openHistoryModal()">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <circle cx="8" cy="8" r="5.5" stroke="var(--accent)" stroke-width="1.3" />
-          <path d="M8 4.8V8l2.4 1.6" stroke="var(--accent)" stroke-width="1.4" stroke-linecap="round" />
-        </svg>
+        <AppIcon name="history" :size="13" color="var(--accent)" />
         <span class="tb-txt-opt">History</span>
       </button>
 
       <button title="Compare / Diff Viewer" aria-label="Compare diff" @click="prog.openDiffTab()">
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <rect x="2" y="2.5" width="5" height="11" stroke="var(--accent)" stroke-width="1.2" />
-          <rect x="9" y="2.5" width="5" height="11" stroke="var(--accent)" stroke-width="1.2" />
-        </svg>
+        <AppIcon name="diff" :size="13" color="var(--accent)" />
         <span class="tb-txt-opt">Diff</span>
       </button>
 
@@ -662,10 +617,7 @@ async function openPluginsFolder() {
         aria-label="Reload columns"
         @click="prog.refreshAssistCache(undefined, true)"
       >
-        <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
-          <path d="M13 8a5 5 0 11-1.35-3.42" stroke="var(--accent)" stroke-width="1.4" stroke-linecap="round" />
-          <path d="M13 2.5v3h-3" stroke="var(--accent)" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
-        </svg>
+        <AppIcon name="refresh" :size="13" color="var(--accent)" />
         <span class="tb-txt-opt">Reload Cols</span>
       </button>
     </div>

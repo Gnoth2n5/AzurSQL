@@ -13,6 +13,7 @@ import { useConnectionStore } from '../../stores/connectionStore'
 import { usePipelineStore, type StepRuntimeState } from '../../stores/pipelineStore'
 import { useImportStore } from '../../stores/importStore'
 import { useToastStore } from '../../stores/toastStore'
+import AppIcon from '../shell/AppIcon.vue'
 
 const props = defineProps<{
   tabId: string
@@ -540,16 +541,20 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
             :disabled="st.running"
             @click="store.renameCurrentPipeline(tabId)"
           >
-            ✎
+            <AppIcon name="edit" :size="13" />
           </button>
 
-          <button class="primary" :disabled="st.running" @click="store.runPipeline(tabId, false)">▶ Run</button>
-          <button v-if="st.running" class="danger-btn" @click="store.cancelTab(tabId)">■ Break</button>
+          <button class="primary" :disabled="st.running" @click="store.runPipeline(tabId, false)">
+            <AppIcon name="play" :size="11" /> Run
+          </button>
+          <button v-if="st.running" class="danger-btn" @click="store.cancelTab(tabId)">
+            <AppIcon name="stop" :size="11" /> Break
+          </button>
           <button v-else @click="store.runPipeline(tabId, true)">Dry-Run</button>
 
           <div class="menu-anchor">
             <button :disabled="st.running" @click="addMenuOpen = !addMenuOpen; moreMenuOpen = false">
-              + Add Step ▾
+              + Add Step <AppIcon name="chevron-down" :size="11" />
             </button>
             <div v-if="addMenuOpen" class="pop-menu pop-wide">
               <button v-for="item in STEP_CATALOG" :key="item.type" class="pop-item" @click="addStep(item.type)">
@@ -581,7 +586,9 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
             Save{{ st.dirtyConfig ? ' •' : '' }}
           </button>
           <div class="menu-anchor">
-            <button class="more-btn" title="More actions" aria-label="More actions" @click="moreMenuOpen = !moreMenuOpen; addMenuOpen = false">⋯</button>
+            <button class="more-btn" title="More actions" aria-label="More actions" @click="moreMenuOpen = !moreMenuOpen; addMenuOpen = false">
+              <AppIcon name="more" :size="14" />
+            </button>
             <div v-if="moreMenuOpen" class="pop-menu pop-right">
               <button class="pop-item-sm" @click="moreMenuOpen = false; store.startBlankPipeline(tabId)">New Blank Pipeline</button>
               <button class="pop-item-sm" :disabled="st.running" @click="moreMenuOpen = false; store.renameCurrentPipeline(tabId)">Rename Pipeline...</button>
@@ -621,14 +628,14 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
       <div class="pipe-body">
         <div class="pipe-list-scroll">
           <div class="pipe-hint">
-            <span>Drag <strong>⋮⋮</strong> to reorder · Click card to expand results · Click <strong>⚙</strong> to configure</span>
+            <span>Drag <AppIcon name="grip" :size="11" /> to reorder · Click card to expand results · Click <AppIcon name="settings" :size="11" /> to configure</span>
             <span class="mono">
               {{ st.draft.steps.length }} step(s)<template v-if="st.totalElapsedMs > 0"> · {{ st.totalElapsedMs }} ms</template>
             </span>
           </div>
 
           <div v-if="!st.draft.steps.length" class="steps-empty">
-            No steps yet. Click <strong>+ Add Step ▾</strong> above to add a Query, Import Excel/CSV, Export, DML, PL/SQL, Condition, or Manual Review step.
+            No steps yet. Click <strong>+ Add Step</strong> above to add a Query, Import Excel/CSV, Export, DML, PL/SQL, Condition, or Manual Review step.
           </div>
 
           <div v-else class="pipe-steps">
@@ -658,7 +665,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                 @click="toggleExpand(step.id)"
               >
                 <div class="sc-left">
-                  <span class="drag-handle" title="Drag to reorder">⋮⋮</span>
+                  <span class="drag-handle" title="Drag to reorder"><AppIcon name="grip" :size="13" /></span>
                   <span class="sc-idx mono">{{ idx + 1 }}</span>
                   <span class="sc-type mono" :class="'ty-' + step.type">{{ stepTypeLabel(step.type) }}</span>
                   <div class="sc-title-wrap">
@@ -670,8 +677,8 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                   <span class="sc-badge mono" :class="'bg-' + (rtOf(step.id)?.status || 'idle')">
                     {{ stepBadgeLabel(step) }}
                   </span>
-                  <button class="sc-icon-btn" title="Configure Step" @click.stop="openStepConfig(step.id)">⚙</button>
-                  <span class="sc-chev mono">{{ st.expanded[step.id] ? '▾' : '▸' }}</span>
+                  <button class="sc-icon-btn" title="Configure Step" @click.stop="openStepConfig(step.id)"><AppIcon name="settings" :size="13" /></button>
+                  <span class="sc-chev"><AppIcon :name="st.expanded[step.id] ? 'chevron-down' : 'chevron-right'" :size="12" /></span>
                 </div>
               </div>
 
@@ -727,7 +734,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                       </tbody>
                     </table>
                   </div>
-                  <div v-else class="sc-empty">Click <strong>Configure Import...</strong> (or <strong>⚙</strong>) to open the Excel/CSV Import Wizard.</div>
+                  <div v-else class="sc-empty">Click <strong>Configure Import...</strong> (or the gear icon) to open the Excel/CSV Import Wizard.</div>
                 </template>
 
                 <template v-else-if="!rtOf(step.id) || rtOf(step.id)?.status === 'idle'">
@@ -847,7 +854,10 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
 
                     <div class="sc-quick-wrap">
                       <button class="sc-quick-toggle" @click="st.quickSqlOpen = !st.quickSqlOpen">
-                        <span>{{ st.quickSqlOpen ? '▾' : '▸' }} Quick Check SQL (Read-only, same session)</span>
+                        <span style="display: inline-flex; align-items: center; gap: 4px;">
+                          <AppIcon :name="st.quickSqlOpen ? 'chevron-down' : 'chevron-right'" :size="12" />
+                          Quick Check SQL (Read-only, same session)
+                        </span>
                         <span class="muted-txt">Optional</span>
                       </button>
                       <div v-if="st.quickSqlOpen" class="sc-quick-body">
@@ -859,7 +869,8 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                             placeholder="SELECT COUNT(*) FROM target_table WHERE plant = :PLANT"
                           ></textarea>
                           <button :disabled="st.quickSqlRunning || !isConnected" @click="store.runQuickCheck(tabId)">
-                            {{ st.quickSqlRunning ? 'Running...' : '▶ Run SELECT' }}
+                            <AppIcon v-if="!st.quickSqlRunning" name="play" :size="11" />
+                            {{ st.quickSqlRunning ? 'Running...' : 'Run SELECT' }}
                           </button>
                         </div>
                         <div v-if="st.quickSqlError" class="sc-error mono">{{ st.quickSqlError }}</div>
@@ -1070,8 +1081,12 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
             </div>
             <div class="pm-footer">
               <div class="pm-foot-left">
-                <button :disabled="activeConfigStepIndex <= 0" @click="moveStep(activeConfigStepIndex, -1)">↑ Up</button>
-                <button :disabled="activeConfigStepIndex >= st.draft.steps.length - 1" @click="moveStep(activeConfigStepIndex, 1)">↓ Down</button>
+                <button :disabled="activeConfigStepIndex <= 0" @click="moveStep(activeConfigStepIndex, -1)">
+                  <AppIcon name="arrow-up" :size="12" /> Up
+                </button>
+                <button :disabled="activeConfigStepIndex >= st.draft.steps.length - 1" @click="moveStep(activeConfigStepIndex, 1)">
+                  <AppIcon name="arrow-down" :size="12" /> Down
+                </button>
                 <button class="danger-btn" @click="deleteStep(activeConfigStepIndex)">Delete Step</button>
               </div>
               <button class="primary" @click="closeDrawer">Done</button>
@@ -1159,7 +1174,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                     <span class="sc-type mono" :class="'ty-' + entry.step.type">{{ stepTypeLabel(entry.step.type) }}</span>
                     <span class="sc-name">{{ entry.step.name }}</span>
                   </div>
-                  <button class="sc-icon-btn" title="Open Step Config" @click="openStepConfig(entry.step.id)">⚙</button>
+                  <button class="sc-icon-btn" title="Open Step Config" @click="openStepConfig(entry.step.id)"><AppIcon name="settings" :size="13" /></button>
                 </div>
 
                 <pre v-if="st.previewResolvedSql" class="sc-sql-pre mono">{{ st.renderedPreviews[entry.step.id] || entry.step.sql }}</pre>

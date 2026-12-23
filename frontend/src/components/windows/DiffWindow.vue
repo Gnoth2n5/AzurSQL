@@ -3,6 +3,7 @@ import { computed, ref } from 'vue'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useProgramStore } from '../../stores/programStore'
 import MonacoDiffViewer from '../editor/MonacoDiffViewer.vue'
+import AppIcon from '../shell/AppIcon.vue'
 
 const props = defineProps<{
   tabId: string
@@ -114,7 +115,7 @@ function clearBoth() {
 
       <div class="diff-toolbar">
         <button class="primary" :disabled="st.loading" @click="compareBoth">Compare</button>
-        <button @click="swapSides">⇄ Swap</button>
+        <button @click="swapSides"><AppIcon name="swap" :size="12" /> Swap</button>
         <button @click="clearBoth">Clear</button>
         <label class="chk">
           <input v-model="st.ignoreWhitespace" type="checkbox" /> Ignore Whitespace
@@ -125,8 +126,8 @@ function clearBoth() {
         <label class="chk">
           <input v-model="st.sideBySide" type="checkbox" /> Side-by-Side
         </label>
-        <button @click="viewerRef?.stepDiff(-1)">↑ Prev Diff</button>
-        <button @click="viewerRef?.stepDiff(1)">↓ Next Diff</button>
+        <button @click="viewerRef?.stepDiff(-1)"><AppIcon name="arrow-up" :size="12" /> Prev Diff</button>
+        <button @click="viewerRef?.stepDiff(1)"><AppIcon name="arrow-down" :size="12" /> Next Diff</button>
         <div class="spacer"></div>
         <span class="muted mono">{{ st.statusMsg }}</span>
       </div>

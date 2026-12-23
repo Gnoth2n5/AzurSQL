@@ -4,6 +4,7 @@ import { azurApi, type ConnectionProfile, type TNSEntry } from '../../api/azursq
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useToastStore } from '../../stores/toastStore'
 import appIcon from '../../assets/app-icon.png'
+import AppIcon from '../shell/AppIcon.vue'
 
 const store = useConnectionStore()
 const toast = useToastStore()
@@ -373,7 +374,7 @@ async function handleConnect() {
                   title="Toggle TNS list"
                   @mousedown.prevent="toggleTnsDropdown()"
                 >
-                  ▾
+                  <AppIcon :name="tnsOpen ? 'chevron-up' : 'chevron-down'" :size="12" />
                 </button>
               </div>
               <div v-if="tnsOpen" ref="tnsListRef" class="tns-dropdown" role="listbox">

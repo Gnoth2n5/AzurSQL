@@ -15,6 +15,7 @@ import {
   type ShortcutAction
 } from '../../utils/shortcuts'
 import appIcon from '../../assets/app-icon.png'
+import AppIcon from './AppIcon.vue'
 
 type PrefCategory =
   | 'oracle'
@@ -651,7 +652,7 @@ function envColorReset() {
                   @blur="capturingAction = capturingAction === act ? null : capturingAction"
                   @keydown="onShortcutKeyDown(act, $event)"
                 />
-                <button type="button" title="Reset this shortcut" @click="resetSingleKey(act)">↺</button>
+                <button type="button" title="Reset this shortcut" @click="resetSingleKey(act)"><AppIcon name="undo" :size="12" /></button>
               </div>
             </div>
           </template>

@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { useProgramStore } from '../../stores/programStore'
 import { useBrowserStore } from '../../stores/browserStore'
+import AppIcon from '../shell/AppIcon.vue'
 
 const prog = useProgramStore()
 const browser = useBrowserStore()
@@ -41,7 +42,7 @@ async function editInvalid(owner: string, objType: string, objName: string) {
         </select>
 
         <button :disabled="prog.invalidLoading || prog.invalidCompiling" @click="prog.loadInvalidObjects">
-          ↻ Scan
+          <AppIcon name="refresh" :size="12" /> Scan
         </button>
 
         <div class="spacer"></div>

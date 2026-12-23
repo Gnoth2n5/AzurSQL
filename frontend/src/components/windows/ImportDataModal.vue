@@ -3,6 +3,7 @@ import { computed } from 'vue'
 import { useImportStore } from '../../stores/importStore'
 import { useConnectionStore } from '../../stores/connectionStore'
 import type { ImportColumnMap } from '../../api/azursql'
+import AppIcon from '../shell/AppIcon.vue'
 
 const store = useImportStore()
 const connStore = useConnectionStore()
@@ -112,7 +113,8 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
                 <input v-model="store.filePath" class="mono flex-1" placeholder="Select an Excel or CSV file..." />
                 <button @click="store.browseFile()">Browse...</button>
                 <button :disabled="store.loadingPreview || !store.filePath" @click="store.refreshPreview(false)">
-                  {{ store.loadingPreview ? 'Loading...' : '↻ Preview' }}
+                  <AppIcon v-if="!store.loadingPreview" name="refresh" :size="12" />
+                  {{ store.loadingPreview ? 'Loading...' : 'Preview' }}
                 </button>
               </div>
             </label>
@@ -349,7 +351,9 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
             </button>
           </template>
           <template v-else>
-            <button v-if="store.importing" class="danger-btn" @click="store.cancelImport()">■ Cancel Import</button>
+            <button v-if="store.importing" class="danger-btn" @click="store.cancelImport()">
+              <AppIcon name="stop" :size="11" /> Cancel Import
+            </button>
             <template v-else>
               <button :disabled="!store.filePath || !store.targetTable" @click="store.importToScript()">
                 Import to SQL Script
@@ -359,7 +363,7 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
                 :disabled="!store.filePath || !store.targetTable || !activeSession"
                 @click="store.executeImportNow()"
               >
-                ▶ Import Now
+                <AppIcon name="play" :size="11" /> Import Now
               </button>
             </template>
           </template>

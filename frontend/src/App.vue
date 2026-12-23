@@ -20,6 +20,7 @@ import ToastHost from './components/shell/ToastHost.vue'
 import AppDialogModal from './components/shell/AppDialogModal.vue'
 import ObjectBrowser from './components/shell/ObjectBrowser.vue'
 import FeatureErrorBoundary from './components/shell/FeatureErrorBoundary.vue'
+import AppIcon from './components/shell/AppIcon.vue'
 import SqlWindow from './components/windows/SqlWindow.vue'
 import ProgramWindow from './components/windows/ProgramWindow.vue'
 import TableInspectorWindow from './components/windows/TableInspectorWindow.vue'
@@ -742,7 +743,7 @@ const activeGridRowCount = computed(() => {
                   {{ store.activeTab.session.username }}@{{ store.activeTab.session.database }}
                 </span>
                 <span v-else>Connect</span>
-                <span class="chev">▾</span>
+                <span class="chev"><AppIcon name="chevron-down" :size="11" /></span>
               </button>
               <div v-if="connMenuOpen" class="strip-drop">
                 <div class="sd-item sd-hdr" @click="connMenuOpen = false; store.openLogonModal(null)">
@@ -769,7 +770,8 @@ const activeGridRowCount = computed(() => {
                 title="Open Windows List"
                 @click="winMenuOpen = !winMenuOpen; connMenuOpen = false"
               >
-                <span>{{ visibleTabs.length }}</span> ▾
+                <span>{{ visibleTabs.length }}</span>
+                <AppIcon name="chevron-down" :size="11" />
               </button>
               <div v-if="winMenuOpen" class="strip-drop">
                 <div class="sd-hdr-static">Open Windows ({{ visibleTabs.length }})</div>
@@ -931,7 +933,8 @@ const activeGridRowCount = computed(() => {
           :title="store.updateInfo.summary + ' — Click to download & restart'"
           @click="store.applyUpdateNow()"
         >
-          {{ store.updateApplying ? 'Updating...' : '↑ Update' }}
+          <AppIcon v-if="!store.updateApplying" name="arrow-up" :size="10" />
+          {{ store.updateApplying ? 'Updating...' : 'Update' }}
         </button>
       </template>
       <span class="sb-sep">|</span>

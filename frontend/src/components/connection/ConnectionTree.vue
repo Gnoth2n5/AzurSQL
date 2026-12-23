@@ -4,6 +4,7 @@ import { azurApi, type ConnectionProfile, type Folder } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useDialogStore } from '../../stores/dialogStore'
 import { useToastStore } from '../../stores/toastStore'
+import AppIcon from '../shell/AppIcon.vue'
 
 const store = useConnectionStore()
 const dialog = useDialogStore()
@@ -448,7 +449,9 @@ onUnmounted(() => {
           @click="toggleFolder(fld.id)"
           @contextmenu.prevent.stop="openFolderContextMenu($event, fld)"
         >
-          <span class="fld-chev">{{ collapsedFolders[fld.id] ? '▸' : '▾' }}</span>
+          <span class="fld-chev">
+            <AppIcon :name="collapsedFolders[fld.id] ? 'chevron-right' : 'chevron-down'" :size="11" />
+          </span>
           <svg viewBox="0 0 16 16" width="13" height="13" class="fld-ico">
             <path
               v-if="collapsedFolders[fld.id]"
@@ -471,7 +474,7 @@ onUnmounted(() => {
 
           <div class="row-acts">
             <button title="New Connection in Folder" @mousedown.stop @click.stop="openNewConnModal(fld.id)">+</button>
-            <button title="Rename Folder" @mousedown.stop @click.stop="handleRenameFolder(fld)">✎</button>
+            <button title="Rename Folder" @mousedown.stop @click.stop="handleRenameFolder(fld)"><AppIcon name="edit" :size="11" /></button>
             <button class="act-del" title="Delete Folder" @mousedown.stop @click.stop="handleDeleteFolder(fld)">×</button>
           </div>
         </div>
@@ -526,7 +529,7 @@ onUnmounted(() => {
             <span class="conn-label">{{ c.name }}</span>
 
             <div class="row-acts">
-              <button title="Edit Connection" @mousedown.stop @click.stop="store.openLogonModal(c)">✎</button>
+              <button title="Edit Connection" @mousedown.stop @click.stop="store.openLogonModal(c)"><AppIcon name="edit" :size="11" /></button>
               <button class="act-del" title="Delete Connection" @mousedown.stop @click.stop="handleDeleteProfile(c)">×</button>
             </div>
           </div>
@@ -581,7 +584,7 @@ onUnmounted(() => {
           <span class="conn-label">{{ c.name }}</span>
 
           <div class="row-acts">
-            <button title="Edit Connection" @mousedown.stop @click.stop="store.openLogonModal(c)">✎</button>
+            <button title="Edit Connection" @mousedown.stop @click.stop="store.openLogonModal(c)"><AppIcon name="edit" :size="11" /></button>
             <button class="act-del" title="Delete Connection" @mousedown.stop @click.stop="handleDeleteProfile(c)">×</button>
           </div>
         </div>
