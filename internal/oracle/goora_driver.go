@@ -27,7 +27,9 @@ func BuildConnString(cfg ConnConfig) (string, error) {
 
 	opts := make(map[string]string)
 	if cfg.TimeoutSeconds > 0 {
-		opts["TIMEOUT"] = strconv.Itoa(cfg.TimeoutSeconds)
+		// In go-ora/v2, "TIMEOUT" is socket read timeout (kills slow queries);
+		// "CONNECTION TIMEOUT" applies only to dialing/connecting.
+		opts["CONNECTION TIMEOUT"] = strconv.Itoa(cfg.TimeoutSeconds)
 	}
 	switch strings.ToUpper(strings.TrimSpace(cfg.ConnectAs)) {
 	case "SYSDBA":

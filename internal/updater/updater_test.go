@@ -106,12 +106,36 @@ func TestBuildManifestCheckAndDownload(t *testing.T) {
 		t.Fatalf("expected .old file cleaned up")
 	}
 
-	// 5. Subsequent Check reports up to date.
+	// 5. Subsequent Check reports up to date even with user extensions/ present.
+	writeTestFile(t, filepath.Join(localPlugins, "mini-web", "extensions", "my-ext", "content.js"), "console.log('user ext')")
 	res2, err := Check(context.Background(), srv.URL, localExe, localPlugins, true)
 	if err != nil {
 		t.Fatalf("second Check failed: %v", err)
 	}
 	if res2.Available || res2.ExeChanged || res2.PluginsChanged {
-		t.Fatalf("expected up to date, got %+v", res2)
+		t.Fatalf("expected up to date (ignoring user extensions/), got %+v", res2)
+	}
+
+	// 6. Unchanged read-only file is skipped, changed read-only file is safely overwritten.
+	indexPath := filepath.Join(localPlugins, "mini-web", "index.html")
+	writeTestFile(t, filepath.Join(remoteDir, "plugins", "mini-web", "index.html"), "<html>v2</html>")
+	writeTestFile(t, indexPath, "<html>v1</html>")
+	if err := os.Chmod(indexPath, 0o444); err != nil {
+		t.Fatalf("chmod read-only: %v", err)
+	}
+	manifestPath := filepath.Join(localPlugins, "mini-web", "manifest.json")
+	if err := os.Chmod(manifestPath, 0o444); err != nil {
+		t.Fatalf("chmod manifest read-only: %v", err)
+	}
+	_, updatedPlugins2, _, err := DownloadAndStage(context.Background(), srv.URL, localExe, localPlugins, true)
+	if err != nil {
+		t.Fatalf("DownloadAndStage with read-only files failed: %v", err)
+	}
+	if !updatedPlugins2 {
+		t.Fatalf("expected updatedPlugins2=true")
+	}
+	gotIndex, _ := os.ReadFile(indexPath)
+	if string(gotIndex) != "<html>v2</html>" {
+		t.Fatalf("expected overwritten index.html, got %q", string(gotIndex))
 	}
 }

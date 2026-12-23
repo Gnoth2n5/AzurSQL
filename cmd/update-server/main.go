@@ -5,6 +5,7 @@ import (
 	"flag"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"path/filepath"
 
@@ -74,11 +75,29 @@ func main() {
 		}
 	})
 
-	log.Printf("AzurSQL Local Update Channel listening on %s", *addr)
-	log.Printf("  Windows localhost URL: http://127.0.0.1:17890")
+	ln, err := net.Listen("tcp4", *addr)
+	if err != nil {
+		log.Fatalf("listen tcp4 %s: %v", *addr, err)
+	}
+	_, port, err := net.SplitHostPort(ln.Addr().String())
+	if err != nil {
+		port = "17890"
+	}
+
+	log.Printf("AzurSQL Local Update Channel listening on %s (tcp4)", ln.Addr().String())
+	log.Printf("  Windows localhost URL: http://127.0.0.1:%s", port)
+	if addrs, aErr := net.InterfaceAddrs(); aErr == nil {
+		for _, a := range addrs {
+			if ipNet, ok := a.(*net.IPNet); ok && !ipNet.IP.IsLoopback() {
+				if ip4 := ipNet.IP.To4(); ip4 != nil {
+					log.Printf("  WSL IP fallback URL  : http://%s:%s", ip4.String(), port)
+				}
+			}
+		}
+	}
 	log.Printf("  Serving directory    : %s", absDir)
 	log.Printf("  (Rebuild anytime with `make package-win`; no server restart needed.)")
-	if err := http.ListenAndServe(*addr, mux); err != nil {
+	if err := http.Serve(ln, mux); err != nil {
 		log.Fatalf("update server stopped: %v", err)
 	}
 }

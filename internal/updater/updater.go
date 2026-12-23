@@ -25,13 +25,14 @@ const ExeFileName = "AzurSQL.exe"
 
 // Manifest describes the latest build served by the local update channel.
 type Manifest struct {
-	Version       string   `json:"version"`
-	ExeSHA256     string   `json:"exeSha256"`
-	ExeSize       int64    `json:"exeSize"`
-	BuiltAt       string   `json:"builtAt"`
-	PluginsSHA256 string   `json:"pluginsSha256,omitempty"`
-	PluginsSize   int64    `json:"pluginsSize,omitempty"`
-	PluginFiles   []string `json:"pluginFiles,omitempty"`
+	Version          string            `json:"version"`
+	ExeSHA256        string            `json:"exeSha256"`
+	ExeSize          int64             `json:"exeSize"`
+	BuiltAt          string            `json:"builtAt"`
+	PluginsSHA256    string            `json:"pluginsSha256,omitempty"`
+	PluginsSize      int64             `json:"pluginsSize,omitempty"`
+	PluginFiles      []string          `json:"pluginFiles,omitempty"`
+	PluginFileHashes map[string]string `json:"pluginFileHashes,omitempty"`
 }
 
 // CheckResult reports whether an update is available compared with the local binary and plugins.
@@ -133,24 +134,25 @@ func FileSHA256(filePath string) (string, int64, time.Time, error) {
 func shouldSkipPluginEntry(relSlash string) bool {
 	parts := strings.Split(relSlash, "/")
 	for _, p := range parts {
-		if p == ".git" || p == ".DS_Store" || p == "Thumbs.db" {
+		if p == ".git" || p == ".DS_Store" || p == "Thumbs.db" || p == "extensions" {
 			return true
 		}
 	}
 	return strings.HasSuffix(strings.ToLower(relSlash), ".tmp")
 }
 
-// PluginsDirSnapshot returns a deterministic SHA-256 hash and sorted POSIX relative file list.
-func PluginsDirSnapshot(pluginsDir string) (string, []string, error) {
+// PluginsDirFileHashes returns a deterministic SHA-256 hash, per-file SHA-256 map,
+// and sorted POSIX relative file list (skipping user extensions/ and temp files).
+func PluginsDirFileHashes(pluginsDir string) (string, map[string]string, []string, error) {
 	info, err := os.Stat(pluginsDir)
 	if err != nil {
 		if errors.Is(err, os.ErrNotExist) {
-			return "", nil, nil
+			return "", nil, nil, nil
 		}
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	if !info.IsDir() {
-		return "", nil, fmt.Errorf("plugins path %s is not a directory", pluginsDir)
+		return "", nil, nil, fmt.Errorf("plugins path %s is not a directory", pluginsDir)
 	}
 
 	var files []string
@@ -159,7 +161,7 @@ func PluginsDirSnapshot(pluginsDir string) (string, []string, error) {
 			return walkErr
 		}
 		if d.IsDir() {
-			if d.Name() == ".git" {
+			if d.Name() == ".git" || d.Name() == "extensions" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -176,32 +178,35 @@ func PluginsDirSnapshot(pluginsDir string) (string, []string, error) {
 		return nil
 	})
 	if err != nil {
-		return "", nil, err
+		return "", nil, nil, err
 	}
 	if len(files) == 0 {
-		return "", nil, nil
+		return "", nil, nil, nil
 	}
 	sort.Strings(files)
 
+	fileHashes := make(map[string]string, len(files))
 	h := sha256.New()
 	for _, relSlash := range files {
+		full := filepath.Join(pluginsDir, filepath.FromSlash(relSlash))
+		fSha, _, _, err := FileSHA256(full)
+		if err != nil {
+			return "", nil, nil, err
+		}
+		fSha = strings.ToLower(fSha)
+		fileHashes[relSlash] = fSha
 		_, _ = io.WriteString(h, relSlash)
 		_, _ = h.Write([]byte{0})
-		f, err := os.Open(filepath.Join(pluginsDir, filepath.FromSlash(relSlash)))
-		if err != nil {
-			return "", nil, err
-		}
-		_, copyErr := io.Copy(h, f)
-		closeErr := f.Close()
-		if copyErr != nil {
-			return "", nil, copyErr
-		}
-		if closeErr != nil {
-			return "", nil, closeErr
-		}
+		_, _ = io.WriteString(h, fSha)
 		_, _ = h.Write([]byte{0})
 	}
-	return hex.EncodeToString(h.Sum(nil)), files, nil
+	return hex.EncodeToString(h.Sum(nil)), fileHashes, files, nil
+}
+
+// PluginsDirSnapshot returns a deterministic SHA-256 hash and sorted POSIX relative file list.
+func PluginsDirSnapshot(pluginsDir string) (string, []string, error) {
+	sha, _, files, err := PluginsDirFileHashes(pluginsDir)
+	return sha, files, err
 }
 
 type countingWriter struct {
@@ -234,7 +239,7 @@ func BuildPluginsZip(pluginsDir string, w io.Writer) (int64, error) {
 			return walkErr
 		}
 		if d.IsDir() {
-			if d.Name() == ".git" {
+			if d.Name() == ".git" || d.Name() == "extensions" {
 				return filepath.SkipDir
 			}
 			return nil
@@ -315,7 +320,7 @@ func BuildManifest(portableDir, version string) (Manifest, error) {
 	}
 
 	pluginsDir := filepath.Join(portableDir, "plugins")
-	pSha, pFiles, err := PluginsDirSnapshot(pluginsDir)
+	pSha, pHashes, pFiles, err := PluginsDirFileHashes(pluginsDir)
 	if err != nil {
 		return Manifest{}, fmt.Errorf("scan plugins dir: %w", err)
 	}
@@ -327,8 +332,40 @@ func BuildManifest(portableDir, version string) (Manifest, error) {
 		m.PluginsSHA256 = pSha
 		m.PluginsSize = zSize
 		m.PluginFiles = pFiles
+		m.PluginFileHashes = pHashes
 	}
 	return m, nil
+}
+
+func pluginsNeedSync(pluginsDir string, m Manifest) (bool, error) {
+	if m.PluginsSHA256 == "" && len(m.PluginFileHashes) == 0 {
+		return false, nil
+	}
+	if len(m.PluginFileHashes) > 0 {
+		for relSlash, wantSHA := range m.PluginFileHashes {
+			if shouldSkipPluginEntry(relSlash) {
+				continue
+			}
+			target := filepath.Join(pluginsDir, filepath.FromSlash(relSlash))
+			gotSHA, _, _, err := FileSHA256(target)
+			if err != nil {
+				if errors.Is(err, os.ErrNotExist) {
+					return true, nil
+				}
+				return false, err
+			}
+			if strings.ToLower(gotSHA) != strings.ToLower(wantSHA) {
+				return true, nil
+			}
+		}
+		return false, nil
+	}
+	// Fallback for manifests without per-file hashes.
+	localPSHA, _, err := PluginsDirSnapshot(pluginsDir)
+	if err != nil {
+		return false, err
+	}
+	return strings.ToLower(localPSHA) != strings.ToLower(m.PluginsSHA256), nil
 }
 
 func fetchManifest(ctx context.Context, client *http.Client, baseURL string) (Manifest, error) {
@@ -383,12 +420,12 @@ func Check(ctx context.Context, channelURL, exePath, pluginsDir string, syncPlug
 	exeChanged := curSha != m.ExeSHA256
 
 	pluginsChanged := false
-	if syncPlugins && m.PluginsSHA256 != "" {
-		localPSHA, _, pErr := PluginsDirSnapshot(pluginsDir)
+	if syncPlugins && (m.PluginsSHA256 != "" || len(m.PluginFileHashes) > 0) {
+		need, pErr := pluginsNeedSync(pluginsDir, m)
 		if pErr != nil {
 			return CheckResult{}, fmt.Errorf("hash local plugins: %w", pErr)
 		}
-		pluginsChanged = strings.ToLower(localPSHA) != m.PluginsSHA256
+		pluginsChanged = need
 	}
 
 	available := exeChanged || (syncPlugins && pluginsChanged)
@@ -444,14 +481,20 @@ func DownloadAndStage(ctx context.Context, channelURL, exePath, pluginsDir strin
 		stagedExe = tmpExe
 	}
 
-	if syncPlugins && manifest.PluginsSHA256 != "" {
-		localPSHA, _, pErr := PluginsDirSnapshot(pluginsDir)
+	if syncPlugins && (manifest.PluginsSHA256 != "" || len(manifest.PluginFileHashes) > 0) {
+		need, pErr := pluginsNeedSync(pluginsDir, manifest)
 		if pErr != nil {
-			return stagedExe, false, manifest, fmt.Errorf("hash local plugins: %w", pErr)
+			if stagedExe != "" {
+				_ = os.Remove(stagedExe)
+			}
+			return "", false, manifest, fmt.Errorf("hash local plugins: %w", pErr)
 		}
-		if strings.ToLower(localPSHA) != manifest.PluginsSHA256 {
+		if need {
 			if err := downloadAndExtractPlugins(ctx, client, baseURL+"/download/plugins.zip", pluginsDir); err != nil {
-				return stagedExe, false, manifest, err
+				if stagedExe != "" {
+					_ = os.Remove(stagedExe)
+				}
+				return "", false, manifest, err
 			}
 			updatedPlugins = true
 		}
@@ -493,6 +536,26 @@ func downloadAndVerifyExe(ctx context.Context, client *http.Client, dlURL, destP
 		return fmt.Errorf("SHA-256 mismatch (expected %s, got %s)", expectedSHA, gotSHA)
 	}
 	return nil
+}
+
+func writeFileSafe(target string, data []byte) error {
+	_ = os.Chmod(target, 0o644)
+	tmpTarget := target + ".tmp"
+	if err := os.WriteFile(tmpTarget, data, 0o644); err != nil {
+		return err
+	}
+	if err := os.Rename(tmpTarget, target); err == nil {
+		return nil
+	}
+	// Windows fallback: remove temp file and write directly (handles read-only/AV rename locks).
+	_ = os.Remove(tmpTarget)
+	_ = os.Chmod(target, 0o644)
+	if err := os.WriteFile(target, data, 0o644); err == nil {
+		return nil
+	}
+	time.Sleep(120 * time.Millisecond)
+	_ = os.Chmod(target, 0o644)
+	return os.WriteFile(target, data, 0o644)
 }
 
 func downloadAndExtractPlugins(ctx context.Context, client *http.Client, dlURL, pluginsDir string) error {
@@ -538,6 +601,7 @@ func downloadAndExtractPlugins(ctx context.Context, client *http.Client, dlURL, 
 		return err
 	}
 
+	const maxPluginFileBytes = 64 << 20
 	for _, f := range zr.File {
 		if f.FileInfo().IsDir() {
 			continue
@@ -547,37 +611,39 @@ func downloadAndExtractPlugins(ctx context.Context, client *http.Client, dlURL, 
 		if cleanSlash == "" || strings.HasPrefix(cleanSlash, "..") || strings.Contains(cleanSlash, ":") {
 			return fmt.Errorf("unsafe plugin archive path %q", f.Name)
 		}
+		if shouldSkipPluginEntry(cleanSlash) {
+			continue
+		}
 		target := filepath.Join(absBase, filepath.FromSlash(cleanSlash))
 		rel, err := filepath.Rel(absBase, target)
 		if err != nil || strings.HasPrefix(rel, "..") || filepath.IsAbs(rel) {
 			return fmt.Errorf("plugin archive path escapes directory: %q", f.Name)
 		}
-		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
-			return err
-		}
+
 		rc, err := f.Open()
 		if err != nil {
 			return err
 		}
-		tmpTarget := target + ".tmp"
-		out, err := os.OpenFile(tmpTarget, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o644)
-		if err != nil {
-			_ = rc.Close()
+		data, readErr := io.ReadAll(io.LimitReader(rc, maxPluginFileBytes+1))
+		_ = rc.Close()
+		if readErr != nil {
+			return readErr
+		}
+		if len(data) > maxPluginFileBytes {
+			return fmt.Errorf("plugin file %q exceeds size limit", f.Name)
+		}
+
+		// Skip writing files that already match byte-for-byte.
+		sum := sha256.Sum256(data)
+		wantSHA := hex.EncodeToString(sum[:])
+		if gotSHA, _, _, statErr := FileSHA256(target); statErr == nil && strings.ToLower(gotSHA) == wantSHA {
+			continue
+		}
+
+		if err := os.MkdirAll(filepath.Dir(target), 0o755); err != nil {
 			return err
 		}
-		_, copyErr := io.Copy(out, rc)
-		closeOutErr := out.Close()
-		_ = rc.Close()
-		if copyErr != nil {
-			_ = os.Remove(tmpTarget)
-			return copyErr
-		}
-		if closeOutErr != nil {
-			_ = os.Remove(tmpTarget)
-			return closeOutErr
-		}
-		if err := os.Rename(tmpTarget, target); err != nil {
-			_ = os.Remove(tmpTarget)
+		if err := writeFileSafe(target, data); err != nil {
 			return err
 		}
 	}
