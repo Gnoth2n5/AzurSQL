@@ -11,7 +11,7 @@ Mục tiêu của kế hoạch này là xây dựng **AzurSQL** — một **ứn
 
 | Hạng mục | Quyết định đã chốt | Lý do kỹ thuật & Kết quả review |
 |---|---|---|
-| **Backend & IPC** | **Wails v2 (`v2.17.0`) + Pure Go Services** (tổ chức thư mục theo tầng kiểu Laravel: `internal/app`, `internal/services`, `internal/oracle`, `internal/storage`), dùng **Wails Bindings + Events** | Đã review trực tiếp **`laravel/go`** (`github.com/laravel/go-framework`, MIT): dự án mới ra bản beta sớm (`v0.1.0` ngày 02/12/2026, hiện ~`v0.3.0`), yêu cầu **Go 1.27+**, API còn thay đổi trước 1.0, và bản chất thiết kế cho HTTP stateless. Tuy gắn được `http.Handler` vào `AssetServer.Middleware` của Wails v2, nhưng Oracle IDE là **stateful desktop app** (session mở dài hạn từng tab, streaming cursor phân trang, transaction `F10`/`Shift+F10`, hủy query theo `context`, `DBMS_OUTPUT`). Chọn Pure Go Services + Wails Bindings chạy ngay trên **`go 1.23.12`** có sẵn, auto-sinh TypeScript types, độ trễ IPC thấp và 0 rủi ro beta. |
+| **Backend & IPC** | **Wails v2 (`v2.17.3`) + Pure Go Services** (tổ chức thư mục theo tầng kiểu Laravel: `internal/app`, `internal/services`, `internal/oracle`, `internal/storage`), dùng **Wails Bindings + Events** | Đã review trực tiếp **`laravel/go`** (`github.com/laravel/go-framework`, MIT): dự án mới ra bản beta sớm (`v0.1.0` ngày 02/12/2026, hiện ~`v0.3.0`), yêu cầu **Go 1.27+**, API còn thay đổi trước 1.0, và bản chất thiết kế cho HTTP stateless. Tuy gắn được `http.Handler` vào `AssetServer.Middleware` của Wails v2, nhưng Oracle IDE là **stateful desktop app** (session mở dài hạn từng tab, streaming cursor phân trang, transaction `F10`/`Shift+F10`, hủy query theo `context`, `DBMS_OUTPUT`). Chọn Pure Go Services + Wails Bindings chạy trên **`go 1.26.0`**, auto-sinh TypeScript types, độ trễ IPC thấp và 0 rủi ro beta. |
 | **Oracle Driver** | **`github.com/sijms/go-ora/v2`** + **Parser `tnsnames.ora` nội bộ** (`go_ora.BuildJDBC(...)`), bọc sau interface `OracleDriver` | 100% Pure-Go Oracle Thin (hỗ trợ Oracle 10.2+), khớp trực tiếp với hạ tầng đang dùng `ojdbc6.jar` + `tnsnames.ora`, không cần `oci.dll`/Instant Client, tránh rò rỉ bộ nhớ C-heap. Có **cổng kiểm định sớm tại Milestone 1.2** để test trực tiếp với DB thật. |
 | **Frontend Stack** | **Vue 3 + TypeScript + Pinia + Vite + Monaco Editor + Custom Virtual Data Grid** | Dễ kiểm soát từng pixel cho bố cục compact mật độ cao (font 11–12px chuẩn PL/SQL Developer 14), ảo hóa bảng dữ liệu 100k+ dòng mượt trên WebView2. |
 | **Lưu trữ & Bảo mật** | **Windows x64 Portable** (`AzurSQL.exe` + `data/azursql.db` bằng **`modernc.org/sqlite`** Pure-Go) + **Windows DPAPI** (`crypt32.dll` `CryptProtectData`/`CryptUnprotectData`, fallback AES-256-GCM trên Linux khi chạy test) | Toàn bộ stack **Zero-CGO (`CGO_ENABLED=0`)** → cross-build trực tiếp ra `.exe` Windows 64-bit từ WSL2 (`GOOS=windows GOARCH=amd64`). Mật khẩu DB mã hóa an toàn theo tài khoản Windows, toàn bộ cấu hình/lịch sử/recovery gói gọn trong `data/`. |
@@ -89,11 +89,20 @@ flowchart TD
 │   ├── windows/                     # Icon (.ico), High-DPI manifest, version info
 │   └── bin/AzurSQL.exe              # Kết quả cross-build Windows x64 Portable
 ├── cmd/
-│   └── oracle-smoke/main.go         # CLI kiểm định go-ora/v2 với DB thật (Goal 1 Gate)
+│   ├── oracle-smoke/main.go         # CLI kiểm định go-ora/v2 với DB thật (Goal 1 Gate)
+│   ├── gen-winres/main.go           # Sinh icon .ico, manifest High-DPI & version info Windows
+│   └── update-server/main.go        # Kênh HTTP IPv4 update local từ WSL2
+├── plugins/                         # Folder Plug-Ins (vd: mini-web/)
 ├── internal/
-│   ├── app/                         # Wails bound facade structs (App, ConnectionAPI, QueryAPI, ...)
+│   ├── app/                         # Wails bound facade structs (ConnectionAPI, QueryAPI, BrowserAPI, ProgramAPI, TestAPI, ToolsAPI, PluginAPI, PipelineAPI, ImportAPI, UpdaterAPI)
+│   ├── applog/                      # Logger file hàng ngày + che thông tin nhạy cảm
 │   ├── config/                      # Phân giải thư mục data/ portable, app settings, keybindings
 │   ├── crypto/                      # Windows DPAPI (dpapi_windows.go) + AES-GCM fallback (dpapi_other.go)
+│   ├── importer/                    # Engine nhập Excel/CSV độc lập (preview, batch, cancel, log)
+│   ├── pipeline/                    # Engine & JSON store cho Task Pipeline Runbook
+│   ├── pluginhost/                  # HTTP host & proxy cho folder plug-ins (AdBlock, extensions)
+│   ├── sysmem/                      # Đo RAM Private Working Set của App + cây WebView2
+│   ├── updater/                     # Client tự cập nhật an toàn (SHA-256, per-file plugin sync)
 │   ├── storage/                     # modernc.org/sqlite, schema migrations, repositories
 │   │   ├── migrations/              # SQLite schema (connections, history_fts, workspaces, recovery)
 │   │   └── repos/                   # ConnectionRepo, HistoryRepo, RecoveryRepo, SnippetRepo
@@ -113,13 +122,15 @@ flowchart TD
 │       └── monitor_service.go       # V$SESSION / Locks monitor
 └── frontend/                        # Vue 3 + TypeScript + Pinia + Vite + Monaco
     └── src/
-        ├── stores/                  # connectionStore, workspaceStore, tabStore, settingsStore
+        ├── api/azursql.ts           # Typed wrapper dùng helper generic callAPI<T>
+        ├── stores/                  # connectionStore, workspaceStore, browserStore, programStore, testStore, toolsStore, pipelineStore, importStore, toastStore, dialogStore
         ├── components/
-        │   ├── shell/               # TopRibbon, ObjectBrowser, WindowList, SplitPane, StatusBar
-        │   ├── editor/              # MonacoPlsqlEditor, DiffViewer, CodeAssistantProvider
-        │   ├── grid/                # VirtualDataGrid, LobModal, InlineEditToolbar, ExportModal
-        │   └── windows/             # SqlWindow, ProgramWindow, TestWindow, PlanWindow, QuickSearch, Monitor
-        └── styles/                  # Classic PL/SQL Dev 14 & Low-Profile Dark/Grayscale themes
+        │   ├── shell/               # TopNavigation, AppIcon, ObjectBrowser, SettingsModal, AppDialogModal, ToastHost
+        │   ├── connection/          # ConnectionTree, LogonModal
+        │   ├── editor/              # MonacoSqlEditor, MonacoDiffViewer, codeAssistant, sqlFormatter, sqlInHelper
+        │   ├── grid/                # VirtualDataGrid, LobModal
+        │   └── windows/             # SqlWindow, ProgramWindow, TestWindow, PlanWindow, DiffWindow, TableInspectorWindow, ImportDataModal, TaskPipelineWindow, QuickSearchWindow, SessionMonitorWindow
+        └── styles/                  # theme.css (Azur Teal Light & Deep Night + unified modal scale)
 ```
 
 ---
@@ -312,6 +323,27 @@ Mỗi **Goal** có đầu ra chạy thật (`AzurSQL.exe`) và tiêu chí nghi�
 
 ---
 
+### Goal 12: Plug-In Host, Task Pipeline, Standalone Data Importer, Local Update Channel, Đợt 1 Productivity Pack & Audit Cleanup (`v1.5.0+`)
+- [x] **Milestone 12.1: Folder Plug-In Host & Local Update Channel**
+  - [x] Hoàn thiện `internal/pluginhost` (`mini-web` proxy, AdBlock, unpacked extensions, khôi phục vị trí cuộn) và `internal/updater` + `cmd/update-server` (`net.Listen("tcp4", ...)`, per-file SHA-256 bỏ qua `extensions/`, ghi/swap `.exe` an toàn trên Windows, bật tay mặc định + tùy chọn auto-check & đồng bộ plug-in).
+- [x] **Milestone 12.2: Task Pipeline Runbook & Standalone Excel/CSV Data Importer**
+  - [x] Triển khai `internal/pipeline` + `TaskPipelineWindow.vue` (kéo-thả sắp xếp step, `Export File` mặc định `<dataDir>/export`, đổi tên inline) và tách riêng `internal/importer` + `ImportDataModal.vue` (preview 10 dòng, 4 tùy chọn kiểu PL/SQL Developer, radio group `Before Import`/`Duplicates`/`Execution`, cancel, log, giữ mở modal sau import kèm `Query Table` / `Commit Now` / `Rollback`).
+- [x] **Milestone 12.3: Daily SQL & Grid Productivity Pack (Đợt 1 + Fix)**
+  - [x] **Paste as `IN (...)` (`sqlInHelper.ts`):** tự dedup, mặc định quote chuỗi giữ số `0` đầu, chế độ `Numbers`, chia chunk 1,000 phần tử `ORA-01795` (luật De Morgan `AND` cho `NOT IN`), phím tắt tùy biến `pasteAsIn` (mặc định `Ctrl+Shift+I`).
+  - [x] **Excel AutoFilter trên `VirtualDataGrid.vue`:** nút phễu header cột, popup `position: fixed` kèm count/`{NULL}`/search/cap 300 mục, chuột phải `Filter by This Value`/`Exclude This Value`, chip lọc toolbar.
+  - [x] **Grid & UX upgrades:** gom gọn menu chuột phải theo submenu, kéo-thả nhiều cột, bulk update giới hạn cứng 100 dòng (`Fill Selected Value`, `Fill Down` `Ctrl+D`, `Set NULL`), searchable TNS combobox (`LogonModal`), `Buffer / Paste` edit được trên Diff Viewer, sửa bug `CONNECTION TIMEOUT` (timeout `0` chạy không giới hạn), dropdown `UnsafeDmlGuardMode`, sửa lỗi Duplicate Row / TDZ / Export khựng (nhường frame + `toRaw` + mặc định `<dataDir>/export` + log `[EXPORT]`).
+- [x] **Milestone 12.4: Unified SVG Icon System, Shared Modal Scale & `/ponytail-audit` Cleanup**
+  - [x] Tạo `AppIcon.vue` (27 icon SVG `16×16`), đồng bộ bo góc toàn bộ modal `[role='dialog']` (`6px` / `5px` / `4px` / `3px`).
+  - [x] Áp dụng dọn dẹp `/ponytail-audit`: gộp `azursql.ts` qua helper generic `callAPI<T>` (`-246` dòng), xóa `WindowList.vue` & dead code (`ExtractOutline`, `OpenProgramFile`, `DeleteSearchPreset`, `ClearRecoverySnapshot`, `openProgramFromFile`, `reloadTNS`, `activeState`, inline import thừa), bỏ field legacy `WarnPrdUnsafeDml` (giữ migrate đọc JSON cũ), tái dùng `openWithOS`, chuyển sang Go 1.26 stdlib (`min`, `slices.Sort`).
+
+---
+
+### Lộ Trình Đợt Tiếp Theo (Planned Roadmap)
+- [ ] **Đợt 2 — Multi-Plant Query:** Chạy song song truy vấn chỉ đọc trên nhiều Connection / Folder đã lưu và tổng hợp kết quả.
+- [ ] **Đợt 3 — Data Diff (`QAS` ↔ `PRD`):** So sánh dữ liệu theo khóa chính giữa 2 kết nối và sinh SQL đồng bộ.
+
+---
+
 ## 4. Kế Hoạch Kiểm Thử & Cổng Nghiệm Thu (Verification Plan)
 
 ### Automated Tests (chạy ngay trong WSL2 sau mỗi Milestone)
@@ -358,3 +390,5 @@ make build-win && file build/bin/AzurSQL.exe
 | **Goal 9** | Fix `F8`, Data Grid Icons/Row-Select/Right-Click/Column-Search & Global Toast | `Done` | Bản phát hành `v1.3.0`–`v1.3.5` + hotfix `FOR UPDATE`, `go test -race` + live Oracle + `make package-win` PASS |
 | **Goal 10** | Full PL/SQL Developer Preferences Suite (6 nhóm: Oracle/SQL/Editor/AutoReplace/CodeAssist/Files/Keys) | `Done` | Giao diện Preferences 2 cột, `v1.4.0` pass `go test -race`, `TestLiveOracle_G10_PreferencesFeatures`, `vue-tsc`, `make package-win` |
 | **Goal 11** | Option A: Grid Column Info Bar, Editor `Ctrl+Click` Navigation (Synonym unwrap) & Table/View Inspector | `Done` | `v1.5.0` (`39,554,560` bytes), `go test -race`, 19/19 live Oracle tests (`TestLiveOracle_G11_*`), `vue-tsc`, `make package-win` PASS |
+| **Goal 12** | Plug-In Host, Task Pipeline, Standalone Data Importer, Local Update Channel, Đợt 1 (`Paste as IN`, AutoFilter), Export fix, Grouped Context Menu, `AppIcon`, `/ponytail-audit` Cleanup | `Done` | `v1.5.0+` (`40,666,624` bytes), 13/13 Go packages test PASS, `vue-tsc` + `vite build` + `make package-win` PASS |
+| **Roadmap** | Đợt 2 (Multi-Plant Query) & Đợt 3 (Data Diff `QAS` ↔ `PRD`) | `Planned` | Triển khai khi người dùng yêu cầu |
