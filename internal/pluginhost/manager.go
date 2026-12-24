@@ -40,6 +40,7 @@ type Manager struct {
 	server       *http.Server
 	proxyClients map[string]*pluginHTTPClient
 	proxyOpts    map[string]ProxyOptions
+	localDB      *localDBService
 }
 
 func NewManager(pluginsDir, dataDir string) *Manager {
@@ -51,6 +52,7 @@ func NewManager(pluginsDir, dataDir string) *Manager {
 		token:        hex.EncodeToString(b),
 		proxyClients: make(map[string]*pluginHTTPClient),
 		proxyOpts:    make(map[string]ProxyOptions),
+		localDB:      newLocalDBService(filepath.Join(dataDir, "local-db"), filepath.Join(dataDir, "export")),
 	}
 }
 
@@ -173,6 +175,7 @@ func (m *Manager) EnsureStarted() (string, error) {
 	mux.HandleFunc("/api/proxy-opts/", m.handleProxyOpts)
 	mux.HandleFunc("/api/extensions/", m.handleExtensionsAPI)
 	mux.HandleFunc("/api/ext-storage/", m.handleExtStorage)
+	mux.HandleFunc("/api/localdb/", m.handleLocalDB)
 	mux.HandleFunc("/api/log/", m.handlePluginLog)
 	mux.HandleFunc("/ext-raw/", m.handleExtRaw)
 	mux.HandleFunc("/ext-bg/", m.handleExtBackground)
@@ -215,6 +218,9 @@ func (m *Manager) Close() {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
 		_ = srv.Shutdown(ctx)
+	}
+	if m.localDB != nil {
+		m.localDB.CloseAll()
 	}
 }
 

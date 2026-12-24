@@ -461,7 +461,10 @@ export const useConnectionStore = defineStore('connection', () => {
   }
 
   function togglePluginBossKey(): boolean {
-    const pluginTabs = tabs.value.filter((t) => t.kind === 'plugin')
+    const bossIds = new Set(plugins.value.filter((p) => !!p.bossKey).map((p) => p.id))
+    const pluginTabs = tabs.value.filter(
+      (t) => t.kind === 'plugin' && !!t.pluginId && bossIds.has(t.pluginId)
+    )
     if (pluginTabs.length === 0) return false
     const anyVisible = pluginTabs.some((t) => !t.hidden)
     if (anyVisible) {

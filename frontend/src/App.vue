@@ -423,12 +423,14 @@ function onKeyDown(e: KeyboardEvent) {
       e.preventDefault()
       e.stopPropagation()
     }
-  } else if (e.altKey && !e.ctrlKey && !e.metaKey && e.key.toLowerCase() === 'w') {
-    const mini = store.plugins.find((p) => p.id === 'mini-web') ?? store.plugins[0]
-    if (mini) {
+  } else if (e.altKey && !e.ctrlKey && !e.metaKey) {
+    const matchedPlugin = store.plugins.find(
+      (p) => !!p.shortcut && matchesShortcut(e, p.shortcut)
+    )
+    if (matchedPlugin) {
       e.preventDefault()
       e.stopPropagation()
-      void store.openPluginTab(mini.id)
+      void store.openPluginTab(matchedPlugin.id)
     }
   } else if (e.ctrlKey && e.key === 'Tab') {
     e.preventDefault()

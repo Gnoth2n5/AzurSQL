@@ -60,6 +60,19 @@ async function onMessage(ev: MessageEvent) {
         '*'
       )
     }
+  } else if (d.type === 'azur:browse-dir') {
+    try {
+      const path = await azurApi.chooseDirectory(String(d.title || 'Select Export Folder'))
+      frameRef.value?.contentWindow?.postMessage(
+        { type: 'azur:browse-dir-result', reqId: d.reqId, path: path || '' },
+        '*'
+      )
+    } catch (e) {
+      frameRef.value?.contentWindow?.postMessage(
+        { type: 'azur:browse-dir-result', reqId: d.reqId, path: '', error: e instanceof Error ? e.message : String(e) },
+        '*'
+      )
+    }
   }
 }
 

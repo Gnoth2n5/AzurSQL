@@ -1,0 +1,350 @@
+package pluginhost
+
+import (
+	"bytes"
+	"encoding/json"
+	"image"
+	"image/color"
+	"image/png"
+	"io"
+	"mime/multipart"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/xuri/excelize/v2"
+)
+
+func makeTestPNG(t *testing.T, w, h int, c color.RGBA) []byte {
+	t.Helper()
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			img.SetRGBA(x, y, c)
+		}
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, img); err != nil {
+		t.Fatalf("encode png: %v", err)
+	}
+	return buf.Bytes()
+}
+
+func doLDBReq(t *testing.T, m *Manager, method, path string, body any) *httptest.ResponseRecorder {
+	t.Helper()
+	var rdr io.Reader
+	if body != nil {
+		b, err := json.Marshal(body)
+		if err != nil {
+			t.Fatalf("marshal body: %v", err)
+		}
+		rdr = bytes.NewReader(b)
+	}
+	req := httptest.NewRequest(method, path, rdr)
+	req.Header.Set("X-Azur-Token", m.token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	rr := httptest.NewRecorder()
+	m.handleLocalDB(rr, req)
+	return rr
+}
+
+func doLDBMultipart(t *testing.T, m *Manager, path string, fields map[string]string, fileField, fileName string, fileData []byte) *httptest.ResponseRecorder {
+	t.Helper()
+	var buf bytes.Buffer
+	mw := multipart.NewWriter(&buf)
+	for k, v := range fields {
+		if err := mw.WriteField(k, v); err != nil {
+			t.Fatalf("write field %s: %v", k, err)
+		}
+	}
+	if fileField != "" {
+		fw, err := mw.CreateFormFile(fileField, fileName)
+		if err != nil {
+			t.Fatalf("create form file: %v", err)
+		}
+		if _, err := fw.Write(fileData); err != nil {
+			t.Fatalf("write form file: %v", err)
+		}
+	}
+	if err := mw.Close(); err != nil {
+		t.Fatalf("close multipart: %v", err)
+	}
+	req := httptest.NewRequest(http.MethodPost, path, &buf)
+	req.Header.Set("X-Azur-Token", m.token)
+	req.Header.Set("Content-Type", mw.FormDataContentType())
+	rr := httptest.NewRecorder()
+	m.handleLocalDB(rr, req)
+	return rr
+}
+
+func TestLocalDB_FullWorkflowAndExcelRoundTrip(t *testing.T) {
+	tmp := t.TempDir()
+	pluginsDir := filepath.Join(tmp, "plugins")
+	dataDir := filepath.Join(tmp, "data")
+	exportDir := filepath.Join(tmp, "exports")
+	m := NewManager(pluginsDir, dataDir)
+	defer m.Close()
+
+	// Auth check
+	unauthReq := httptest.NewRequest(http.MethodGet, "/api/localdb/dbs", nil)
+	unauthRR := httptest.NewRecorder()
+	m.handleLocalDB(unauthRR, unauthReq)
+	if unauthRR.Code != http.StatusForbidden {
+		t.Fatalf("expected 403 without token, got %d", unauthRR.Code)
+	}
+
+	// 1. Create DB with issues template
+	rr := doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs", map[string]any{
+		"name":     "issues_2026",
+		"template": "issues",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("create db failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	rr = doLDBReq(t, m, http.MethodGet, "/api/localdb/dbs", nil)
+	if rr.Code != http.StatusOK || !strings.Contains(rr.Body.String(), "issues_2026") {
+		t.Fatalf("list dbs unexpected: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// Verify tables
+	rr = doLDBReq(t, m, http.MethodGet, "/api/localdb/dbs/issues_2026/tables", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("list tables failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var tblResp struct {
+		Tables []LocalDBTable `json:"tables"`
+	}
+	if err := json.Unmarshal(rr.Body.Bytes(), &tblResp); err != nil {
+		t.Fatalf("unmarshal tables: %v", err)
+	}
+	if len(tblResp.Tables) != 1 || tblResp.Tables[0].Name != "issues" || len(tblResp.Tables[0].Columns) != 9 {
+		t.Fatalf("unexpected tables: %+v", tblResp.Tables)
+	}
+
+	// 2. Add & drop custom column
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/columns", map[string]any{
+		"displayName": "Owner Team",
+		"type":        "text",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("add col failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var addedCol LocalDBColumn
+	_ = json.Unmarshal(rr.Body.Bytes(), &addedCol)
+	if addedCol.Name != "owner_team" {
+		t.Fatalf("expected col name owner_team, got %q", addedCol.Name)
+	}
+
+	rr = doLDBReq(t, m, http.MethodDelete, "/api/localdb/dbs/issues_2026/tables/issues/columns/owner_team", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("drop col failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// 3. Insert single row & bulk rows
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/rows", map[string]any{
+		"values": map[string]any{
+			"issue_no":    "ISS-001",
+			"issue_date":  "2026-12-20",
+			"plant":       "F6",
+			"title":       "Scanner timeout",
+			"status":      "Open",
+			"priority":    "High",
+			"description": "Error ORA-03114 during batch scan",
+		},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("insert row failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var insResp struct {
+		ID int64 `json:"id"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &insResp)
+	row1ID := insResp.ID
+
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/rows/bulk", map[string]any{
+		"rows": []map[string]any{
+			{"issue_no": "ISS-002", "issue_date": "2026-12-22", "plant": "F2", "title": "Label misaligned", "status": "Closed", "priority": "Low"},
+			{"issue_no": "ISS-003", "issue_date": "2026-12-24", "plant": "F6", "title": "Report blank", "status": "Open", "priority": "Medium"},
+		},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bulk insert failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// 4. Upload PNG image to row1 screenshots column
+	pngBytes := makeTestPNG(t, 240, 120, color.RGBA{R: 17, G: 118, B: 156, A: 255})
+	rr = doLDBMultipart(t, m,
+		"/api/localdb/dbs/issues_2026/tables/issues/rows/"+jsonNum(row1ID)+"/attachments",
+		map[string]string{"col": "screenshots", "filename": "shot.png"},
+		"data", "shot.png", pngBytes,
+	)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("upload attachment failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var attResp struct {
+		ID  string   `json:"id"`
+		IDs []string `json:"ids"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &attResp)
+	if attResp.ID == "" || len(attResp.IDs) != 1 {
+		t.Fatalf("unexpected attachment response: %s", rr.Body.String())
+	}
+
+	// Fetch thumbnail (must be JPEG) & full image (exact PNG bytes)
+	rr = doLDBReq(t, m, http.MethodGet, "/api/localdb/dbs/issues_2026/attachments/"+attResp.ID+"?thumb=1", nil)
+	if rr.Code != http.StatusOK || rr.Header().Get("Content-Type") != "image/jpeg" || !bytes.HasPrefix(rr.Body.Bytes(), []byte{0xFF, 0xD8}) {
+		t.Fatalf("thumb fetch failed: code=%d ct=%s len=%d", rr.Code, rr.Header().Get("Content-Type"), rr.Body.Len())
+	}
+	rr = doLDBReq(t, m, http.MethodGet, "/api/localdb/dbs/issues_2026/attachments/"+attResp.ID, nil)
+	if rr.Code != http.StatusOK || !bytes.Equal(rr.Body.Bytes(), pngBytes) || !strings.Contains(rr.Header().Get("Cache-Control"), "immutable") {
+		t.Fatalf("full attachment fetch failed: code=%d cc=%q len=%d", rr.Code, rr.Header().Get("Cache-Control"), rr.Body.Len())
+	}
+
+	// 5. Filtered query (status=Open, date range, has image)
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/query", map[string]any{
+		"search": "scanner",
+		"filters": []map[string]any{
+			{"col": "status", "op": "in", "values": []string{"Open", "In Progress"}},
+			{"col": "issue_date", "op": "gte", "value": "2026-12-19"},
+			{"col": "issue_date", "op": "lte", "value": "2026-12-21"},
+			{"col": "screenshots", "op": "not_empty"},
+		},
+		"sortCol":  "issue_date",
+		"sortDir":  "desc",
+		"page":     1,
+		"pageSize": 50,
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("query failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var qResp struct {
+		Total int64            `json:"total"`
+		Rows  []map[string]any `json:"rows"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &qResp)
+	if qResp.Total != 1 || qResp.Rows[0]["issue_no"] != "ISS-001" {
+		t.Fatalf("unexpected query result: %+v", qResp)
+	}
+
+	// 6. Export filtered XLSX with embedded image
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/export", map[string]any{
+		"format":      "xlsx",
+		"dir":         exportDir,
+		"fileName":    "weekly_report",
+		"scope":       "filtered",
+		"embedImages": true,
+		"query": map[string]any{
+			"filters": []map[string]any{{"col": "status", "op": "eq", "value": "Open"}},
+		},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("export failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var expResp struct {
+		FilePath       string `json:"filePath"`
+		RowsExported   int    `json:"rowsExported"`
+		ImagesExported int    `json:"imagesExported"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &expResp)
+	if expResp.RowsExported != 2 || expResp.ImagesExported != 1 {
+		t.Fatalf("unexpected export result: %+v", expResp)
+	}
+	if _, err := os.Stat(expResp.FilePath); err != nil {
+		t.Fatalf("exported file missing: %v", err)
+	}
+	xl, err := excelize.OpenFile(expResp.FilePath)
+	if err != nil {
+		t.Fatalf("open exported xlsx: %v", err)
+	}
+	picCells, err := xl.GetPictureCells(xl.GetSheetName(0))
+	_ = xl.Close()
+	if err != nil || len(picCells) != 1 {
+		t.Fatalf("expected 1 embedded picture in exported xlsx, got %v (err=%v)", picCells, err)
+	}
+
+	// 7. Round-trip import preview & execute from exported XLSX
+	xlsxBytes, err := os.ReadFile(expResp.FilePath)
+	if err != nil {
+		t.Fatalf("read exported xlsx: %v", err)
+	}
+	rr = doLDBMultipart(t, m, "/api/localdb/import/preview", nil, "file", "weekly_report.xlsx", xlsxBytes)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("import preview failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var prevResp struct {
+		TotalRows          int `json:"totalRows"`
+		EmbeddedImageCount int `json:"embeddedImageCount"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &prevResp)
+	if prevResp.TotalRows != 2 || prevResp.EmbeddedImageCount != 1 {
+		t.Fatalf("unexpected preview: %+v", prevResp)
+	}
+
+	rr = doLDBMultipart(t, m, "/api/localdb/dbs/issues_2026/import",
+		map[string]string{"mode": "create", "displayName": "Reimported", "importImages": "true"},
+		"file", "weekly_report.xlsx", xlsxBytes,
+	)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("import execute failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var impResp struct {
+		TableName      string `json:"tableName"`
+		RowsImported   int    `json:"rowsImported"`
+		ImagesImported int    `json:"imagesImported"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &impResp)
+	if impResp.RowsImported != 2 || impResp.ImagesImported != 1 {
+		t.Fatalf("unexpected import result: %+v", impResp)
+	}
+
+	// 8. Delete row1 & verify attachment cascade (only reimported attachment remains)
+	rr = doLDBReq(t, m, http.MethodDelete, "/api/localdb/dbs/issues_2026/tables/issues/rows", map[string]any{
+		"ids": []int64{row1ID},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("delete row failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	// SQL console check: BLOB masked and count == 1
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/sql", map[string]any{
+		"sql": "SELECT id, table_name, data_blob FROM _ldb_attachments",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("sql console failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var sqlResp struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &sqlResp)
+	if len(sqlResp.Rows) != 1 || sqlResp.Rows[0]["table_name"] != impResp.TableName {
+		t.Fatalf("expected 1 remaining attachment on %s, got %+v", impResp.TableName, sqlResp.Rows)
+	}
+	if !strings.HasPrefix(sqlResp.Rows[0]["data_blob"].(string), "<BLOB ") {
+		t.Fatalf("expected BLOB placeholder, got %v", sqlResp.Rows[0]["data_blob"])
+	}
+
+	// 9. Compact, rename, and delete DB
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/compact", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("compact failed: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/rename", map[string]any{"newName": "issues_archive"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("rename failed: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doLDBReq(t, m, http.MethodDelete, "/api/localdb/dbs/issues_archive", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("delete db failed: %d %s", rr.Code, rr.Body.String())
+	}
+}
+
+func jsonNum(n int64) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}

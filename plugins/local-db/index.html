@@ -1,0 +1,205 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Local DB Sheets</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <div id="app" class="ldb-root">
+    <!-- Left Sidebar -->
+    <aside id="sidebar" class="ldb-sidebar">
+      <div class="sb-section">
+        <div class="sb-label">Workbook (.db)</div>
+        <div class="sb-db-row">
+          <select id="db-select" class="ldb-select" title="Select SQLite workbook"></select>
+          <button id="btn-new-db" class="ldb-icon-btn" title="New Workbook" aria-label="New Workbook">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M8 3v10M3 8h10"/></svg>
+          </button>
+        </div>
+        <div class="sb-db-actions">
+          <button id="btn-rename-db" class="ldb-mini-btn" title="Rename Workbook">Rename</button>
+          <button id="btn-compact-db" class="ldb-mini-btn" title="VACUUM &amp; shrink .db file">Compact</button>
+          <button id="btn-open-folder" class="ldb-mini-btn" title="Open local-db folder">Folder</button>
+          <button id="btn-delete-db" class="ldb-mini-btn danger" title="Delete Workbook">Delete</button>
+        </div>
+        <div id="db-stats" class="sb-stats mono">No workbook open</div>
+      </div>
+
+      <div class="sb-divider"></div>
+
+      <div class="sb-tables-hdr">
+        <span class="sb-label">Sheets (Tables)</span>
+        <button id="btn-new-table" class="ldb-mini-btn accent" title="Create new sheet/table">+ Sheet</button>
+      </div>
+      <div id="table-list" class="sb-table-list"></div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <div class="ldb-main">
+      <!-- Top Action Toolbar -->
+      <header class="ldb-toolbar">
+        <button id="btn-toggle-sidebar" class="ldb-btn icon-only" title="Toggle Sidebar" aria-label="Toggle Sidebar">
+          <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="2.5" width="12" height="11" rx="1.5"/><path d="M6 2.5v11"/></svg>
+        </button>
+        <div class="tb-sep"></div>
+        <button id="btn-add-row" class="ldb-btn primary" title="Add Row">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3v10M3 8h10"/></svg>
+          <span>Add Row</span>
+        </button>
+        <button id="btn-del-rows" class="ldb-btn danger" disabled title="Delete selected rows">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.5 8.5h5L11 4.5"/></svg>
+          <span id="del-rows-label">Delete</span>
+        </button>
+        <div class="tb-sep"></div>
+        <button id="btn-columns" class="ldb-btn" title="Manage Columns">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="1.2"/><path d="M6 3v10M10 3v10"/></svg>
+          <span>Columns</span>
+        </button>
+        <button id="btn-import" class="ldb-btn" title="Import Excel or CSV">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 2.5v7.5M5 7l3 3 3-3M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5"/></svg>
+          <span>Import</span>
+        </button>
+        <button id="btn-export" class="ldb-btn" title="Export Report (.xlsx / .csv)">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M8 10V2.5M5 5.5l3-3 3 3M2.5 11.5v1.5a1 1 0 0 0 1 1h9a1 1 0 0 0 1-1v-1.5"/></svg>
+          <span>Export Report</span>
+        </button>
+        <div class="tb-sep"></div>
+        <button id="btn-sql-toggle" class="ldb-btn" title="Toggle SQLite SQL Console">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2.5 5l3 3-3 3M7.5 11.5h6"/></svg>
+          <span>SQL Console</span>
+        </button>
+        <button id="btn-refresh" class="ldb-btn icon-only" title="Refresh" aria-label="Refresh">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M13 8a5 5 0 1 1-1.5-3.6M13 2.5v3h-3"/></svg>
+        </button>
+        <div class="tb-spacer"></div>
+        <span id="paste-hint" class="tb-hint" title="Focus an image cell or open Row Detail, then press Ctrl+V to paste a screenshot">Ctrl+V pastes image / Excel rows</span>
+      </header>
+
+      <!-- Filter Strip -->
+      <div id="filter-bar" class="ldb-filter-bar hidden">
+        <div class="search-wrap">
+          <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.5 13.5"/></svg>
+          <input id="search-input" type="text" placeholder="Search all columns..." />
+        </div>
+        <div id="dynamic-filters" class="dyn-filters"></div>
+        <button id="btn-clear-filters" class="ldb-mini-btn hidden">Clear Filters</button>
+      </div>
+
+      <!-- Grid Container or Empty State -->
+      <div class="ldb-grid-area">
+        <div id="empty-state" class="ldb-empty">
+          <div class="empty-card">
+            <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" stroke-width="1.4" class="empty-icon"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 10h18M9 10v10M15 10v10"/></svg>
+            <h2 id="empty-title">Local DB Sheets</h2>
+            <p id="empty-desc">Fast single-file SQLite workbooks with decoupled BLOB image storage and instant Excel report export.</p>
+            <div class="empty-actions">
+              <button id="btn-empty-issues" class="ldb-btn primary">Create Issue Log Workbook</button>
+              <button id="btn-empty-import" class="ldb-btn">Import Excel / CSV</button>
+            </div>
+          </div>
+        </div>
+
+        <div id="grid-wrap" class="ldb-grid-wrap hidden">
+          <table id="data-grid" class="ldb-grid">
+            <thead id="grid-head"></thead>
+            <tbody id="grid-body"></tbody>
+          </table>
+        </div>
+
+        <!-- Slide-Over Row Detail Drawer -->
+        <aside id="detail-drawer" class="ldb-drawer hidden">
+          <div class="drawer-hdr">
+            <span id="drawer-title" class="drawer-title">Row Detail</span>
+            <button id="btn-close-drawer" class="ldb-icon-btn" title="Close (Esc)" aria-label="Close">
+              <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+            </button>
+          </div>
+          <div id="drawer-body" class="drawer-body"></div>
+        </aside>
+      </div>
+
+      <!-- Pagination Footer -->
+      <footer id="pager" class="ldb-pager hidden">
+        <span id="pager-info" class="mono">0 rows</span>
+        <div class="pager-controls">
+          <label class="pager-size-lbl">Rows/page
+            <select id="page-size" class="ldb-select compact">
+              <option value="50">50</option>
+              <option value="100" selected>100</option>
+              <option value="200">200</option>
+              <option value="500">500</option>
+            </select>
+          </label>
+          <button id="btn-prev-page" class="ldb-mini-btn">Prev</button>
+          <span id="page-num" class="mono">1 / 1</span>
+          <button id="btn-next-page" class="ldb-mini-btn">Next</button>
+        </div>
+      </footer>
+
+      <!-- Collapsible SQL Console Drawer -->
+      <section id="sql-drawer" class="ldb-sql-drawer hidden">
+        <div class="sql-hdr">
+          <span class="sql-title">SQLite Console</span>
+          <button id="btn-run-sql" class="ldb-btn primary compact">Run (Ctrl+Enter)</button>
+          <span id="sql-status" class="sql-status mono"></span>
+          <div class="tb-spacer"></div>
+          <button id="btn-close-sql" class="ldb-icon-btn" title="Close SQL Console" aria-label="Close SQL Console">
+            <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          </button>
+        </div>
+        <textarea id="sql-input" class="sql-editor mono" spellcheck="false" placeholder="SELECT * FROM issues WHERE status = 'Open' ORDER BY issue_date DESC;"></textarea>
+        <div id="sql-result" class="sql-result"></div>
+      </section>
+    </div>
+
+    <!-- Hidden File Inputs -->
+    <input id="image-file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple class="hidden" />
+    <input id="import-file-input" type="file" accept=".xlsx,.csv" class="hidden" />
+
+    <!-- Modal Overlay Host -->
+    <div id="modal-backdrop" class="ldb-modal-backdrop hidden">
+      <div id="modal-box" class="ldb-modal" role="dialog" aria-modal="true">
+        <div class="modal-hdr">
+          <span id="modal-title" class="modal-title"></span>
+          <button id="modal-close" class="ldb-icon-btn" title="Close (Esc)" aria-label="Close">
+            <svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          </button>
+        </div>
+        <div id="modal-body" class="modal-body"></div>
+        <div id="modal-footer" class="modal-footer"></div>
+      </div>
+    </div>
+
+    <!-- Image Lightbox -->
+    <div id="lightbox" class="ldb-lightbox hidden" role="dialog" aria-modal="true">
+      <div class="lb-bar">
+        <span id="lb-caption" class="mono"></span>
+        <div class="lb-actions">
+          <button id="lb-zoom" class="ldb-btn compact">100%</button>
+          <button id="lb-copy" class="ldb-btn compact">Copy Image</button>
+          <button id="lb-download" class="ldb-btn compact">Save Image</button>
+          <button id="lb-delete" class="ldb-btn compact danger">Delete</button>
+          <button id="lb-close" class="ldb-icon-btn light" title="Close (Esc)" aria-label="Close">
+            <svg viewBox="0 0 16 16" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 4l8 8M12 4l-8 8"/></svg>
+          </button>
+        </div>
+      </div>
+      <div class="lb-stage">
+        <button id="lb-prev" class="lb-nav prev" title="Previous (Left Arrow)" aria-label="Previous">
+          <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M10 3L5 8l5 5"/></svg>
+        </button>
+        <img id="lb-img" alt="Attachment preview" />
+        <button id="lb-next" class="lb-nav next" title="Next (Right Arrow)" aria-label="Next">
+          <svg viewBox="0 0 16 16" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2"><path d="M6 3l5 5-5 5"/></svg>
+        </button>
+      </div>
+    </div>
+
+    <!-- Toast Host -->
+    <div id="toast-host" class="ldb-toast-host"></div>
+  </div>
+  <script src="app.js"></script>
+</body>
+</html>
