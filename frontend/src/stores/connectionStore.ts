@@ -486,9 +486,12 @@ export const useConnectionStore = defineStore('connection', () => {
       pluginsHidden.value = true
       const fallback =
         tabs.value.find((t) => t.tabId === lastNonPluginTabId.value && !t.hidden) ??
-        tabs.value.find((t) => t.kind !== 'plugin' && !t.hidden)
+        tabs.value.find((t) => t.kind !== 'plugin' && !t.hidden) ??
+        tabs.value.find((t) => !t.hidden)
       if (fallback) {
         activeTabId.value = fallback.tabId
+      } else {
+        createSqlTab(false)
       }
     } else {
       for (const t of pluginTabs) t.hidden = false
@@ -506,13 +509,20 @@ export const useConnectionStore = defineStore('connection', () => {
     }
     clearUncommittedTx(tabId)
     tabs.value.splice(idx, 1)
-    if (tabs.value.length === 0) {
+    const remainingVisible = tabs.value.filter((t) => !t.hidden)
+    if (remainingVisible.length === 0) {
       createSqlTab(false)
       return
     }
     if (activeTabId.value === tabId) {
-      const next = tabs.value[Math.max(0, idx - 1)]
-      activeTabId.value = next.tabId
+      let next: WorkspaceTab | undefined
+      for (let i = Math.min(idx - 1, tabs.value.length - 1); i >= 0; i--) {
+        if (!tabs.value[i].hidden) {
+          next = tabs.value[i]
+          break
+        }
+      }
+      activeTabId.value = (next ?? remainingVisible[0]).tabId
     }
   }
 

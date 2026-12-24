@@ -857,7 +857,7 @@ const activeGridRowCount = computed(() => {
             />
             <PluginTabWindow
               v-else-if="tab.kind === 'plugin'"
-              :active="tab.tabId === store.activeTabId"
+              :active="tab.tabId === store.activeTabId && !tab.hidden"
               :tab-id="tab.tabId"
             />
             <FeatureErrorBoundary
