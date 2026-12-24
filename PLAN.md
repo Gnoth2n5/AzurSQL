@@ -323,7 +323,7 @@ Mỗi **Goal** có đầu ra chạy thật (`AzurSQL.exe`) và tiêu chí nghi�
 
 ---
 
-### Goal 12: Plug-In Host, Task Pipeline, Standalone Data Importer, Local Update Channel, Đợt 1 Productivity Pack & Audit Cleanup (`v1.5.0+`)
+### Goal 12: Plug-In Host, Task Pipeline, Standalone Data Importer, Local Update Channel, Đợt 1 Productivity Pack & Audit Cleanup (`v1.6.0`)
 - [x] **Milestone 12.1: Folder Plug-In Host & Local Update Channel**
   - [x] Hoàn thiện `internal/pluginhost` (`mini-web` proxy, AdBlock, unpacked extensions, khôi phục vị trí cuộn) và `internal/updater` + `cmd/update-server` (`net.Listen("tcp4", ...)`, per-file SHA-256 bỏ qua `extensions/`, ghi/swap `.exe` an toàn trên Windows, bật tay mặc định + tùy chọn auto-check & đồng bộ plug-in).
 - [x] **Milestone 12.2: Task Pipeline Runbook & Standalone Excel/CSV Data Importer**
@@ -390,5 +390,5 @@ make build-win && file build/bin/AzurSQL.exe
 | **Goal 9** | Fix `F8`, Data Grid Icons/Row-Select/Right-Click/Column-Search & Global Toast | `Done` | Bản phát hành `v1.3.0`–`v1.3.5` + hotfix `FOR UPDATE`, `go test -race` + live Oracle + `make package-win` PASS |
 | **Goal 10** | Full PL/SQL Developer Preferences Suite (6 nhóm: Oracle/SQL/Editor/AutoReplace/CodeAssist/Files/Keys) | `Done` | Giao diện Preferences 2 cột, `v1.4.0` pass `go test -race`, `TestLiveOracle_G10_PreferencesFeatures`, `vue-tsc`, `make package-win` |
 | **Goal 11** | Option A: Grid Column Info Bar, Editor `Ctrl+Click` Navigation (Synonym unwrap) & Table/View Inspector | `Done` | `v1.5.0` (`39,554,560` bytes), `go test -race`, 19/19 live Oracle tests (`TestLiveOracle_G11_*`), `vue-tsc`, `make package-win` PASS |
-| **Goal 12** | Plug-In Host, Task Pipeline, Standalone Data Importer, Local Update Channel, Đợt 1 (`Paste as IN`, AutoFilter), Export fix, Grouped Context Menu, `AppIcon`, `/ponytail-audit` Cleanup | `Done` | `v1.5.0+` (`40,666,624` bytes), 13/13 Go packages test PASS, `vue-tsc` + `vite build` + `make package-win` PASS |
+| **Goal 12** | Plug-In Host, Task Pipeline, Standalone Data Importer, Local Update Channel, Đợt 1 (`Paste as IN`, AutoFilter), Export fix, Grouped Context Menu, `AppIcon`, `/ponytail-audit` Cleanup | `Done` | `v1.6.0` (`40,666,624` bytes), 13/13 Go packages test PASS, `vue-tsc` + `vite build` + `make package-win` PASS |
 | **Roadmap** | Đợt 2 (Multi-Plant Query) & Đợt 3 (Data Diff `QAS` ↔ `PRD`) | `Planned` | Triển khai khi người dùng yêu cầu |

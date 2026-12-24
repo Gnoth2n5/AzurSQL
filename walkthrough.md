@@ -1,4 +1,4 @@
-# AzurSQL v1.5.0 — Walkthrough & Verification Report
+# AzurSQL v1.6.0 — Walkthrough & Verification Report
 
 **AzurSQL** là ứng dụng Oracle IDE độc lập cho Windows x64 Portable (`CGO_ENABLED=0`), xây dựng bằng **Pure Go + Wails v2 + `go-ora/v2` + `modernc.org/sqlite` + Vue 3 / TypeScript / Monaco Editor**, hoàn thành 12 Goal theo [PLAN.md](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/PLAN.md), [AGENTS.md](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/AGENTS.md) và [DESIGN.md](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/DESIGN.md).
 
@@ -73,11 +73,11 @@ Lệnh: `go test -tags=oracle_integration -timeout 120s -race -count=1 -v ./inte
 - Kiểm tra dọn dẹp DB sau test: `SELECT COUNT(*) FROM user_objects WHERE object_name LIKE 'AZUR_TEST%'` → **0**.
 - Kiểm tra kiến trúc tách GUI khỏi `internal/`: không có import `github.com/wailsapp/wails` trong `internal/{oracle,storage,crypto,config,sqlparse,services}` (`NO_WAILS_IN_CORE`) và không còn dialog trình duyệt native (`NO_NATIVE_DIALOGS`).
 
-### 2.3 Frontend & Cross-Compile Release Packaging (`v1.5.0`)
+### 2.3 Frontend & Cross-Compile Release Packaging (`v1.6.0`)
 - `cd frontend && pnpm typecheck && pnpm build`: **PASS** (`vue-tsc --noEmit` 0 lỗi; Vite build `1020 modules`, `6.32s`).
 - `make package-win`: **PASS** (`CGO_ENABLED=0 GOOS=windows GOARCH=amd64`, `-tags desktop,production -ldflags="-H windowsgui -s -w"` + `rsrc_windows_amd64.syso`).
 - Thư mục phát hành: [AzurSQL-win64-portable/](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/AzurSQL-win64-portable)
-  - `AzurSQL.exe`: `40,666,624` bytes (`PE32+ executable for MS Windows 6.01 (GUI), x86-64`), nhúng icon từ [icon/AzurSQL.ico](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/icon/AzurSQL.ico), Manifest `PerMonitorV2` High-DPI, Version Info `1.5.0.0`, đồng bộ kênh update local qua `make serve-update`.
+  - `AzurSQL.exe`: `40,666,624` bytes (`PE32+ executable for MS Windows 6.01 (GUI), x86-64`), nhúng icon từ [icon/AzurSQL.ico](file:///home/v25050017/project/other/PL_SQL_Developer/AzurSQL/icon/AzurSQL.ico), Manifest `PerMonitorV2` High-DPI, Version Info `1.6.0.0`, đồng bộ kênh update local qua `make serve-update`.
   - `SHA256`: `c376f3d2ef11cd6008ef27cf62ffcc6486dd47bc530c72f95d01466f2a813d92`
   - `plugins/`: đồng bộ plug-in thư mục (ví dụ `mini-web/`), bỏ qua thư mục `extensions/` người dùng khi cập nhật.
   - `README.txt`: hướng dẫn chạy portable và bảng phím tắt.
@@ -94,4 +94,4 @@ Lệnh: `go test -tags=oracle_integration -timeout 120s -race -count=1 -v ./inte
    - Table Inspector & Program Window: trên Table Inspector kiểm tra 5 tab (`Columns` thêm/sửa cột & comment kèm `View SQL` / `Apply`, `Indexes`, `Constraints`, `Triggers`, `DDL`); trên Program Window mở Package (`Spec`/`Body`), biên dịch lỗi nhảy dòng `ALL_ERRORS`, mở Diff so sánh 2 môi trường, kéo-thả file `.sql`/`.pck` từ Explorer vào cửa sổ app.
    - Test Window: chuột phải Procedure/Package trong Object Browser → `Test...`, chạy với bind và mở `SYS_REFCURSOR`.
    - Power Tools: `Quick Search` đa luồng + double-click kết quả; `Sessions` kiểm tra locks; `Ctrl+E` tìm Query History FTS5; thử sửa SQL rồi đóng tab/thoát app để xác nhận hộp thoại cảnh báo *Unsaved Changes / Uncommitted Transactions*.
-   - Productivity & Update Channel (Goal 12): copy cột giá trị từ Excel rồi nhấn `Ctrl+Shift+I` (`Paste as IN (...) List`, kiểm tra tự dedup & tách chunk khi > 1,000 dòng, thử đổi phím tắt trong **Settings → Key Configuration**); kiểm tra **Excel AutoFilter** trên header cột & **menu chuột phải gom nhóm** trên Data Grid; mở **Import Data Modal** & **Task Pipeline** (thư mục export mặc định `<dataDir>/export`); kiểm tra export Excel không khựng UI và xem log `[EXPORT]`; chạy `make serve-update` ở WSL2 rồi bấm `1.5.0` → `↑ Update` trên Windows để xác nhận tự cập nhật an toàn.
+   - Productivity & Update Channel (Goal 12): copy cột giá trị từ Excel rồi nhấn `Ctrl+Shift+I` (`Paste as IN (...) List`, kiểm tra tự dedup & tách chunk khi > 1,000 dòng, thử đổi phím tắt trong **Settings → Key Configuration**); kiểm tra **Excel AutoFilter** trên header cột & **menu chuột phải gom nhóm** trên Data Grid; mở **Import Data Modal** & **Task Pipeline** (thư mục export mặc định `<dataDir>/export`); kiểm tra export Excel không khựng UI và xem log `[EXPORT]`; chạy `make serve-update` ở WSL2 rồi bấm `1.6.0` → `↑ Update` trên Windows để xác nhận tự cập nhật an toàn.

@@ -15,7 +15,7 @@ import (
 func main() {
 	addr := flag.String("addr", "0.0.0.0:17890", "Listen address for local update channel")
 	dir := flag.String("dir", "./AzurSQL-win64-portable", "Portable build directory containing AzurSQL.exe and plugins/")
-	version := flag.String("version", "1.5.0", "Reported version string")
+	version := flag.String("version", "1.6.0", "Reported version string")
 	flag.Parse()
 
 	absDir, err := filepath.Abs(*dir)

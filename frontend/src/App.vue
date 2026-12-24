@@ -950,7 +950,7 @@ const activeGridRowCount = computed(() => {
         class="sb-ver mono"
         title="Click to check for local updates"
         @click="store.checkForUpdate(false)"
-      >{{ store.appInfo?.version || '1.5.0' }}</span>
+      >{{ store.appInfo?.version || '1.6.0' }}</span>
     </footer>
 
     <LogonModal />

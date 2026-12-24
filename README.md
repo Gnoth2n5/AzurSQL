@@ -21,7 +21,7 @@
 - **Object Browser & Table/View Inspector:** Xem DDL đầy đủ chuẩn PL/SQL Developer (bảng, comments, indexes, grants); Table Inspector 5 tab (`Columns`, `Indexes`, `Constraints`, `Triggers`, `DDL`) kèm `View SQL` preview.
 - **Program Window, Test Window & Explain Plan:** Tách `Spec`/`Body`, compile đọc `ALL_ERRORS` nhảy dòng lỗi, Compile Invalid Objects, Side-by-Side Diff (cho phép gõ/dán trực tiếp ở chế độ `Buffer / Paste`), Test Window hỗ trợ bind + `SYS_REFCURSOR` + `DBMS_OUTPUT`, Explain Plan (`F5`) dạng cây + lưu snapshot.
 - **Standalone Data Importer & Task Pipeline:** `ImportDataModal` độc lập nhập Excel/CSV (preview 10 dòng, 4 tùy chọn kiểu PL/SQL Developer, cancel, ghi log, giữ mở modal sau import kèm `Query Table` / `Commit Now` / `Rollback`). `TaskPipelineWindow` chạy chuỗi tác vụ nhiều bước có thư mục export mặc định & đổi tên trực tiếp.
-- **Power Tools & Update Channel:** Quick Data Search đa luồng, Session Monitor & Locks, Query History FTS5 (`Ctrl+E`), SQL Snippets, Workspaces, Crash Auto-Recovery, Folder Plug-Ins (`mini-web` proxy + extensions), và **Local Update Channel** (`cmd/update-server` + nút `1.5.0` → `↑ Update` trong app).
+- **Power Tools & Update Channel:** Quick Data Search đa luồng, Session Monitor & Locks, Query History FTS5 (`Ctrl+E`), SQL Snippets, Workspaces, Crash Auto-Recovery, Folder Plug-Ins (`mini-web` proxy + extensions, `local-db` SQLite sheets + BLOB images), và **Local Update Channel** (`cmd/update-server` + nút `1.6.0` → `↑ Update` trong app).
 
 ---
 

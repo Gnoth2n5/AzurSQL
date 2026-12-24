@@ -310,7 +310,7 @@ func BuildManifest(portableDir, version string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("read %s: %w", exePath, err)
 	}
 	if strings.TrimSpace(version) == "" {
-		version = "1.5.0"
+		version = "1.6.0"
 	}
 	m := Manifest{
 		Version:   strings.TrimSpace(version),

@@ -34,7 +34,7 @@ package-win: winres build-win
 	cp $(OUT_DIR)/$(APP_NAME) $(PORTABLE_DIR)/$(APP_NAME)
 	if [ -d plugins ]; then cp -r plugins $(PORTABLE_DIR)/plugins; fi
 	printf '%s\n' \
-		'AzurSQL Portable v1.5.0 (Windows x64)' \
+		'AzurSQL Portable v1.6.0 (Windows x64)' \
 		'=====================================' \
 		'' \
 		'Portable Oracle Database IDE built with Pure Go (CGO_ENABLED=0), go-ora/v2, modernc.org/sqlite, and Wails v2 (WebView2).' \
