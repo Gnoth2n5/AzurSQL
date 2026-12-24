@@ -1,14 +1,18 @@
 :root {
+  color-scheme: light;
   --accent: #11769C;
+  --accent-btn: #11769C;
+  --accent-btn-hover: #0D5F7F;
   --accent-hover: #0E6485;
   --accent-soft: #D9EDF4;
   --accent-lime: #8CC63E;
   --bg-chrome: #F0F2F5;
   --bg-surface: #FFFFFF;
   --bg-subtle: #E4E8EE;
-  --bg-hover: #EEF2F6;
+  --bg-hover: #F5F7FA;
   --bg-selected: #D9EDF4;
   --border: #D0D7DE;
+  --border-strong: #B6C2CC;
   --text: #1F3033;
   --muted: #5F7075;
   --danger: #C93B3B;
@@ -17,21 +21,40 @@
 }
 
 html[data-ide-theme="night"] {
+  color-scheme: dark;
   --accent: #2B9AC4;
-  --accent-hover: #3AAAD4;
+  --accent-btn: #1B7A9E;
+  --accent-btn-hover: #156584;
+  --accent-hover: #1E7CA0;
   --accent-soft: #1E4452;
   --accent-lime: #8CC63E;
   --bg-chrome: #1B282B;
   --bg-surface: #152023;
   --bg-subtle: #233337;
-  --bg-hover: #1E2E32;
+  --bg-hover: #192528;
   --bg-selected: #1E4452;
   --border: #2E4247;
+  --border-strong: #3A5259;
   --text: #DCE4E7;
   --muted: #899EA4;
   --danger: #E05A5A;
   --danger-bg: #3B1E20;
   --ok: #8CC63E;
+}
+
+::-webkit-scrollbar {
+  width: 9px;
+  height: 9px;
+}
+::-webkit-scrollbar-track {
+  background: var(--bg-chrome);
+}
+::-webkit-scrollbar-thumb {
+  background: var(--border-strong);
+  border-radius: 3px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: var(--muted);
 }
 
 * { box-sizing: border-box; }
@@ -52,6 +75,10 @@ input, select, textarea, button {
   font-family: inherit;
   font-size: 12px;
   color: inherit;
+}
+select option {
+  background: var(--bg-surface);
+  color: var(--text);
 }
 input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
@@ -84,7 +111,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 }
 .sb-db-row { display: flex; gap: 4px; align-items: center; }
 .sb-db-row .ldb-select { flex: 1; min-width: 0; }
-.sb-db-actions { display: grid; grid-template-columns: repeat(4, 1fr); gap: 3px; }
+.sb-db-actions { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 3px; }
+.sb-db-actions .ldb-mini-btn { padding: 0 3px; overflow: hidden; text-overflow: ellipsis; }
 .sb-stats {
   font-size: 10.5px;
   color: var(--muted);
@@ -190,11 +218,20 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .ldb-btn:disabled { opacity: 0.45; cursor: not-allowed; }
 .ldb-btn.icon-only { width: 26px; padding: 0; justify-content: center; }
 .ldb-btn.compact { height: 22px; padding: 0 7px; font-size: 11px; }
-.ldb-btn.primary { background: var(--accent); border-color: var(--accent); color: #fff; font-weight: 500; }
-.ldb-btn.primary:hover:not(:disabled) { background: var(--accent-hover); }
+.ldb-btn.primary { background: var(--accent-btn); border-color: var(--accent-btn); color: #fff; font-weight: 500; }
+.ldb-btn.primary:hover:not(:disabled) { background: var(--accent-btn-hover); border-color: var(--accent-btn-hover); }
 .ldb-btn.danger { color: var(--danger); }
 .ldb-btn.danger:hover:not(:disabled) { background: var(--danger-bg); border-color: var(--danger); }
 .ldb-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+.ldb-btn:focus-visible,
+.ldb-input:focus-visible,
+.ldb-select:focus-visible,
+.ldb-mini-btn:focus-visible,
+.ldb-icon-btn:focus-visible,
+.preview-type-sel:focus-visible {
+  outline: 1px solid var(--accent);
+  outline-offset: 1px;
+}
 
 .ldb-mini-btn {
   height: 22px;
@@ -349,7 +386,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .ldb-grid tbody td {
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  padding: 2px 6px;
+  padding: 3px 7px;
   height: 30px;
   vertical-align: middle;
   overflow: hidden;
@@ -357,7 +394,8 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   white-space: nowrap;
   position: relative;
 }
-.ldb-grid tbody tr:hover td { background: var(--bg-hover); }
+.ldb-grid tbody tr:nth-child(even) td { background: var(--bg-hover); }
+.ldb-grid tbody tr:hover td { background: var(--bg-subtle); }
 .ldb-grid tbody tr.selected td { background: var(--bg-selected); }
 .ldb-grid tbody td.cell-active { outline: 2px solid var(--accent); outline-offset: -2px; z-index: 2; }
 .ldb-grid td.chk-col, .ldb-grid th.chk-col { width: 32px; text-align: center; padding: 0; }
@@ -400,6 +438,9 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   font-weight: 600;
   border: 1px solid currentColor;
   line-height: 18px;
+}
+html[data-ide-theme="night"] .tag-pill {
+  filter: brightness(1.22);
 }
 
 /* Image Cell */
@@ -614,7 +655,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   position: fixed;
   inset: 0;
   z-index: 300;
-  background: rgba(10, 18, 20, 0.45);
+  background: rgba(8, 14, 16, 0.62);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -625,11 +666,11 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   max-width: 96vw;
   max-height: 90vh;
   background: var(--bg-surface);
-  border: 1px solid var(--border);
+  border: 1px solid var(--border-strong, var(--border));
   border-radius: 6px;
   display: flex;
   flex-direction: column;
-  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.25);
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
 }
 .ldb-modal.wide { width: 760px; }
 .modal-hdr {
@@ -658,14 +699,25 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 .form-row label { font-size: 11px; font-weight: 600; color: var(--muted); }
 .form-inline { display: flex; gap: 6px; align-items: center; }
 .form-inline .ldb-input { flex: 1; }
+.form-check-row { display: flex; gap: 14px; flex-wrap: wrap; align-items: center; }
+.form-check {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  cursor: pointer;
+  color: var(--text);
+  font-size: 12px;
+}
 .radio-group { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; }
 .radio-group label { font-weight: 400; color: var(--text); display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .info-note {
-  padding: 6px 9px;
-  background: var(--accent-soft);
-  border: 1px solid var(--accent);
+  padding: 6px 10px;
+  background: var(--bg-chrome);
+  border: 1px solid var(--border);
+  border-left: 3px solid var(--accent);
   border-radius: 4px;
   font-size: 11.5px;
+  color: var(--text);
 }
 
 /* Column Manager */
@@ -693,13 +745,65 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   font-size: 11px;
 }
 .opt-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
-.opt-x { border: none; background: none; color: var(--danger); cursor: pointer; padding: 0 2px; font-size: 12px; }
+.opt-x {
+  border: none;
+  background: none;
+  color: var(--danger);
+  cursor: pointer;
+  padding: 1px 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+}
+.opt-x:hover { background: var(--danger-bg); }
 
 /* Preview Table inside Import Modal */
-.preview-wrap { max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: 4px; }
+.preview-wrap {
+  max-height: 260px;
+  overflow: auto;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  background: var(--bg-surface);
+}
 .preview-tbl { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 11px; }
-.preview-tbl th, .preview-tbl td { border-right: 1px solid var(--border); border-bottom: 1px solid var(--border); padding: 3px 6px; text-align: left; max-width: 180px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.preview-tbl th { background: var(--bg-chrome); position: sticky; top: 0; }
+.preview-tbl th, .preview-tbl td {
+  border-right: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  padding: 4px 8px;
+  text-align: left;
+  max-width: 190px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.preview-tbl th {
+  background: var(--bg-chrome);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 6px 8px;
+  vertical-align: top;
+}
+.preview-tbl tbody tr:nth-child(even) td { background: var(--bg-hover); }
+.pv-th-wrap { display: flex; flex-direction: column; gap: 4px; }
+.pv-th-name { font-weight: 600; color: var(--text); font-size: 11.5px; overflow: hidden; text-overflow: ellipsis; }
+.preview-type-sel {
+  height: 20px;
+  width: 100%;
+  min-width: 72px;
+  padding: 0 4px;
+  font-size: 10.5px;
+  background: var(--bg-surface);
+  color: var(--muted);
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  outline: none;
+}
+.preview-type-sel:hover, .preview-type-sel:focus {
+  border-color: var(--accent);
+  color: var(--text);
+}
 
 /* Lightbox */
 .ldb-lightbox {
@@ -720,6 +824,23 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   background: rgba(0, 0, 0, 0.4);
 }
 .lb-actions { display: flex; gap: 6px; align-items: center; }
+.ldb-lightbox .ldb-btn {
+  background: rgba(255, 255, 255, 0.1);
+  border-color: rgba(255, 255, 255, 0.22);
+  color: #e2e8f0;
+}
+.ldb-lightbox .ldb-btn:hover:not(:disabled) {
+  background: rgba(255, 255, 255, 0.18);
+  border-color: rgba(255, 255, 255, 0.4);
+}
+.ldb-lightbox .ldb-btn.danger {
+  color: #f87171;
+  border-color: rgba(248, 113, 113, 0.4);
+}
+.ldb-lightbox .ldb-btn.danger:hover:not(:disabled) {
+  background: rgba(239, 68, 68, 0.2);
+  border-color: rgba(248, 113, 113, 0.7);
+}
 .lb-stage {
   flex: 1;
   position: relative;

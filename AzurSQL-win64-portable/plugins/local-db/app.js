@@ -7,6 +7,7 @@
   var origin = window.location.origin;
 
   var TAG_PALETTE = ['#C93B3B', '#B86B00', '#11769C', '#5E8F22', '#6D4C9C', '#475569'];
+  var CLOSE_SVG = '<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>';
 
   var state = {
     dbs: [],
@@ -417,9 +418,9 @@
         '<svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.4"><rect x="2" y="2.5" width="12" height="11" rx="1.2"/><path d="M2 6h12M6.5 6v7.5"/></svg>' +
         '<span class="sb-tbl-name" title="' + escHtml(t.displayName + ' (' + t.name + ')') + '">' + escHtml(t.displayName) + '</span>' +
         '<span class="sb-tbl-count mono">' + (t.rowCount || 0) + '</span>' +
-        '<button class="sb-tbl-del" title="Delete sheet" aria-label="Delete sheet">×</button>';
+        '<button class="sb-tbl-del" title="Delete sheet" aria-label="Delete sheet">' + CLOSE_SVG + '</button>';
       item.addEventListener('click', function (ev) {
-        if (ev.target.classList.contains('sb-tbl-del')) return;
+        if (ev.target.closest('.sb-tbl-del')) return;
         if (state.activeTable === t.name) return;
         state.activeTable = t.name;
         state.colFilters = {};
@@ -943,9 +944,9 @@
           ids.forEach(function (attId, idx) {
             var card = document.createElement('div');
             card.className = 'dr-thumb-card';
-            card.innerHTML = '<img loading="lazy" alt="attachment" src="' + attUrl(attId, true, false) + '" /><button class="dr-thumb-del" title="Delete image">×</button>';
+            card.innerHTML = '<img loading="lazy" alt="attachment" src="' + attUrl(attId, true, false) + '" /><button class="dr-thumb-del" title="Delete image" aria-label="Delete image">' + CLOSE_SVG + '</button>';
             card.addEventListener('click', function (ev) {
-              if (ev.target.classList.contains('dr-thumb-del')) return;
+              if (ev.target.closest('.dr-thumb-del')) return;
               openLightbox(ids, idx, row._id, col.name);
             });
             card.querySelector('.dr-thumb-del').addEventListener('click', function (ev) {
@@ -1269,7 +1270,7 @@
             var chip = document.createElement('span');
             chip.className = 'opt-chip';
             chip.innerHTML = '<span class="opt-dot" style="background:' + escHtml(opt.color || '#11769C') + '"></span>' +
-              escHtml(opt.label) + '<button class="opt-x" title="Remove">×</button>';
+              escHtml(opt.label) + '<button class="opt-x" title="Remove" aria-label="Remove">' + CLOSE_SVG + '</button>';
             chip.querySelector('.opt-x').addEventListener('click', function () { col.options.splice(oi, 1); renderList(); });
             optsRow.appendChild(chip);
           });
@@ -1393,7 +1394,7 @@
       });
 
       var imgRow = document.createElement('label');
-      imgRow.style.cssText = 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;';
+      imgRow.className = 'form-check';
       imgRow.innerHTML = '<input id="imp-images" type="checkbox" ' + (preview.embeddedImageCount > 0 ? 'checked' : '') + ' /> Import embedded Excel images';
       if (preview.fileType === 'xlsx') wrap.appendChild(imgRow);
 
@@ -1402,10 +1403,11 @@
       var tbl = document.createElement('table');
       tbl.className = 'preview-tbl';
       var hRow = '<tr>' + preview.columns.map(function (c, idx) {
-        return '<th>' + escHtml(c.displayName) + ' <select data-col-idx="' + idx + '" style="font-size:10px;height:18px;margin-left:4px;">' +
+        return '<th><div class="pv-th-wrap"><span class="pv-th-name" title="' + escHtml(c.displayName) + '">' + escHtml(c.displayName) + '</span>' +
+          '<select class="preview-type-sel" data-col-idx="' + idx + '">' +
           ['text', 'number', 'date', 'select', 'image', 'checkbox'].map(function (t) {
             return '<option value="' + t + '"' + (c.type === t ? ' selected' : '') + '>' + t + '</option>';
-          }).join('') + '</select></th>';
+          }).join('') + '</select></div></th>';
       }).join('') + '</tr>';
       var bRows = (preview.previewRows || []).map(function (r) {
         return '<tr>' + r.map(function (v) { return '<td title="' + escHtml(v) + '">' + escHtml(v) + '</td>'; }).join('') + '</tr>';
@@ -1483,9 +1485,9 @@
       '<input id="exp-dir" class="ldb-input mono" value="' + escHtml(defaultDir) + '" />' +
       '<button id="exp-browse" class="ldb-btn">Browse...</button></div></div>' +
       '<div class="form-row"><label>File Name</label><input id="exp-name" class="ldb-input mono" value="' + escHtml(defaultName) + '" /></div>' +
-      '<div style="display:flex;gap:14px;flex-wrap:wrap;">' +
-      '<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input id="exp-imgs" type="checkbox" checked /> Embed images inside cells (.xlsx)</label>' +
-      '<label style="display:inline-flex;align-items:center;gap:5px;cursor:pointer;"><input id="exp-open" type="checkbox" checked /> Open file after export</label>' +
+      '<div class="form-check-row">' +
+      '<label class="form-check"><input id="exp-imgs" type="checkbox" checked /> Embed images inside cells (.xlsx)</label>' +
+      '<label class="form-check"><input id="exp-open" type="checkbox" checked /> Open file after export</label>' +
       '</div>';
 
     var fmtRadios = wrap.querySelectorAll('input[name="exp-fmt"]');
