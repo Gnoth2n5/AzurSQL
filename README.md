@@ -5,6 +5,7 @@
 ---
 
 ## Stack kỹ thuật
+
 - **Runtime:** Go `1.26.0`, Wails `v2.17.3` (WebView2), `CGO_ENABLED=0` (`GOOS=windows GOARCH=amd64`)
 - **Database / Storage:** `github.com/sijms/go-ora/v2` (Oracle Thin), `modernc.org/sqlite` (`data/azursql.db`), `github.com/xuri/excelize/v2`
 - **Bảo mật:** Win32 DPAPI (`crypt32.dll`) trên Windows, AES-256-GCM fallback trên Linux khi chạy test
@@ -62,6 +63,7 @@ AzurSQL-win64-portable/
 ---
 
 ## Tài liệu dự án
+
 - [PLAN.md](PLAN.md) — Kiến trúc, ADR, lộ trình các Goal & roadmap tiếp theo
 - [DESIGN.md](DESIGN.md) — Design system, bảng màu, chuẩn bo góc, layout & phím tắt
 - [AGENTS.md](AGENTS.md) — Quy tắc kỹ thuật & quy trình kiểm thử bắt buộc
