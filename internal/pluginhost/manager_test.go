@@ -655,6 +655,10 @@ func TestPageBridgePatchesDynamicURLsAndErrorHook(t *testing.T) {
 		"Document.prototype",
 		"miniweb:scroll",
 		"miniweb:restore-scroll",
+		"navId",
+		"cancelPendingRestore",
+		"expectedUrl",
+		"scrollRestoration",
 	} {
 		if !strings.Contains(pageBridgeJS, marker) {
 			t.Fatalf("expected pageBridgeJS to contain %q", marker)

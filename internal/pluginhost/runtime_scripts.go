@@ -367,6 +367,7 @@ const pageBridgeJS = `(function() {
   var proxyOrigin = window.location.origin;
 
   window.__AZUR_TARGET_URL__ = targetUrl;
+  try { if (window.history && 'scrollRestoration' in window.history) window.history.scrollRestoration = 'manual'; } catch (e) {}
 
   var parsedTarget;
   try {
@@ -578,9 +579,10 @@ const pageBridgeJS = `(function() {
   } catch (e) {}
 
   // Sync current page URL/title to Mini-Web toolbar & extension popup
+  var navId = Date.now().toString(36) + '_' + Math.random().toString(36).slice(2, 7);
   var pageBc = typeof BroadcastChannel !== 'undefined' ? new BroadcastChannel('azur-miniweb-page:' + pluginId) : null;
   function notifyHostNav() {
-    var payload = { type: 'miniweb:nav', url: targetUrl, title: document.title || targetUrl };
+    var payload = { type: 'miniweb:nav', url: targetUrl, title: document.title || targetUrl, navId: navId };
     try { window.parent.postMessage(payload, '*'); } catch (e) {}
     try { if (pageBc) pageBc.postMessage(payload); } catch (e) {}
   }
@@ -698,38 +700,71 @@ const pageBridgeJS = `(function() {
   // Track & restore scroll position across reloads / app restarts
   var userScrolled = false;
   var scrollReportTimer = null;
-  function markUserScroll() { userScrolled = true; }
+  var restoreTimers = [];
+  var restoringScroll = false;
+
+  function cancelPendingRestore() {
+    for (var i = 0; i < restoreTimers.length; i++) {
+      clearTimeout(restoreTimers[i]);
+    }
+    restoreTimers = [];
+    restoringScroll = false;
+  }
+
+  function markUserScroll() {
+    userScrolled = true;
+    cancelPendingRestore();
+  }
+
+  function reportScrollNow() {
+    var y = Math.round(window.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0);
+    try {
+      window.parent.postMessage({ type: 'miniweb:scroll', url: targetUrl, y: y }, '*');
+    } catch (e) {}
+  }
+
   window.addEventListener('wheel', markUserScroll, { passive: true });
   window.addEventListener('touchstart', markUserScroll, { passive: true });
+  window.addEventListener('pointerdown', markUserScroll, { passive: true });
   window.addEventListener('keydown', function(e) {
     var k = e && e.key;
     if (k === 'ArrowUp' || k === 'ArrowDown' || k === 'PageUp' || k === 'PageDown' || k === 'Home' || k === 'End' || k === ' ') {
-      userScrolled = true;
+      markUserScroll();
     }
   }, true);
   window.addEventListener('scroll', function() {
+    if (restoringScroll) return;
     if (scrollReportTimer) clearTimeout(scrollReportTimer);
     scrollReportTimer = setTimeout(function() {
-      var y = Math.round(window.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0);
-      try {
-        window.parent.postMessage({ type: 'miniweb:scroll', url: targetUrl, y: y }, '*');
-      } catch (e) {}
+      if (restoringScroll) return;
+      reportScrollNow();
     }, 300);
   }, { passive: true });
+  window.addEventListener('pagehide', function() {
+    if (!restoringScroll) reportScrollNow();
+  });
 
-  function tryRestoreScroll(targetY) {
-    if (!targetY || targetY <= 0) return;
-    userScrolled = false;
+  function tryRestoreScroll(targetY, expectedUrl) {
+    if ((expectedUrl && expectedUrl !== targetUrl) || !targetY || targetY <= 0 || userScrolled) return;
+    cancelPendingRestore();
+    restoringScroll = true;
     var apply = function() {
-      if (userScrolled) return;
+      if (userScrolled) {
+        cancelPendingRestore();
+        return;
+      }
       var cur = window.scrollY || (document.documentElement && document.documentElement.scrollTop) || 0;
       if (Math.abs(cur - targetY) > 20) {
         window.scrollTo(0, targetY);
       }
     };
     apply();
-    setTimeout(apply, 180);
-    setTimeout(apply, 600);
+    restoreTimers.push(setTimeout(apply, 180));
+    restoreTimers.push(setTimeout(apply, 600));
+    restoreTimers.push(setTimeout(function() {
+      restoringScroll = false;
+      restoreTimers = [];
+    }, 700));
   }
 
   window.addEventListener('message', function(ev) {
@@ -737,7 +772,7 @@ const pageBridgeJS = `(function() {
     if (ev.data.type === 'miniweb:style') {
       applyReaderStyle(ev.data);
     } else if (ev.data.type === 'miniweb:restore-scroll') {
-      tryRestoreScroll(Number(ev.data.y) || 0);
+      tryRestoreScroll(Number(ev.data.y) || 0, ev.data.url || '');
     }
   });
 
