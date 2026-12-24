@@ -3,7 +3,7 @@
   "name": "Local DB Sheets",
   "tabTitle": "Local DB",
   "version": "1.0.0",
-  "description": "Fast local SQLite spreadsheets with decoupled BLOB image attachments and Excel report export",
+  "description": "Local SQLite spreadsheets with image attachments and Excel import/export",
   "entry": "index.html",
   "icon": "table",
   "shortcut": "Alt+L",

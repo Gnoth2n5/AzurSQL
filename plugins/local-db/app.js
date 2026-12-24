@@ -462,12 +462,12 @@
     if (!hasTable) {
       if (!state.activeDb) {
         $('empty-title').textContent = 'Local DB Sheets';
-        $('empty-desc').textContent = 'Fast single-file SQLite workbooks with decoupled BLOB image storage and instant Excel report export.';
-        $('btn-empty-issues').textContent = 'Create Issue Log Workbook';
+        $('empty-desc').textContent = 'Local SQLite sheets with image attachments and Excel import/export.';
+        $('btn-empty-issues').textContent = 'New Workbook';
       } else {
         $('empty-title').textContent = state.activeDb + '.db has no sheets';
-        $('empty-desc').textContent = 'Create an Issue Log sheet from template or import an existing Excel/CSV file.';
-        $('btn-empty-issues').textContent = 'Create Issue Log Sheet';
+        $('empty-desc').textContent = 'Create a new sheet or import an Excel / CSV file.';
+        $('btn-empty-issues').textContent = 'New Sheet';
       }
       return;
     }
@@ -895,7 +895,16 @@
       state.drawerRowId = null;
       return;
     }
-    $('drawer-title').textContent = 'Row #' + row._id + (row.issue_no ? ' · ' + row.issue_no : '');
+    var titleSuffix = '';
+    for (var ci = 0; ci < state.columns.length; ci++) {
+      var cDef = state.columns[ci];
+      if (cDef.type === 'text' && row[cDef.name] != null && String(row[cDef.name]).trim() !== '') {
+        var txtVal = String(row[cDef.name]).trim();
+        titleSuffix = txtVal.length > 40 ? txtVal.slice(0, 40) + '...' : txtVal;
+        break;
+      }
+    }
+    $('drawer-title').textContent = 'Row #' + row._id + (titleSuffix ? ' · ' + titleSuffix : '');
     var body = $('drawer-body');
     body.innerHTML = '';
 
@@ -1101,17 +1110,16 @@
     setTimeout(function () { inp.focus(); inp.select(); }, 20);
   }
 
-  function openNewDBModal(forceIssues) {
+  function openNewDBModal() {
     var wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
     wrap.innerHTML =
-      '<div class="form-row"><label>Workbook Name (.db)</label><input id="nd-name" class="ldb-input" placeholder="e.g. issues_2026" /></div>' +
+      '<div class="form-row"><label>Workbook Name (.db)</label><input id="nd-name" class="ldb-input" placeholder="e.g. my_data" /></div>' +
       '<div class="form-row"><label>Initial Sheet</label><div class="radio-group">' +
-      '<label><input type="radio" name="nd-tpl" value="issues" checked /> Issue Log Template</label>' +
-      '<label><input type="radio" name="nd-tpl" value="blank" /> Empty Workbook</label>' +
+      '<label><input type="radio" name="nd-tpl" value="blank" checked /> Empty Workbook</label>' +
+      '<label><input type="radio" name="nd-tpl" value="issues" /> Issue Tracker Template</label>' +
       '</div></div>';
     var nameIn = wrap.querySelector('#nd-name');
-    if (forceIssues) nameIn.value = 'issues_' + new Date().getFullYear();
     var submit = async function () {
       var nm = nameIn.value.trim().replace(/\.db$/i, '');
       if (!nm) return toast('Enter a workbook name', 'error');
@@ -1133,17 +1141,17 @@
     setTimeout(function () { nameIn.focus(); nameIn.select(); }, 20);
   }
 
-  function openNewTableModal(defaultIssues) {
+  function openNewTableModal() {
     var wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
     wrap.innerHTML =
-      '<div class="form-row"><label>Sheet Name</label><input id="nt-name" class="ldb-input" placeholder="e.g. Issues" /></div>' +
+      '<div class="form-row"><label>Sheet Name</label><input id="nt-name" class="ldb-input" placeholder="e.g. Sheet1" /></div>' +
       '<div class="form-row"><label>Template</label><div class="radio-group">' +
-      '<label><input type="radio" name="nt-tpl" value="issues" ' + (defaultIssues !== false ? 'checked' : '') + ' /> Issue Log (9 columns + Screenshots)</label>' +
-      '<label><input type="radio" name="nt-tpl" value="blank" ' + (defaultIssues === false ? 'checked' : '') + ' /> Blank Sheet (Title, Notes)</label>' +
+      '<label><input type="radio" name="nt-tpl" value="blank" checked /> Blank Sheet (Title, Notes)</label>' +
+      '<label><input type="radio" name="nt-tpl" value="issues" /> Issue Tracker (9 columns + Images)</label>' +
       '</div></div>';
     var nameIn = wrap.querySelector('#nt-name');
-    nameIn.value = defaultIssues === false ? '' : 'Issues';
+    nameIn.value = '';
     var submit = async function () {
       var nm = nameIn.value.trim();
       if (!nm) return toast('Enter a sheet name', 'error');
@@ -1161,7 +1169,7 @@
       }
     };
     nameIn.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') void submit(); });
-    openModal('New Sheet (Table)', wrap, [
+    openModal('New Sheet', wrap, [
       { label: 'Cancel', onClick: closeModal },
       { label: 'Create Sheet', className: 'primary', onClick: submit }
     ]);
@@ -1386,7 +1394,7 @@
 
       var imgRow = document.createElement('label');
       imgRow.style.cssText = 'display:inline-flex;align-items:center;gap:6px;cursor:pointer;';
-      imgRow.innerHTML = '<input id="imp-images" type="checkbox" ' + (preview.embeddedImageCount > 0 ? 'checked' : '') + ' /> Extract &amp; import embedded Excel pictures into _ldb_attachments';
+      imgRow.innerHTML = '<input id="imp-images" type="checkbox" ' + (preview.embeddedImageCount > 0 ? 'checked' : '') + ' /> Import embedded Excel images';
       if (preview.fileType === 'xlsx') wrap.appendChild(imgRow);
 
       var pWrap = document.createElement('div');
@@ -1452,7 +1460,7 @@
     void fetchPreview('');
   }
 
-  // ===== Export Report Modal =====
+  // ===== Export Modal =====
   function openExportModal() {
     var tObj = activeTableObj();
     if (!tObj) return;
@@ -1464,7 +1472,7 @@
     wrap.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
     wrap.innerHTML =
       '<div class="form-row"><label>Format</label><div class="radio-group">' +
-      '<label><input type="radio" name="exp-fmt" value="xlsx" checked /> Excel Report (.xlsx)</label>' +
+      '<label><input type="radio" name="exp-fmt" value="xlsx" checked /> Excel (.xlsx)</label>' +
       '<label><input type="radio" name="exp-fmt" value="csv" /> CSV (.csv UTF-8)</label>' +
       '</div></div>' +
       '<div class="form-row"><label>Scope</label><div class="radio-group">' +
@@ -1492,14 +1500,14 @@
       });
     });
     wrap.querySelector('#exp-browse').addEventListener('click', async function () {
-      var chosen = await browseDirectory('Select Report Export Folder');
+      var chosen = await browseDirectory('Select Export Folder');
       if (chosen) wrap.querySelector('#exp-dir').value = chosen;
     });
 
-    openModal('Export Report — ' + tObj.displayName, wrap, [
+    openModal('Export — ' + tObj.displayName, wrap, [
       { label: 'Cancel', onClick: closeModal },
       {
-        label: 'Export Report',
+        label: 'Export',
         className: 'primary',
         onClick: async function (btn) {
           btn.disabled = true;
@@ -1532,7 +1540,7 @@
             toast('Exported ' + res.rowsExported + ' row(s), ' + res.imagesExported + ' img(s) in ' + res.elapsedMs + ' ms', 'success', 4500);
           } catch (e) {
             btn.disabled = false;
-            btn.textContent = 'Export Report';
+            btn.textContent = 'Export';
             toast('Export failed: ' + e.message, 'error', 5000);
           }
         }
