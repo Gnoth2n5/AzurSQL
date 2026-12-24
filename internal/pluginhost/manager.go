@@ -194,6 +194,41 @@ func (m *Manager) EnsureStarted() (string, error) {
 	return m.baseURL, nil
 }
 
+// HasPlugin reports whether the given plugin folder currently exists with a valid manifest.json.
+func (m *Manager) HasPlugin(pluginID string) bool {
+	_, err := m.findPlugin(pluginID)
+	return err == nil
+}
+
+// ListLocalDBs lists Local DB workbooks only when the local-db plug-in is installed.
+func (m *Manager) ListLocalDBs() ([]LocalDBInfo, error) {
+	if !m.HasPlugin("local-db") {
+		return nil, errors.New("local-db plug-in is not installed")
+	}
+	return m.localDB.listDBs()
+}
+
+// ListLocalDBTables lists sheets inside a Local DB workbook only when the local-db plug-in is installed.
+func (m *Manager) ListLocalDBTables(dbName string) ([]LocalDBTable, error) {
+	if !m.HasPlugin("local-db") {
+		return nil, errors.New("local-db plug-in is not installed")
+	}
+	db, err := m.localDB.openExistingDB(dbName)
+	if err != nil {
+		return nil, err
+	}
+	return listTables(db)
+}
+
+// ImportRowsToLocalDB streams external tabular rows (e.g. from Oracle query results)
+// into a Local DB workbook when the local-db plug-in is installed.
+func (m *Manager) ImportRowsToLocalDB(req LocalDBBulkImportSpec, stream func(emit func([]string) error) (int, error)) (LocalDBImportResult, error) {
+	if !m.HasPlugin("local-db") {
+		return LocalDBImportResult{}, errors.New("local-db plug-in is not installed")
+	}
+	return m.localDB.importExternalRows(req, stream)
+}
+
 // PluginEntryURL starts the server if needed and returns the iframe URL for pluginID.
 func (m *Manager) PluginEntryURL(pluginID string) (PluginManifest, string, error) {
 	pm, err := m.findPlugin(pluginID)

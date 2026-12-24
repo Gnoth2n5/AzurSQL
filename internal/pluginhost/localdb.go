@@ -2209,6 +2209,148 @@ func (s *localDBService) handleSQLConsole(w http.ResponseWriter, r *http.Request
 	})
 }
 
+// LocalDBBulkImportSpec configures streaming import of external rows into a Local DB sheet.
+type LocalDBBulkImportSpec struct {
+	DBName      string          `json:"dbName"`
+	TableName   string          `json:"tableName"`
+	DisplayName string          `json:"displayName"`
+	Mode        string          `json:"mode"` // create | append
+	Columns     []LocalDBColumn `json:"columns"`
+}
+
+// LocalDBImportResult summarizes an external bulk import into Local DB.
+type LocalDBImportResult struct {
+	DBName       string `json:"dbName"`
+	TableName    string `json:"tableName"`
+	DisplayName  string `json:"displayName"`
+	RowsImported int    `json:"rowsImported"`
+	ElapsedMs    int64  `json:"elapsedMs"`
+}
+
+func (s *localDBService) importExternalRows(req LocalDBBulkImportSpec, stream func(emit func([]string) error) (int, error)) (LocalDBImportResult, error) {
+	start := time.Now()
+	dbName := strings.TrimSpace(strings.TrimSuffix(req.DBName, ".db"))
+	if !isSafeDBName(dbName) {
+		return LocalDBImportResult{}, errors.New("database name must use letters, digits, '-' or '_' (max 64 chars)")
+	}
+	db, err := s.openDB(dbName)
+	if err != nil {
+		return LocalDBImportResult{}, err
+	}
+	tx, err := db.Begin()
+	if err != nil {
+		return LocalDBImportResult{}, err
+	}
+
+	mode := strings.ToLower(strings.TrimSpace(req.Mode))
+	if mode == "" {
+		mode = "create"
+	}
+	var tableName, displayName string
+	var cols []LocalDBColumn
+	if mode == "append" {
+		tableName = strings.TrimSpace(req.TableName)
+		var exists int
+		_ = tx.QueryRow(`SELECT COUNT(*) FROM _ldb_tables WHERE name = ?`, tableName).Scan(&exists)
+		if !isSafeSQLIdent(tableName) || exists == 0 {
+			_ = tx.Rollback()
+			return LocalDBImportResult{}, fmt.Errorf("target sheet %q not found", tableName)
+		}
+		_ = tx.QueryRow(`SELECT display_name FROM _ldb_tables WHERE name = ?`, tableName).Scan(&displayName)
+		if err := ensureTableRowOrderTx(tx, tableName); err != nil {
+			_ = tx.Rollback()
+			return LocalDBImportResult{}, err
+		}
+		cols, err = loadTableColumnsTx(tx, tableName)
+		if err != nil {
+			_ = tx.Rollback()
+			return LocalDBImportResult{}, err
+		}
+	} else {
+		if len(req.Columns) == 0 {
+			_ = tx.Rollback()
+			return LocalDBImportResult{}, errors.New("no columns to save")
+		}
+		displayName = strings.TrimSpace(req.DisplayName)
+		if displayName == "" {
+			displayName = "Oracle_Result"
+		}
+		baseIdent := sanitizeIdent(displayName, "oracle_result")
+		tableName = baseIdent
+		for i := 2; i < 200; i++ {
+			var n int
+			_ = tx.QueryRow(`SELECT COUNT(*) FROM _ldb_tables WHERE name = ?`, tableName).Scan(&n)
+			if n == 0 {
+				break
+			}
+			tableName = fmt.Sprintf("%s_%d", baseIdent, i)
+		}
+		cols, err = createTableTx(tx, tableName, displayName, req.Columns)
+		if err != nil {
+			_ = tx.Rollback()
+			return LocalDBImportResult{}, err
+		}
+	}
+
+	qt := quoteIdent(tableName)
+	var maxOrd float64
+	_ = tx.QueryRow("SELECT COALESCE(MAX(_row_order), 0) FROM " + qt).Scan(&maxOrd)
+	colIdents := []string{"_row_order", "_created_at", "_updated_at"}
+	ph := []string{"?", "?", "?"}
+	for _, c := range cols {
+		if c.Type == "image" {
+			continue
+		}
+		colIdents = append(colIdents, quoteIdent(c.Name))
+		ph = append(ph, "?")
+	}
+	insStmt, err := tx.Prepare(fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", qt, strings.Join(colIdents, ", "), strings.Join(ph, ", ")))
+	if err != nil {
+		_ = tx.Rollback()
+		return LocalDBImportResult{}, err
+	}
+	defer insStmt.Close()
+
+	now := time.Now().Format("2006-01-02 15:04:05")
+	rowIdx := 0
+	_, err = stream(func(vals []string) error {
+		args := make([]any, 0, len(colIdents))
+		args = append(args, maxOrd+float64(rowIdx+1)*1000.0, now, now)
+		srcIdx := 0
+		for _, c := range cols {
+			if c.Type == "image" {
+				continue
+			}
+			rawVal := ""
+			if srcIdx < len(vals) {
+				rawVal = vals[srcIdx]
+			}
+			args = append(args, coerceCellValue(c.Type, rawVal))
+			srcIdx++
+		}
+		if _, eerr := insStmt.Exec(args...); eerr != nil {
+			return eerr
+		}
+		rowIdx++
+		return nil
+	})
+	if err != nil {
+		_ = tx.Rollback()
+		return LocalDBImportResult{}, err
+	}
+	if err := tx.Commit(); err != nil {
+		return LocalDBImportResult{}, err
+	}
+	applog.Info("LOCALDB", "Saved external query into %s.%s rows=%d elapsedMs=%d", dbName, tableName, rowIdx, time.Since(start).Milliseconds())
+	return LocalDBImportResult{
+		DBName:       dbName,
+		TableName:    tableName,
+		DisplayName:  displayName,
+		RowsImported: rowIdx,
+		ElapsedMs:    time.Since(start).Milliseconds(),
+	}, nil
+}
+
 func mimeToExt(mimeType string) string {
 	switch strings.ToLower(mimeType) {
 	case "image/png":

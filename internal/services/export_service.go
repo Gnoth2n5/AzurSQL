@@ -28,6 +28,48 @@ type ExportSummary struct {
 	RowCount int    `json:"rowCount"`
 }
 
+// StreamResultRows iterates through loaded rows and optionally streams any remaining cursor rows.
+func (q *QueryService) StreamResultRows(ctx context.Context, resultID string, streamAll bool, loadedRows [][]CellValue, emit func([]CellValue) error) (int, error) {
+	var ac *activeCursor
+	if streamAll && resultID != "" {
+		if c, err := q.getCursor(resultID); err == nil {
+			ac = c
+		}
+	}
+	count := 0
+	for _, r := range loadedRows {
+		if ctx.Err() != nil {
+			return count, ctx.Err()
+		}
+		if err := emit(r); err != nil {
+			return count, err
+		}
+		count++
+	}
+	if ac != nil {
+		for {
+			if ctx.Err() != nil {
+				return count, ctx.Err()
+			}
+			chunk, more, err := readCursorRows(ac, 1000)
+			if err != nil {
+				return count, err
+			}
+			for _, r := range chunk {
+				if err := emit(r); err != nil {
+					return count, err
+				}
+				count++
+			}
+			if !more {
+				q.removeCursor(ac.resultID)
+				break
+			}
+		}
+	}
+	return count, nil
+}
+
 // ExportResult exports the loaded rows (and optionally streams any remaining cursor rows)
 // directly to Excel (.xlsx), CSV (UTF-8 BOM), or SQL INSERT script.
 func (q *QueryService) ExportResult(ctx context.Context, req ExportRequest) (ExportSummary, error) {
@@ -42,47 +84,8 @@ func (q *QueryService) ExportResult(ctx context.Context, req ExportRequest) (Exp
 		fmtLower = "xlsx"
 	}
 
-	// Row source: start with loaded rows in memory, then optionally stream remaining cursor rows.
-	var ac *activeCursor
-	if req.StreamAll && req.ResultID != "" {
-		if c, err := q.getCursor(req.ResultID); err == nil {
-			ac = c
-		}
-	}
-
 	iterRows := func(emit func([]CellValue) error) (int, error) {
-		count := 0
-		for _, r := range req.Rows {
-			if ctx.Err() != nil {
-				return count, ctx.Err()
-			}
-			if err := emit(r); err != nil {
-				return count, err
-			}
-			count++
-		}
-		if ac != nil {
-			for {
-				if ctx.Err() != nil {
-					return count, ctx.Err()
-				}
-				chunk, more, err := readCursorRows(ac, 1000)
-				if err != nil {
-					return count, err
-				}
-				for _, r := range chunk {
-					if err := emit(r); err != nil {
-						return count, err
-					}
-					count++
-				}
-				if !more {
-					q.removeCursor(ac.resultID)
-					break
-				}
-			}
-		}
-		return count, nil
+		return q.StreamResultRows(ctx, req.ResultID, req.StreamAll, req.Rows, emit)
 	}
 
 	switch fmtLower {

@@ -141,6 +141,8 @@ export const useConnectionStore = defineStore('connection', () => {
   const uncommittedTxMap = reactive<Record<string, UncommittedTxState>>({})
   const plugins = ref<PluginManifest[]>([])
   const pluginsHidden = ref(false)
+  let pluginActionSeq = 0
+  const pendingPluginAction = ref<{ pluginId: string; payload: Record<string, unknown>; seq: number } | null>(null)
   const updateChecking = ref(false)
   const updateApplying = ref(false)
   const updateInfo = ref<UpdateCheckResult | null>(null)
@@ -457,6 +459,18 @@ export const useConnectionStore = defineStore('connection', () => {
     } catch (e) {
       toast.error('Open plug-in failed: ' + (e instanceof Error ? e.message : String(e)))
       return null
+    }
+  }
+
+  async function openPluginTabWithAction(pluginId: string, payload: Record<string, unknown>) {
+    pluginActionSeq++
+    pendingPluginAction.value = { pluginId, payload, seq: pluginActionSeq }
+    return openPluginTab(pluginId)
+  }
+
+  function clearPendingPluginAction(seq: number) {
+    if (pendingPluginAction.value?.seq === seq) {
+      pendingPluginAction.value = null
     }
   }
 
@@ -852,6 +866,9 @@ export const useConnectionStore = defineStore('connection', () => {
     clearUncommittedTx,
     refreshPlugins,
     openPluginTab,
+    openPluginTabWithAction,
+    pendingPluginAction,
+    clearPendingPluginAction,
     togglePluginBossKey
   }
 })

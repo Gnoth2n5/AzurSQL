@@ -85,6 +85,7 @@ import { useToastStore } from '../../stores/toastStore'
 import { useDialogStore } from '../../stores/dialogStore'
 import LobModal from './LobModal.vue'
 import ExportResultModal from './ExportResultModal.vue'
+import ExportToLocalDBModal from './ExportToLocalDBModal.vue'
 
 const connStore = useConnectionStore()
 const prog = useProgramStore()
@@ -215,6 +216,9 @@ const exportModal = reactive<{ open: boolean; format: 'xlsx' | 'csv' | 'sql' }>(
   open: false,
   format: 'xlsx'
 })
+const hasLocalDBPlugin = computed(() => connStore.plugins.some((p) => p.id === 'local-db'))
+const localDbExportOpen = ref(false)
+const localDbSaving = ref(false)
 
 function newRowIdxFromKey(rowKey: number): number {
   return -(rowKey + 1)
@@ -329,6 +333,7 @@ watch(
     ctxMenu.open = false
     exportMenuOpen.value = false
     exportModal.open = false
+    localDbExportOpen.value = false
     sortSpecs.value = []
     for (const k of Object.keys(colFilters)) delete colFilters[Number(k)]
     colFilterPop.open = false
@@ -2168,6 +2173,64 @@ async function executeExport(payload: {
   }
 }
 
+function openLocalDBExport() {
+  if (!hasLocalDBPlugin.value || props.result.columns.length === 0) return
+  exportMenuOpen.value = false
+  ctxMenu.open = false
+  localDbExportOpen.value = true
+}
+
+async function executeLocalDBExport(payload: {
+  dbName: string
+  tableName: string
+  displayName: string
+  mode: 'create' | 'append'
+  streamAll: boolean
+  openAfter: boolean
+}) {
+  if (localDbSaving.value) return
+  localDbSaving.value = true
+  toast.info('Saving rows to Local DB...')
+  try {
+    await new Promise<void>((resolve) => requestAnimationFrame(() => window.setTimeout(resolve, 0)))
+    const rawCols = toRaw(props.result.columns).map((c) => ({ ...toRaw(c) }))
+    const rawRows = toRaw(props.result.rows).map((row) =>
+      toRaw(row).map((cell) => {
+        const c = toRaw(cell)
+        return {
+          text: c.isNull ? '' : c.text,
+          isNull: Boolean(c.isNull),
+          isLob: false,
+          isBinary: false
+        }
+      })
+    )
+    const res = await azurApi.exportQueryToLocalDB({
+      dbName: payload.dbName,
+      tableName: payload.tableName,
+      displayName: payload.displayName,
+      mode: payload.mode,
+      resultId: props.result.resultId,
+      streamAll: payload.streamAll,
+      columns: rawCols,
+      rows: rawRows
+    })
+    localDbExportOpen.value = false
+    toast.success(`Saved ${res.rowsImported} rows to ${res.dbName}.db → ${res.displayName}`)
+    if (payload.openAfter) {
+      await connStore.openPluginTabWithAction('local-db', {
+        type: 'azur:localdb-open',
+        db: res.dbName,
+        table: res.tableName
+      })
+    }
+  } catch (e) {
+    toast.error('Save to Local DB failed: ' + (e instanceof Error ? e.message : String(e)))
+  } finally {
+    localDbSaving.value = false
+  }
+}
+
 // Right-Click Context Menu
 function openContextMenu(e: MouseEvent, vr: number, vc: number, source: 'cell' | 'row' | 'col') {
   focusGrid()
@@ -2573,6 +2636,10 @@ function onGridKeyDown(e: KeyboardEvent) {
           <div class="exp-item" @click="exportMenuOpen = false; handleExport('xlsx')">Excel (.xlsx)</div>
           <div class="exp-item" @click="exportMenuOpen = false; handleExport('csv')">CSV (.csv)</div>
           <div class="exp-item" @click="exportMenuOpen = false; handleExport('sql')">SQL INSERT (.sql)</div>
+          <template v-if="hasLocalDBPlugin">
+            <div class="exp-sep"></div>
+            <div class="exp-item" @click="openLocalDBExport()">Save to Local DB...</div>
+          </template>
         </div>
       </div>
 
@@ -3211,6 +3278,10 @@ function onGridKeyDown(e: KeyboardEvent) {
           <div class="ctx-item" @click="ctxMenu.open = false; handleExport('xlsx')">Excel (.xlsx)</div>
           <div class="ctx-item" @click="ctxMenu.open = false; handleExport('csv')">CSV (.csv)</div>
           <div class="ctx-item" @click="ctxMenu.open = false; handleExport('sql')">SQL INSERT (.sql)</div>
+          <template v-if="hasLocalDBPlugin">
+            <div class="ctx-sep"></div>
+            <div class="ctx-item" @click="openLocalDBExport()">Save to Local DB...</div>
+          </template>
         </div>
       </div>
     </div>
@@ -3301,6 +3372,16 @@ function onGridKeyDown(e: KeyboardEvent) {
       :exporting="exporting"
       @close="exportModal.open = false"
       @confirm="executeExport"
+    />
+    <ExportToLocalDBModal
+      v-if="hasLocalDBPlugin"
+      :open="localDbExportOpen"
+      :default-sheet-name="(result.editable?.tableName || result.sourceTable || 'query_result').toLowerCase()"
+      :loaded-row-count="result.rows.length"
+      :has-more="result.hasMore"
+      :saving="localDbSaving"
+      @close="localDbExportOpen = false"
+      @confirm="executeLocalDBExport"
     />
   </div>
 </template>
@@ -3809,7 +3890,8 @@ function onGridKeyDown(e: KeyboardEvent) {
   font-size: 10.5px;
   color: var(--text-muted);
 }
-.ctx-sep {
+.ctx-sep,
+.exp-sep {
   border-top: 1px solid var(--border-color);
   margin: 3px 0;
 }

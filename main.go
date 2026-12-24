@@ -172,7 +172,7 @@ func main() {
 	testAPI := app.NewTestAPI(testSvc, planSvc)
 	toolsAPI := app.NewToolsAPI(searchSvc, monitorSvc, toolsRepo)
 	pluginMgr := pluginhost.NewManager(paths.PluginsDir, paths.DataDir)
-	pluginAPI := app.NewPluginAPI(pluginMgr)
+	pluginAPI := app.NewPluginAPI(pluginMgr, querySvc)
 	pipelineStore := pipeline.NewStore(filepath.Join(paths.DataDir, "pipelines"))
 	pipelineAPI := app.NewPipelineAPI(pipelineStore, repo, paths.DataDir)
 	importAPI := app.NewImportAPI()

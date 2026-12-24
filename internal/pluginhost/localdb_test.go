@@ -473,3 +473,67 @@ func jsonNum(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestLocalDB_PluginGatedExternalImport(t *testing.T) {
+	tmp := t.TempDir()
+	pluginsDir := filepath.Join(tmp, "plugins")
+	dataDir := filepath.Join(tmp, "data")
+	m := NewManager(pluginsDir, dataDir)
+	defer m.Close()
+
+	// Without plugins/local-db/manifest.json, external helpers must refuse.
+	if m.HasPlugin("local-db") {
+		t.Fatalf("expected HasPlugin(local-db) to be false before installing plugin")
+	}
+	if _, err := m.ListLocalDBs(); err == nil {
+		t.Fatalf("expected ListLocalDBs error when plugin missing")
+	}
+
+	// Install mock manifest for local-db
+	ldbDir := filepath.Join(pluginsDir, "local-db")
+	if err := os.MkdirAll(ldbDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(ldbDir, "manifest.json"), []byte(`{"id":"local-db","name":"Local DB Sheets"}`), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if !m.HasPlugin("local-db") {
+		t.Fatalf("expected HasPlugin(local-db) to be true after manifest added")
+	}
+
+	res, err := m.ImportRowsToLocalDB(LocalDBBulkImportSpec{
+		DBName:      "oracle_exports",
+		DisplayName: "Shipments",
+		Mode:        "create",
+		Columns: []LocalDBColumn{
+			{DisplayName: "DN", Type: "text"},
+			{DisplayName: "QTY", Type: "number"},
+		},
+	}, func(emit func([]string) error) (int, error) {
+		_ = emit([]string{"DN-1", "10"})
+		_ = emit([]string{"DN-2", "20"})
+		return 2, nil
+	})
+	if err != nil {
+		t.Fatalf("create import failed: %v", err)
+	}
+	if res.RowsImported != 2 || res.DBName != "oracle_exports" {
+		t.Fatalf("unexpected import result: %+v", res)
+	}
+
+	res2, err := m.ImportRowsToLocalDB(LocalDBBulkImportSpec{
+		DBName:    "oracle_exports",
+		TableName: res.TableName,
+		Mode:      "append",
+	}, func(emit func([]string) error) (int, error) {
+		_ = emit([]string{"DN-3", "30"})
+		return 1, nil
+	})
+	if err != nil || res2.RowsImported != 1 {
+		t.Fatalf("append import failed: res=%+v err=%v", res2, err)
+	}
+	tables, err := m.ListLocalDBTables("oracle_exports")
+	if err != nil || len(tables) != 1 || tables[0].RowCount != 3 {
+		t.Fatalf("expected 3 total rows after append, got %+v (err=%v)", tables, err)
+	}
+}

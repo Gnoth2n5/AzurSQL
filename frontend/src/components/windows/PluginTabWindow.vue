@@ -26,6 +26,23 @@ function syncThemeToFrame() {
   }
 }
 
+function flushPendingAction() {
+  const act = connStore.pendingPluginAction
+  const pid = tabObj.value?.pluginId || ''
+  if (!act || !pid || act.pluginId !== pid || !frameRef.value?.contentWindow) return
+  try {
+    frameRef.value.contentWindow.postMessage(act.payload, '*')
+    connStore.clearPendingPluginAction(act.seq)
+  } catch {
+    // retry on load
+  }
+}
+
+function onFrameLoad() {
+  syncThemeToFrame()
+  flushPendingAction()
+}
+
 async function onMessage(ev: MessageEvent) {
   if (!frameRef.value || ev.source !== frameRef.value.contentWindow) return
   const d = ev.data || {}
@@ -92,6 +109,13 @@ watch(
   }
 )
 
+watch(
+  () => connStore.pendingPluginAction,
+  () => {
+    flushPendingAction()
+  }
+)
+
 onMounted(() => {
   window.addEventListener('message', onMessage)
 })
@@ -108,7 +132,7 @@ onUnmounted(() => {
       ref="frameRef"
       :src="tabObj.pluginUrl"
       class="plugin-iframe"
-      @load="syncThemeToFrame"
+      @load="onFrameLoad"
     ></iframe>
     <div v-else class="plugin-empty mono">Plug-in URL unavailable.</div>
   </div>

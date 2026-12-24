@@ -93,6 +93,11 @@
     var d = ev.data || {};
     if (d.type === 'azur:theme') {
       document.documentElement.setAttribute('data-ide-theme', d.theme === 'night' ? 'night' : 'classic');
+    } else if (d.type === 'azur:localdb-open' && d.db) {
+      if (state.sqlMode === 'docked') setSqlMode('closed');
+      void loadDBs(String(d.db)).then(function () {
+        if (d.table) return loadTables(String(d.table));
+      });
     } else if (d.type === 'azur:browse-dir-result' && d.reqId && browseResolvers[d.reqId]) {
       var res = browseResolvers[d.reqId];
       delete browseResolvers[d.reqId];

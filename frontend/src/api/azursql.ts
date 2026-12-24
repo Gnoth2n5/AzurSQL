@@ -1026,6 +1026,21 @@ export const azurApi = {
     callAPI('PluginAPI', 'OpenPluginExtensionsFolder', pluginId),
   installExtensionFolder: (pluginId: string): Promise<PluginExtensionInfo> =>
     callAPI('PluginAPI', 'InstallExtensionFolder', pluginId),
+  listLocalDBWorkbooks: (): Promise<Array<{ name: string; sizeBytes: number; tableCount: number; attachmentCount: number }>> =>
+    callAPI('PluginAPI', 'ListLocalDBWorkbooks'),
+  listLocalDBTables: (dbName: string): Promise<Array<{ name: string; displayName: string; rowCount: number }>> =>
+    callAPI('PluginAPI', 'ListLocalDBTables', dbName),
+  exportQueryToLocalDB: (req: {
+    dbName: string
+    tableName: string
+    displayName: string
+    mode: 'create' | 'append'
+    resultId: string
+    streamAll: boolean
+    columns: ColumnMeta[]
+    rows: CellValue[][]
+  }): Promise<{ dbName: string; tableName: string; displayName: string; rowsImported: number; elapsedMs: number }> =>
+    callAPI('PluginAPI', 'ExportQueryToLocalDB', req),
 
   // PipelineAPI (isolated JSON-backed Task Pipeline runbooks)
   listPipelines: (): Promise<PipelineListResult> => callAPI('PipelineAPI', 'ListPipelines'),
