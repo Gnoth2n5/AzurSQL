@@ -80,6 +80,7 @@ export const useProgramStore = defineStore('program', () => {
 
   // Metadata / Code Assistant cache status per profileKey
   const assistRefreshing = ref(false)
+  const assistRefreshInFlight = new Set<string>()
   const assistSummary = ref<SchemaCatalogSummary | null>(null)
   let invalidEventsHooked = false
 
@@ -563,7 +564,9 @@ export const useProgramStore = defineStore('program', () => {
       return
     }
     const pk = profileKeyForTab(tabId)
-    assistRefreshing.value = true
+    if (assistRefreshInFlight.has(tabId)) return
+    assistRefreshInFlight.add(tabId)
+    assistRefreshing.value = assistRefreshInFlight.size > 0
     try {
       if (notify) {
         await azurApi.invalidateColumnCache(pk, '', '')
@@ -578,7 +581,8 @@ export const useProgramStore = defineStore('program', () => {
         toast.error('Reload columns failed: ' + (e instanceof Error ? e.message : String(e)))
       }
     } finally {
-      assistRefreshing.value = false
+      assistRefreshInFlight.delete(tabId)
+      assistRefreshing.value = assistRefreshInFlight.size > 0
     }
   }
 

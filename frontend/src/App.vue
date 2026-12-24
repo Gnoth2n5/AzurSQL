@@ -514,10 +514,11 @@ watch(
 )
 
 watch(
-  () => [store.activeTab?.tabId, store.activeTab?.session?.status, store.activeTab?.session?.profileId] as const,
-  ([tId, status]) => {
-    if (tId && status === 'connected') {
-      prog.refreshAssistCache(tId).catch(() => {})
+  () => `${store.activeTab?.tabId || ''}|${store.activeTab?.session?.status || ''}|${store.activeTab?.session?.profileId || ''}`,
+  () => {
+    const t = store.activeTab
+    if (t?.tabId && t.session?.status === 'connected') {
+      prog.refreshAssistCache(t.tabId).catch(() => {})
     }
   }
 )

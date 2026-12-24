@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"azursql/internal/oracle"
@@ -520,5 +521,93 @@ func TestMetadataService_InvalidateColumnCache(t *testing.T) {
 	}
 	if colQueries["APP.DEPT"] != 2 {
 		t.Fatalf("expected APP.DEPT to re-query after profile invalidation, got %d", colQueries["APP.DEPT"])
+	}
+}
+
+func TestMetadataService_RefreshSchemaMetadataSingleFlightPerTab(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "meta_sf.db")
+	db, err := storage.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer db.Close()
+	mrepo := storage.NewMetadataRepo(db)
+
+	oraDB, err := sql.Open("sqlite", ":memory:")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer oraDB.Close()
+	if _, err := oraDB.Exec(`
+		CREATE TABLE fake_objs (owner TEXT, object_name TEXT, object_type TEXT);
+		INSERT INTO fake_objs VALUES ('APP', 'EMP', 'TABLE');
+	`); err != nil {
+		t.Fatal(err)
+	}
+
+	entered := make(chan struct{})
+	release := make(chan struct{})
+	var userObjCalls atomic.Int32
+
+	sess := &programMockSession{
+		sqliteDB: oraDB,
+		queryFn: func(query string, args ...any) (*sql.Rows, error) {
+			up := strings.ToUpper(query)
+			if strings.Contains(up, "USER_OBJECTS") {
+				if userObjCalls.Add(1) == 1 {
+					close(entered)
+					<-release
+				}
+				return oraDB.Query(`SELECT owner, object_name, object_type FROM fake_objs`)
+			}
+			return oraDB.Query(`SELECT owner, object_name, object_type FROM fake_objs WHERE 1=0`)
+		},
+	}
+
+	sm := oracle.NewSessionManager(&singleMockDriver{sess: sess}, oracle.NoopEmitter{})
+	ctx := context.Background()
+	if _, err := sm.ConnectTab(ctx, "sf-1", 1, "DEV", "DEV", oracle.ConnConfig{Username: "APP", Host: "H", ServiceName: "S"}); err != nil {
+		t.Fatal(err)
+	}
+	defer sm.Stop()
+
+	ms := NewMetadataService(sm, mrepo)
+
+	var wg sync.WaitGroup
+	var err1, err2 error
+	var sum1, sum2 SchemaCatalogSummary
+
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		sum1, err1 = ms.RefreshSchemaMetadata(ctx, "sf-1", "prof_sf")
+	}()
+
+	<-entered
+
+	// Second concurrent call on the same tab must return immediately without querying Oracle.
+	sum2, err2 = ms.RefreshSchemaMetadata(ctx, "sf-1", "prof_sf")
+	close(release)
+	wg.Wait()
+
+	if err1 != nil || err2 != nil {
+		t.Fatalf("unexpected errors: err1=%v err2=%v", err1, err2)
+	}
+	if sum1.ObjectCount != 1 {
+		t.Fatalf("expected first refresh ObjectCount=1, got %+v", sum1)
+	}
+	if sum2.ProfileKey != "prof_sf" {
+		t.Fatalf("expected second refresh ProfileKey=prof_sf, got %+v", sum2)
+	}
+	if got := userObjCalls.Load(); got != 1 {
+		t.Fatalf("expected single USER_OBJECTS query while in-flight, got %d", got)
+	}
+
+	// After the first call completes, a subsequent call must run again normally.
+	if _, err := ms.RefreshSchemaMetadata(ctx, "sf-1", "prof_sf"); err != nil {
+		t.Fatalf("post-completion refresh failed: %v", err)
+	}
+	if got := userObjCalls.Load(); got != 2 {
+		t.Fatalf("expected second sequential refresh to execute (2 total), got %d", got)
 	}
 }

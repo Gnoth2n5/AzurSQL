@@ -646,7 +646,7 @@ export const usePipelineStore = defineStore('pipeline', () => {
                 })
                 const res0 = resp.results?.[0]
                 if (res0?.error) throw new Error(res0.error)
-                if (resp.dirtyTx && tab?.session) {
+                if (resp.dirtyTx && tab?.session && !tab.session.dirtyTx) {
                   connStore.updateTabSession({ ...tab.session, dirtyTx: true })
                 }
                 if (step.autoRollback) {
@@ -719,7 +719,7 @@ export const usePipelineStore = defineStore('pipeline', () => {
           rt.elapsedMs = Math.round(performance.now() - stepStart)
           const res0 = resp.results?.[0]
           if (res0?.error) throw new Error(res0.error)
-          if (resp.dirtyTx && tab?.session) {
+          if (resp.dirtyTx && tab?.session && !tab.session.dirtyTx) {
             connStore.updateTabSession({ ...tab.session, dirtyTx: true })
           }
           if (step.autoRollback) {
@@ -749,7 +749,7 @@ export const usePipelineStore = defineStore('pipeline', () => {
           rt.elapsedMs = Math.round(performance.now() - stepStart)
           const res0 = resp.results?.[0]
           if (res0?.error) throw new Error(res0.error)
-          if (resp.dirtyTx && tab?.session) {
+          if (resp.dirtyTx && tab?.session && !tab.session.dirtyTx) {
             connStore.updateTabSession({ ...tab.session, dirtyTx: true })
           }
           if (step.autoRollback) {

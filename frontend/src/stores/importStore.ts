@@ -463,7 +463,7 @@ export const useImportStore = defineStore('importer', () => {
         if (resp.results?.[0]?.error) {
           throw new Error(`Batch ${i + 1} failed: ${resp.results[0].error}`)
         }
-        if (resp.dirtyTx && tab.session) {
+        if (resp.dirtyTx && tab.session && !tab.session.dirtyTx) {
           connStore.updateTabSession({ ...tab.session, dirtyTx: true })
         }
       }

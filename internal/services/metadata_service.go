@@ -65,6 +65,7 @@ type MetadataService struct {
 	updated      map[string]string              // profileKey -> RFC3339 timestamp
 	columns      map[string][]ColumnHint        // profileKey:OWNER.TABLE -> cols
 	members      map[string][]PackageMemberHint // profileKey:OWNER.PKG -> members
+	refreshing   map[string]bool                // tabID -> in-flight refresh guard
 }
 
 func NewMetadataService(sessions *oracle.SessionManager, repo *storage.MetadataRepo) *MetadataService {
@@ -76,6 +77,7 @@ func NewMetadataService(sessions *oracle.SessionManager, repo *storage.MetadataR
 		updated:      make(map[string]string),
 		columns:      make(map[string][]ColumnHint),
 		members:      make(map[string][]PackageMemberHint),
+		refreshing:   make(map[string]bool),
 	}
 }
 
@@ -125,6 +127,25 @@ func (m *MetadataService) RefreshSchemaMetadata(ctx context.Context, tabID, prof
 		return SchemaCatalogSummary{}, err
 	}
 	pk := normProfileKey(profileKey)
+
+	m.mu.Lock()
+	if m.refreshing[tabID] {
+		count := len(m.objects[pk])
+		updatedAt := m.updated[pk]
+		m.mu.Unlock()
+		return SchemaCatalogSummary{
+			ProfileKey:  pk,
+			ObjectCount: count,
+			UpdatedAt:   updatedAt,
+		}, nil
+	}
+	m.refreshing[tabID] = true
+	m.mu.Unlock()
+	defer func() {
+		m.mu.Lock()
+		delete(m.refreshing, tabID)
+		m.mu.Unlock()
+	}()
 
 	items := make([]SchemaObjectHint, 0, 512)
 	seen := make(map[string]bool, 512)
