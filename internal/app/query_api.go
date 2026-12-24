@@ -2,7 +2,7 @@ package app
 
 import (
 	"context"
-	"fmt"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,12 +11,30 @@ import (
 	"azursql/internal/applog"
 	"azursql/internal/services"
 	"azursql/internal/storage"
+)
 
-	"github.com/wailsapp/wails/v2/pkg/runtime"
+// ExportTargetInfo describes the validated target path for an in-app export.
+type ExportTargetInfo struct {
+	Dir      string `json:"dir"`
+	FileName string `json:"fileName"`
+	FullPath string `json:"fullPath"`
+	Exists   bool   `json:"exists"`
+}
+
+var invalidFileNameChars = strings.NewReplacer(
+	"<", "_",
+	">", "_",
+	":", "_",
+	"\"", "_",
+	"/", "_",
+	"\\", "_",
+	"|", "_",
+	"?", "_",
+	"*", "_",
 )
 
 // QueryAPI exposes SQL/PLSQL execution, lazy cursor pagination, inline ROWID edits,
-// and native export dialogs to the Wails frontend.
+// and fast in-app export helpers to the Wails frontend.
 type QueryAPI struct {
 	ctx     context.Context
 	query   *services.QueryService
@@ -91,52 +109,56 @@ func (a *QueryAPI) ApplyInlineEdits(tabID string, req services.InlineEditRequest
 	return res, err
 }
 
-func (a *QueryAPI) ChooseExportPath(defaultName, format string) (string, error) {
-	if a.ctx == nil {
-		return "", fmt.Errorf("wails context unavailable")
-	}
-	ext := format
-	if ext == "" {
+func (a *QueryAPI) ResolveExportTarget(dir, fileName, format string) (ExportTargetInfo, error) {
+	ext := strings.ToLower(strings.TrimSpace(format))
+	switch ext {
+	case "xlsx", "csv", "sql":
+	default:
 		ext = "xlsx"
 	}
-	opts := runtime.SaveDialogOptions{
-		Title:           "Export Query Results",
-		DefaultFilename: defaultName + "." + ext,
-		Filters: []runtime.FileFilter{
-			{DisplayName: "Export File (*." + ext + ")", Pattern: "*." + ext},
-			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
-		},
-	}
-	if a.repo != nil {
+
+	targetDir := strings.TrimSpace(dir)
+	if targetDir == "" && a.repo != nil {
 		if st, sErr := a.repo.GetSettings(); sErr == nil {
-			if dir := strings.TrimSpace(st.DefaultExportDir); dir != "" {
-				if info, statErr := os.Stat(dir); statErr == nil && info.IsDir() {
-					opts.DefaultDirectory = dir
-				}
-			}
+			targetDir = strings.TrimSpace(st.DefaultExportDir)
 		}
 	}
-	if opts.DefaultDirectory == "" && a.dataDir != "" {
-		fallbackDir := filepath.Join(a.dataDir, "export")
-		if mkErr := os.MkdirAll(fallbackDir, 0o755); mkErr == nil {
-			opts.DefaultDirectory = fallbackDir
-		}
+	if targetDir == "" && a.dataDir != "" {
+		targetDir = filepath.Join(a.dataDir, "export")
 	}
-	start := time.Now()
-	path, err := runtime.SaveFileDialog(a.ctx, opts)
-	elapsedMs := time.Since(start).Milliseconds()
-	if err != nil {
-		applog.Error("EXPORT", "ChooseExportPath failed format=%s dir=%q elapsedMs=%d err=%v", ext, opts.DefaultDirectory, elapsedMs, err)
-		return "", err
+	if targetDir == "" {
+		return ExportTargetInfo{}, errors.New("export directory is required")
 	}
-	applog.Info("EXPORT", "ChooseExportPath format=%s dir=%q cancelled=%t elapsedMs=%d", ext, opts.DefaultDirectory, path == "", elapsedMs)
-	return path, nil
+
+	cleanName := invalidFileNameChars.Replace(strings.TrimSpace(fileName))
+	cleanName = strings.Trim(cleanName, ". ")
+	if cleanName == "" {
+		cleanName = "query_result"
+	}
+	if !strings.HasSuffix(strings.ToLower(cleanName), "."+ext) {
+		cleanName += "." + ext
+	}
+
+	fullPath := filepath.Join(targetDir, cleanName)
+	_, statErr := os.Stat(fullPath)
+	return ExportTargetInfo{
+		Dir:      targetDir,
+		FileName: cleanName,
+		FullPath: fullPath,
+		Exists:   statErr == nil,
+	}, nil
 }
 
 func (a *QueryAPI) ExportResult(req services.ExportRequest) (services.ExportSummary, error) {
 	ctx := a.ctx
 	if ctx == nil {
 		ctx = context.Background()
+	}
+	if parent := filepath.Dir(strings.TrimSpace(req.FilePath)); parent != "" && parent != "." {
+		if mkErr := os.MkdirAll(parent, 0o755); mkErr != nil {
+			applog.Error("EXPORT", "ExportResult mkdir failed path=%s err=%v", req.FilePath, mkErr)
+			return services.ExportSummary{}, mkErr
+		}
 	}
 	start := time.Now()
 	sum, err := a.query.ExportResult(ctx, req)

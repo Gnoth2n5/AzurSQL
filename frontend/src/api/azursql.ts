@@ -270,6 +270,13 @@ interface ExportRequest {
   rows: CellValue[][]
 }
 
+interface ExportTargetInfo {
+  dir: string
+  fileName: string
+  fullPath: string
+  exists: boolean
+}
+
 interface ExportSummary {
   filePath: string
   format: string
@@ -896,8 +903,8 @@ export const azurApi = {
   cancelTab: (tabId: string): Promise<void> => callAPI('QueryAPI', 'CancelTab', tabId),
   applyInlineEdits: (tabId: string, req: InlineEditRequest): Promise<InlineEditResult> =>
     callAPI('QueryAPI', 'ApplyInlineEdits', tabId, req),
-  chooseExportPath: (defaultName: string, format: string): Promise<string> =>
-    callAPI('QueryAPI', 'ChooseExportPath', defaultName, format),
+  resolveExportTarget: (dir: string, fileName: string, format: string): Promise<ExportTargetInfo> =>
+    callAPI('QueryAPI', 'ResolveExportTarget', dir, fileName, format),
   exportResult: (req: ExportRequest): Promise<ExportSummary> => callAPI('QueryAPI', 'ExportResult', req),
 
   // BrowserAPI

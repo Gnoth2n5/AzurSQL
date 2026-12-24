@@ -84,6 +84,7 @@ import { useBrowserStore } from '../../stores/browserStore'
 import { useToastStore } from '../../stores/toastStore'
 import { useDialogStore } from '../../stores/dialogStore'
 import LobModal from './LobModal.vue'
+import ExportResultModal from './ExportResultModal.vue'
 
 const connStore = useConnectionStore()
 const prog = useProgramStore()
@@ -210,6 +211,10 @@ const cellEditorRef = ref<HTMLInputElement | null>(null)
 const editBusy = ref(false)
 const exportMenuOpen = ref(false)
 const exporting = ref(false)
+const exportModal = reactive<{ open: boolean; format: 'xlsx' | 'csv' | 'sql' }>({
+  open: false,
+  format: 'xlsx'
+})
 
 function newRowIdxFromKey(rowKey: number): number {
   return -(rowKey + 1)
@@ -323,6 +328,7 @@ watch(
     totalsInfo.value = null
     ctxMenu.open = false
     exportMenuOpen.value = false
+    exportModal.open = false
     sortSpecs.value = []
     for (const k of Object.keys(colFilters)) delete colFilters[Number(k)]
     colFilterPop.open = false
@@ -2109,23 +2115,24 @@ function computeColumnTotals() {
   )
 }
 
-async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
+function handleExport(format: 'xlsx' | 'csv' | 'sql') {
   if (exporting.value) return
+  exportModal.format = format
+  exportModal.open = true
+}
+
+async function executeExport(payload: {
+  filePath: string
+  dir: string
+  format: 'xlsx' | 'csv' | 'sql'
+  streamAll: boolean
+  openAfter: boolean
+}) {
+  if (exporting.value) return
+  exportModal.open = false
+  exporting.value = true
+  toast.info(`Exporting ${payload.format.toUpperCase()}...`)
   try {
-    const tbl = props.result.editable?.tableName || 'query_result'
-    const filePath = await azurApi.chooseExportPath(tbl.toLowerCase(), format)
-    if (!filePath) return
-    const streamAll = props.result.hasMore
-      ? await dialog.confirm({
-          title: 'Export Results — AzurSQL',
-          message: 'More rows exist in the open cursor.\nExport ALL rows from cursor? (Choose Loaded Only to export current rows.)',
-          confirmLabel: 'Export All',
-          cancelLabel: 'Loaded Only',
-          tone: 'info'
-        })
-      : false
-    exporting.value = true
-    toast.info(`Exporting ${format.toUpperCase()}...`)
     await new Promise<void>((resolve) => requestAnimationFrame(() => window.setTimeout(resolve, 0)))
     const rawCols = toRaw(props.result.columns).map((c) => ({ ...toRaw(c) }))
     const rawRows = toRaw(props.result.rows).map((row) =>
@@ -2140,17 +2147,20 @@ async function handleExport(format: 'xlsx' | 'csv' | 'sql') {
       })
     )
     const sum = await azurApi.exportResult({
-      filePath,
-      format,
+      filePath: payload.filePath,
+      format: payload.format,
       tableName: props.result.editable
         ? (props.result.editable.owner ? `${props.result.editable.owner}.${props.result.editable.tableName}` : props.result.editable.tableName)
         : 'EXPORT_TABLE',
       resultId: props.result.resultId,
-      streamAll,
+      streamAll: payload.streamAll,
       columns: rawCols,
       rows: rawRows
     })
     toast.success(`Exported ${sum.rowCount} rows -> ${sum.filePath}`)
+    if (payload.openAfter) {
+      void azurApi.openLocalFile(sum.filePath).catch(() => {})
+    }
   } catch (e) {
     toast.error('Export error: ' + (e instanceof Error ? e.message : String(e)))
   } finally {
@@ -3280,6 +3290,17 @@ function onGridKeyDown(e: KeyboardEvent) {
       :editable="editMode && !result.columns[lobState.colIdx]?.isRowId"
       @close="lobState.open = false"
       @save="onLobSave"
+    />
+
+    <ExportResultModal
+      :open="exportModal.open"
+      :initial-format="exportModal.format"
+      :default-base-name="(result.editable?.tableName || result.sourceTable || 'query_result').toLowerCase()"
+      :loaded-row-count="result.rows.length"
+      :has-more="result.hasMore"
+      :exporting="exporting"
+      @close="exportModal.open = false"
+      @confirm="executeExport"
     />
   </div>
 </template>
