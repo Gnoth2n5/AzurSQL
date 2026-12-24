@@ -21,6 +21,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"azursql/internal/applog"
 
@@ -729,12 +730,29 @@ func exportLocalDBXLSX(db *sql.DB, outPath, displayName string, cols []LocalDBCo
 	headerStyle, _ := f.NewStyle(&excelize.Style{
 		Font:      &excelize.Font{Bold: true, Color: "#FFFFFF", Family: "Segoe UI", Size: 10},
 		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#1F3033"}, Pattern: 1},
-		Alignment: &excelize.Alignment{Vertical: "center", Horizontal: "left", WrapText: true},
+		Alignment: &excelize.Alignment{Vertical: "center", Horizontal: "left", WrapText: false},
 		Border: []excelize.Border{
 			{Type: "bottom", Color: "#11769C", Style: 2},
 		},
 	})
-	bodyStyle, _ := f.NewStyle(&excelize.Style{
+	bodyNoWrap, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Family: "Segoe UI", Size: 10, Color: "#1F3033"},
+		Alignment: &excelize.Alignment{Vertical: "center", WrapText: false},
+		Border: []excelize.Border{
+			{Type: "bottom", Color: "#E2E8F0", Style: 1},
+			{Type: "right", Color: "#E2E8F0", Style: 1},
+		},
+	})
+	zebraNoWrap, _ := f.NewStyle(&excelize.Style{
+		Font:      &excelize.Font{Family: "Segoe UI", Size: 10, Color: "#1F3033"},
+		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#F8FAFC"}, Pattern: 1},
+		Alignment: &excelize.Alignment{Vertical: "center", WrapText: false},
+		Border: []excelize.Border{
+			{Type: "bottom", Color: "#E2E8F0", Style: 1},
+			{Type: "right", Color: "#E2E8F0", Style: 1},
+		},
+	})
+	bodyWrap, _ := f.NewStyle(&excelize.Style{
 		Font:      &excelize.Font{Family: "Segoe UI", Size: 10, Color: "#1F3033"},
 		Alignment: &excelize.Alignment{Vertical: "center", WrapText: true},
 		Border: []excelize.Border{
@@ -742,7 +760,7 @@ func exportLocalDBXLSX(db *sql.DB, outPath, displayName string, cols []LocalDBCo
 			{Type: "right", Color: "#E2E8F0", Style: 1},
 		},
 	})
-	zebraStyle, _ := f.NewStyle(&excelize.Style{
+	zebraWrap, _ := f.NewStyle(&excelize.Style{
 		Font:      &excelize.Font{Family: "Segoe UI", Size: 10, Color: "#1F3033"},
 		Fill:      excelize.Fill{Type: "pattern", Color: []string{"#F8FAFC"}, Pattern: 1},
 		Alignment: &excelize.Alignment{Vertical: "center", WrapText: true},
@@ -766,7 +784,7 @@ func exportLocalDBXLSX(db *sql.DB, outPath, displayName string, cols []LocalDBCo
 			sid, _ := f.NewStyle(&excelize.Style{
 				Font:      &excelize.Font{Family: "Segoe UI", Size: 10, Bold: true, Color: colHex},
 				Fill:      excelize.Fill{Type: "pattern", Color: []string{tintHexColor(colHex)}, Pattern: 1},
-				Alignment: &excelize.Alignment{Vertical: "center", Horizontal: "center", WrapText: true},
+				Alignment: &excelize.Alignment{Vertical: "center", Horizontal: "center", WrapText: false},
 				Border: []excelize.Border{
 					{Type: "bottom", Color: "#E2E8F0", Style: 1},
 					{Type: "right", Color: "#E2E8F0", Style: 1},
@@ -777,28 +795,74 @@ func exportLocalDBXLSX(db *sql.DB, outPath, displayName string, cols []LocalDBCo
 		tagStyles[c.Name] = m
 	}
 
+	// Pre-scan column widths, max images per cell, and selective WrapText.
+	displayWidth := func(s string) float64 {
+		var w float64
+		for _, r := range s {
+			if r > 0x2E7F {
+				w += 2
+			} else {
+				w += 1
+			}
+		}
+		return w
+	}
+	colWidths := make([]float64, len(cols))
+	colNeedsWrap := make([]bool, len(cols))
+	maxImgsPerCol := make([]int, len(cols))
+	for cIdx, c := range cols {
+		maxLineW := displayWidth(c.DisplayName)
+		for _, row := range data {
+			val := row[c.Name]
+			if c.Type == "image" {
+				if n := len(parseAttachmentIDs(val)); n > maxImgsPerCol[cIdx] {
+					maxImgsPerCol[cIdx] = n
+				}
+				continue
+			}
+			if val == nil {
+				continue
+			}
+			str := fmt.Sprint(val)
+			if c.Type == "text" && (strings.Contains(str, "\n") || utf8.RuneCountInString(str) > 40) {
+				colNeedsWrap[cIdx] = true
+			}
+			for _, line := range strings.Split(str, "\n") {
+				if lw := displayWidth(line); lw > maxLineW {
+					maxLineW = lw
+				}
+			}
+		}
+		switch c.Type {
+		case "image":
+			if maxImgsPerCol[cIdx] >= 3 {
+				colWidths[cIdx] = 62
+			} else if maxImgsPerCol[cIdx] == 2 {
+				colWidths[cIdx] = 48
+			} else {
+				colWidths[cIdx] = 32
+			}
+		case "checkbox":
+			colWidths[cIdx] = 10
+		case "date":
+			colWidths[cIdx] = 14
+		default:
+			w := maxLineW + 4
+			if w < 10 {
+				w = 10
+			} else if w > 44 {
+				w = 44
+			}
+			colWidths[cIdx] = w
+		}
+	}
+
 	for cIdx, c := range cols {
 		colName, _ := excelize.ColumnNumberToName(cIdx + 1)
 		cell := colName + "1"
 		_ = f.SetCellValue(sheet, cell, c.DisplayName)
 		_ = f.SetCellStyle(sheet, cell, cell, headerStyle)
-		w := 24.0
-		switch c.Type {
-		case "image":
-			w = 24
-		case "date", "number", "select":
-			w = 15
-		case "checkbox":
-			w = 10
-		default:
-			w = float64(c.Width) / 7.5
-			if w < 16 {
-				w = 16
-			} else if w > 48 {
-				w = 48
-			}
-		}
-		_ = f.SetColWidth(sheet, colName, colName, w)
+		_ = f.SetColWidth(sheet, colName, colName, colWidths[cIdx])
 	}
 	_ = f.SetRowHeight(sheet, 1, 24)
 	if len(cols) > 0 {
@@ -821,41 +885,104 @@ func exportLocalDBXLSX(db *sql.DB, outPath, displayName string, cols []LocalDBCo
 	imagesExported := 0
 	for rIdx, row := range data {
 		xlRow := rIdx + 2
+		// Set row height BEFORE AddPictureFromBytes so excelize AutoFit sees the real height!
 		rowHasImg := false
-		baseStyle := bodyStyle
-		if rIdx%2 == 1 {
-			baseStyle = zebraStyle
+		if embedImages {
+			for _, c := range cols {
+				if c.Type == "image" && len(parseAttachmentIDs(row[c.Name])) > 0 {
+					rowHasImg = true
+					break
+				}
+			}
 		}
+		if rowHasImg {
+			_ = f.SetRowHeight(sheet, xlRow, 96)
+		} else {
+			_ = f.SetRowHeight(sheet, xlRow, 20)
+		}
+
 		for cIdx, c := range cols {
 			colName, _ := excelize.ColumnNumberToName(cIdx + 1)
 			cell := fmt.Sprintf("%s%d", colName, xlRow)
 			val := row[c.Name]
+			baseStyle := bodyNoWrap
+			if rIdx%2 == 1 {
+				if colNeedsWrap[cIdx] {
+					baseStyle = zebraWrap
+				} else {
+					baseStyle = zebraNoWrap
+				}
+			} else if colNeedsWrap[cIdx] {
+				baseStyle = bodyWrap
+			}
+
 			if c.Type == "image" {
 				_ = f.SetCellStyle(sheet, cell, cell, baseStyle)
 				ids := parseAttachmentIDs(val)
 				if embedImages && len(ids) > 0 {
-					insertedInCell := 0
-					for imgIdx, attID := range ids {
+					type imgItem struct {
+						ext  string
+						blob []byte
+					}
+					loaded := make([]imgItem, 0, len(ids))
+					for _, attID := range ids {
 						var mimeType string
 						var blob []byte
 						if qerr := db.QueryRow(`SELECT mime, data_blob FROM _ldb_attachments WHERE id = ?`, attID).Scan(&mimeType, &blob); qerr != nil || len(blob) == 0 {
 							continue
 						}
-						ext := mimeToExt(mimeType)
+						loaded = append(loaded, imgItem{ext: mimeToExt(mimeType), blob: blob})
+					}
+					insertedInCell := 0
+					if len(loaded) == 1 {
 						if err := f.AddPictureFromBytes(sheet, cell, &excelize.Picture{
-							Extension: ext,
-							File:      blob,
+							Extension: loaded[0].ext,
+							File:      loaded[0].blob,
 							Format: &excelize.GraphicOptions{
 								AutoFit:         true,
 								LockAspectRatio: true,
+								ScaleX:          0.94,
+								ScaleY:          0.94,
 								Positioning:     "oneCell",
-								OffsetX:         4 + imgIdx*6,
+								OffsetX:         4,
 								OffsetY:         4,
 							},
 						}); err == nil {
 							imagesExported++
 							insertedInCell++
-							rowHasImg = true
+						}
+					} else if len(loaded) > 1 {
+						cellW := int(colWidths[cIdx] * 7.2)
+						cellH := 120
+						slotW := (cellW - 8) / len(loaded)
+						for imgIdx, im := range loaded {
+							scale := 0.25
+							if cfg, _, cerr := image.DecodeConfig(bytes.NewReader(im.blob)); cerr == nil && cfg.Width > 0 && cfg.Height > 0 {
+								sw := float64(slotW-4) / float64(cfg.Width)
+								sh := float64(cellH-8) / float64(cfg.Height)
+								scale = min(sw, sh)
+								if scale > 1.0 {
+									scale = 1.0
+								} else if scale < 0.02 {
+									scale = 0.02
+								}
+							}
+							if err := f.AddPictureFromBytes(sheet, cell, &excelize.Picture{
+								Extension: im.ext,
+								File:      im.blob,
+								Format: &excelize.GraphicOptions{
+									AutoFit:         false,
+									LockAspectRatio: true,
+									ScaleX:          scale,
+									ScaleY:          scale,
+									Positioning:     "oneCell",
+									OffsetX:         4 + imgIdx*slotW,
+									OffsetY:         4,
+								},
+							}); err == nil {
+								imagesExported++
+								insertedInCell++
+							}
 						}
 					}
 					if insertedInCell == 0 {
@@ -887,11 +1014,6 @@ func exportLocalDBXLSX(db *sql.DB, outPath, displayName string, cols []LocalDBCo
 				}
 			}
 			_ = f.SetCellStyle(sheet, cell, cell, styleToUse)
-		}
-		if rowHasImg {
-			_ = f.SetRowHeight(sheet, xlRow, 72)
-		} else {
-			_ = f.SetRowHeight(sheet, xlRow, 20)
 		}
 	}
 

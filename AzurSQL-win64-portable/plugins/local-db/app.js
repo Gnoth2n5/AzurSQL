@@ -8,6 +8,7 @@
 
   var TAG_PALETTE = ['#C93B3B', '#B86B00', '#11769C', '#5E8F22', '#6D4C9C', '#475569'];
   var CLOSE_SVG = '<svg viewBox="0 0 12 12" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>';
+  var FILTER_SVG = '<svg viewBox="0 0 16 16" width="11" height="11" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"><path d="M2 3h12l-4.5 5.2v4.3l-3 1.5V8.2L2 3z"/></svg>';
 
   var state = {
     dbs: [],
@@ -333,6 +334,7 @@
       var f = state.colFilters[col];
       if (!f) return;
       if (f.op === 'eq' && f.value !== '') arr.push({ col: col, op: 'eq', value: f.value });
+      if (f.op === 'in' && Array.isArray(f.values) && f.values.length > 0) arr.push({ col: col, op: 'in', values: f.values });
       if (f.op === 'gte' && f.value !== '') arr.push({ col: col, op: 'gte', value: f.value });
       if (f.op === 'lte' && f.value !== '') arr.push({ col: col, op: 'lte', value: f.value });
       if (f.op === 'range') {
@@ -340,6 +342,7 @@
         if (f.to) arr.push({ col: col, op: 'lte', value: f.to });
       }
       if (f.op === 'not_empty') arr.push({ col: col, op: 'not_empty' });
+      if (f.op === 'empty') arr.push({ col: col, op: 'empty' });
     });
     return arr;
   }
@@ -509,84 +512,232 @@
     $('del-rows-label').textContent = selCount > 0 ? 'Delete (' + selCount + ')' : 'Delete';
   }
 
+  function formatFilterChipLabel(col, f) {
+    if (f.op === 'not_empty') return col.displayName + ': Has Image';
+    if (f.op === 'empty') return col.displayName + ': Empty';
+    if (f.op === 'range') {
+      return col.displayName + ': ' + (f.from || '…') + ' – ' + (f.to || '…');
+    }
+    if (f.op === 'in' && Array.isArray(f.values)) {
+      if (f.values.length === 1) return col.displayName + ': ' + (f.values[0] === '' ? '(Blank)' : f.values[0]);
+      return col.displayName + ': ' + f.values.length + ' selected';
+    }
+    if (f.op === 'eq') return col.displayName + ': ' + (f.value === '' ? '(Blank)' : f.value);
+    return col.displayName;
+  }
+
   function renderFilterBar() {
-    var host = $('dynamic-filters');
+    var host = $('active-filter-chips');
     host.innerHTML = '';
     var hasAny = !!state.search;
+    Object.keys(state.colFilters).forEach(function (colName) {
+      var f = state.colFilters[colName];
+      if (!f) return;
+      var col = state.columns.find(function (c) { return c.name === colName; });
+      if (!col) return;
+      hasAny = true;
+      var chip = document.createElement('span');
+      chip.className = 'filter-chip';
+      chip.innerHTML = '<span>' + escHtml(formatFilterChipLabel(col, f)) + '</span>' +
+        '<button class="filter-chip-x" title="Remove filter" aria-label="Remove filter">' + CLOSE_SVG + '</button>';
+      chip.querySelector('.filter-chip-x').addEventListener('click', function () {
+        delete state.colFilters[colName];
+        state.page = 1;
+        void queryRows();
+      });
+      host.appendChild(chip);
+    });
+    $('btn-clear-filters').classList.toggle('hidden', !hasAny);
+  }
 
-    state.columns.forEach(function (c) {
-      if (c.type === 'select' && c.options && c.options.length > 0) {
-        var grp = document.createElement('label');
-        grp.className = 'flt-group';
-        grp.textContent = c.displayName + ':';
-        var sel = document.createElement('select');
-        var allOpt = document.createElement('option');
-        allOpt.value = '';
-        allOpt.textContent = 'All';
-        sel.appendChild(allOpt);
-        c.options.forEach(function (o) {
-          var opt = document.createElement('option');
-          opt.value = o.label;
-          opt.textContent = o.label;
-          sel.appendChild(opt);
-        });
-        var cur = state.colFilters[c.name];
-        sel.value = cur && cur.op === 'eq' ? cur.value : '';
-        if (sel.value) hasAny = true;
-        sel.addEventListener('change', function () {
-          if (sel.value) state.colFilters[c.name] = { op: 'eq', value: sel.value };
-          else delete state.colFilters[c.name];
+  function closeColFilterPop() {
+    var pop = $('col-filter-pop');
+    if (!pop) return;
+    pop.classList.add('hidden');
+    pop.innerHTML = '';
+  }
+
+  async function openColFilterPopup(col, anchorEl) {
+    var pop = $('col-filter-pop');
+    var rect = anchorEl.getBoundingClientRect();
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    var left = Math.max(8, Math.min(vw - 264, rect.left - 180));
+    var top = Math.max(8, Math.min(vh - 370, rect.bottom + 4));
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+    pop.classList.remove('hidden');
+
+    var cur = state.colFilters[col.name] || null;
+    pop.innerHTML =
+      '<div class="cf-hdr"><span>Filter: ' + escHtml(col.displayName) + '</span>' +
+      '<button class="ldb-icon-btn" id="cf-close" aria-label="Close">' + CLOSE_SVG + '</button></div>' +
+      '<div class="cf-body" id="cf-body"></div>';
+    pop.querySelector('#cf-close').addEventListener('click', closeColFilterPop);
+    var body = pop.querySelector('#cf-body');
+
+    if (col.type === 'image') {
+      var imgBtns = document.createElement('div');
+      imgBtns.className = 'cf-img-btns';
+      [
+        { label: 'All rows', op: '' },
+        { label: 'Has image', op: 'not_empty' },
+        { label: 'Empty (no image)', op: 'empty' }
+      ].forEach(function (item) {
+        var b = document.createElement('button');
+        var active = (item.op === '' && !cur) || (cur && cur.op === item.op);
+        b.className = 'ldb-btn' + (active ? ' active' : '');
+        b.textContent = item.label;
+        b.addEventListener('click', function () {
+          if (!item.op) delete state.colFilters[col.name];
+          else state.colFilters[col.name] = { op: item.op };
+          closeColFilterPop();
           state.page = 1;
           void queryRows();
         });
-        grp.appendChild(sel);
-        host.appendChild(grp);
-      } else if (c.type === 'date') {
-        var dGrp = document.createElement('span');
-        dGrp.className = 'flt-group';
-        dGrp.textContent = c.displayName + ':';
-        var curD = state.colFilters[c.name] || { op: 'range', from: '', to: '' };
-        var fromIn = document.createElement('input');
-        fromIn.type = 'date';
-        fromIn.value = curD.from || '';
-        fromIn.title = c.displayName + ' from';
-        var toIn = document.createElement('input');
-        toIn.type = 'date';
-        toIn.value = curD.to || '';
-        toIn.title = c.displayName + ' to';
-        if (fromIn.value || toIn.value) hasAny = true;
-        var onDateChange = function () {
-          if (fromIn.value || toIn.value) {
-            state.colFilters[c.name] = { op: 'range', from: fromIn.value, to: toIn.value };
-          } else {
-            delete state.colFilters[c.name];
-          }
-          state.page = 1;
-          void queryRows();
-        };
-        fromIn.addEventListener('change', onDateChange);
-        toIn.addEventListener('change', onDateChange);
-        dGrp.appendChild(fromIn);
-        dGrp.appendChild(document.createTextNode('–'));
-        dGrp.appendChild(toIn);
-        host.appendChild(dGrp);
-      } else if (c.type === 'image') {
-        var imgBtn = document.createElement('button');
-        var isOn = !!(state.colFilters[c.name] && state.colFilters[c.name].op === 'not_empty');
-        if (isOn) hasAny = true;
-        imgBtn.className = 'ldb-mini-btn' + (isOn ? ' active' : '');
-        imgBtn.textContent = 'Has ' + c.displayName;
-        imgBtn.addEventListener('click', function () {
-          if (isOn) delete state.colFilters[c.name];
-          else state.colFilters[c.name] = { op: 'not_empty' };
-          state.page = 1;
-          void queryRows();
-        });
-        host.appendChild(imgBtn);
+        imgBtns.appendChild(b);
+      });
+      body.appendChild(imgBtns);
+      return;
+    }
+
+    var fromIn = null;
+    var toIn = null;
+    if (col.type === 'date') {
+      var dBox = document.createElement('div');
+      dBox.className = 'cf-date-row';
+      dBox.innerHTML = '<span>From</span><input id="cf-from" class="ldb-input mono" type="date" />' +
+        '<span>To</span><input id="cf-to" class="ldb-input mono" type="date" />';
+      fromIn = dBox.querySelector('#cf-from');
+      toIn = dBox.querySelector('#cf-to');
+      if (cur && cur.op === 'range') {
+        fromIn.value = cur.from || '';
+        toIn.value = cur.to || '';
       }
+      body.appendChild(dBox);
+    }
+
+    var searchIn = document.createElement('input');
+    searchIn.className = 'ldb-input';
+    searchIn.placeholder = 'Search values...';
+    body.appendChild(searchIn);
+
+    var actRow = document.createElement('div');
+    actRow.className = 'cf-actions-row';
+    actRow.innerHTML = '<button class="cf-link-btn" id="cf-sel-all">Select All</button> · <button class="cf-link-btn" id="cf-sel-none">Clear</button>';
+    body.appendChild(actRow);
+
+    var listEl = document.createElement('div');
+    listEl.className = 'cf-list';
+    listEl.innerHTML = '<div class="cf-note" style="padding:6px;">Loading values...</div>';
+    body.appendChild(listEl);
+
+    var noteEl = document.createElement('div');
+    noteEl.className = 'cf-note hidden';
+    body.appendChild(noteEl);
+
+    var ftr = document.createElement('div');
+    ftr.className = 'cf-ftr';
+    ftr.innerHTML = '<button class="ldb-mini-btn" id="cf-reset">Clear Filter</button><button class="ldb-btn primary compact" id="cf-apply">Apply</button>';
+    pop.appendChild(ftr);
+
+    var selectedSet = new Set();
+    var hasInitialIn = cur && cur.op === 'in' && Array.isArray(cur.values);
+    if (hasInitialIn) {
+      cur.values.forEach(function (v) { selectedSet.add(v); });
+    }
+    var loadedItems = [];
+    var reqSeq = 0;
+
+    function renderItems() {
+      listEl.innerHTML = '';
+      if (loadedItems.length === 0) {
+        listEl.innerHTML = '<div class="cf-note" style="padding:6px;">No matching values</div>';
+        return;
+      }
+      loadedItems.forEach(function (it) {
+        var lbl = document.createElement('label');
+        lbl.className = 'cf-item';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox';
+        cb.checked = selectedSet.has(it.value);
+        cb.addEventListener('change', function () {
+          if (cb.checked) selectedSet.add(it.value);
+          else selectedSet.delete(it.value);
+        });
+        var valSpan = document.createElement('span');
+        valSpan.className = 'cf-val' + (it.value === '' ? ' blank' : '');
+        valSpan.textContent = it.value === '' ? '(Blank)' : (col.type === 'checkbox' ? (it.value === '1' ? 'Yes' : 'No') : it.value);
+        valSpan.title = valSpan.textContent;
+        var cntSpan = document.createElement('span');
+        cntSpan.className = 'cf-cnt mono';
+        cntSpan.textContent = String(it.count);
+        lbl.appendChild(cb);
+        lbl.appendChild(valSpan);
+        lbl.appendChild(cntSpan);
+        listEl.appendChild(lbl);
+      });
+    }
+
+    async function fetchDistinct(q) {
+      var mySeq = ++reqSeq;
+      try {
+        var url = '/api/localdb/dbs/' + encodeURIComponent(state.activeDb) +
+          '/tables/' + encodeURIComponent(state.activeTable) +
+          '/distinct/' + encodeURIComponent(col.name) +
+          (q ? '?q=' + encodeURIComponent(q) : '');
+        var res = await apiJSON(url);
+        if (mySeq !== reqSeq) return;
+        loadedItems = res.items || [];
+        if (!hasInitialIn && !q && selectedSet.size === 0 && !cur) {
+          loadedItems.forEach(function (it) { selectedSet.add(it.value); });
+        }
+        renderItems();
+        noteEl.classList.toggle('hidden', !res.hasMore);
+        if (res.hasMore) noteEl.textContent = 'Showing top 300 values. Narrow with search.';
+      } catch (e) {
+        if (mySeq !== reqSeq) return;
+        listEl.innerHTML = '<div class="cf-note" style="padding:6px;color:var(--danger);">' + escHtml(e.message) + '</div>';
+      }
+    }
+
+    actRow.querySelector('#cf-sel-all').addEventListener('click', function () {
+      loadedItems.forEach(function (it) { selectedSet.add(it.value); });
+      renderItems();
+    });
+    actRow.querySelector('#cf-sel-none').addEventListener('click', function () {
+      selectedSet.clear();
+      renderItems();
+    });
+    var dt = null;
+    searchIn.addEventListener('input', function () {
+      clearTimeout(dt);
+      dt = setTimeout(function () { void fetchDistinct(searchIn.value.trim()); }, 180);
+    });
+    ftr.querySelector('#cf-reset').addEventListener('click', function () {
+      delete state.colFilters[col.name];
+      closeColFilterPop();
+      state.page = 1;
+      void queryRows();
+    });
+    ftr.querySelector('#cf-apply').addEventListener('click', function () {
+      if (col.type === 'date' && (fromIn.value || toIn.value)) {
+        state.colFilters[col.name] = { op: 'range', from: fromIn.value, to: toIn.value };
+      } else {
+        var vals = Array.from(selectedSet);
+        if (vals.length === 0 || (searchIn.value.trim() === '' && vals.length === loadedItems.length)) {
+          delete state.colFilters[col.name];
+        } else {
+          state.colFilters[col.name] = { op: 'in', values: vals };
+        }
+      }
+      closeColFilterPop();
+      state.page = 1;
+      void queryRows();
     });
 
-    $('btn-clear-filters').classList.toggle('hidden', !hasAny);
+    await fetchDistinct('');
+    searchIn.focus();
   }
 
   function renderGridHead() {
@@ -625,15 +776,21 @@
       if (state.sortCol === col.name) {
         sortMark = state.sortDir === 'asc' ? '▲' : '▼';
       }
+      var hasColFilter = !!state.colFilters[col.name];
       th.innerHTML =
         '<div class="th-inner">' +
         '<span class="th-title" title="' + escHtml(col.displayName + ' (' + col.name + ')') + '">' + escHtml(col.displayName) + '</span>' +
         '<span class="th-type">' + escHtml(col.type === 'checkbox' ? 'chk' : col.type) + '</span>' +
         (sortMark ? '<span class="th-sort">' + sortMark + '</span>' : '') +
+        '<button class="th-filter-btn' + (hasColFilter ? ' active' : '') + '" title="Filter column" aria-label="Filter column">' + FILTER_SVG + '</button>' +
         '</div>' +
         '<div class="col-resizer" title="Drag to resize column"></div>';
+      th.querySelector('.th-filter-btn').addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        void openColFilterPopup(col, ev.currentTarget);
+      });
       th.addEventListener('click', function (ev) {
-        if (ev.target.classList.contains('col-resizer')) return;
+        if (ev.target.classList.contains('col-resizer') || ev.target.closest('.th-filter-btn')) return;
         if (state.sortCol === col.name) {
           state.sortDir = state.sortDir === 'asc' ? 'desc' : 'asc';
         } else {
@@ -722,6 +879,8 @@
       // Data columns
       state.columns.forEach(function (col) {
         var td = document.createElement('td');
+        td.setAttribute('data-row-id', String(row._id));
+        td.setAttribute('data-col-name', col.name);
         var isActive = state.activeCell && state.activeCell.rowId === row._id && state.activeCell.colName === col.name;
         if (isActive) td.classList.add('cell-active');
         var val = row[col.name];
@@ -1224,9 +1383,11 @@
         displayName: c.displayName,
         type: c.type,
         width: c.width,
+        isNew: false,
         options: (c.options || []).map(function (o) { return { label: o.label, color: o.color }; })
       };
     });
+    var deletedNames = [];
     var container = document.createElement('div');
     container.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
 
@@ -1242,6 +1403,7 @@
         top.className = 'col-mgr-top';
         top.innerHTML =
           '<input class="ldb-input" value="' + escHtml(col.displayName) + '" />' +
+          (col.isNew ? '<span class="col-badge-new">NEW</span>' : '') +
           '<select class="ldb-select">' +
           ['text', 'number', 'date', 'select', 'image', 'checkbox'].map(function (t) {
             return '<option value="' + t + '"' + (col.type === t ? ' selected' : '') + '>' + t + '</option>';
@@ -1258,21 +1420,10 @@
         btns[0].addEventListener('click', function () { var t = draft[idx - 1]; draft[idx - 1] = col; draft[idx] = t; renderList(); });
         btns[1].addEventListener('click', function () { var t = draft[idx + 1]; draft[idx + 1] = col; draft[idx] = t; renderList(); });
         btns[2].addEventListener('click', function () {
-          confirmModal('Delete Column', 'Delete column "' + col.displayName + '" and all its data/images?', 'Delete', true, async function () {
-            try {
-              await apiJSON(
-                '/api/localdb/dbs/' + encodeURIComponent(state.activeDb) +
-                '/tables/' + encodeURIComponent(state.activeTable) +
-                '/columns/' + encodeURIComponent(col.name),
-                { method: 'DELETE' }
-              );
-              toast('Deleted column ' + col.displayName, 'success');
-              await loadTables(state.activeTable);
-              openColumnManagerModal();
-            } catch (e) {
-              toast('Delete column failed: ' + e.message, 'error');
-            }
-          });
+          if (draft.length <= 1) return;
+          if (!col.isNew && col.name) deletedNames.push(col.name);
+          draft.splice(idx, 1);
+          renderList();
         });
         card.appendChild(top);
 
@@ -1312,7 +1463,7 @@
     renderList();
     container.appendChild(listEl);
 
-    // Add new column bar
+    // Add new column bar (stages into draft — persisted on Save Changes)
     var addBar = document.createElement('div');
     addBar.className = 'form-inline';
     addBar.style.cssText = 'border-top:1px solid var(--border);padding-top:10px;';
@@ -1323,23 +1474,21 @@
       '<option value="date">date</option><option value="select">select</option>' +
       '<option value="image">image</option><option value="checkbox">checkbox</option>' +
       '</select>' +
-      '<button id="nc-add" class="ldb-btn primary">+ Add Column</button>';
-    addBar.querySelector('#nc-add').addEventListener('click', async function () {
-      var nm = addBar.querySelector('#nc-name').value.trim();
+      '<button id="nc-add" class="ldb-btn">+ Add to List</button>';
+    var stageNewCol = function () {
+      var inp = addBar.querySelector('#nc-name');
+      var nm = inp.value.trim();
       var tp = addBar.querySelector('#nc-type').value;
       if (!nm) return toast('Enter a column name', 'error');
-      try {
-        await apiJSON(
-          '/api/localdb/dbs/' + encodeURIComponent(state.activeDb) +
-          '/tables/' + encodeURIComponent(state.activeTable) + '/columns',
-          { method: 'POST', body: { displayName: nm, type: tp } }
-        );
-        toast('Added column ' + nm, 'success');
-        await loadTables(state.activeTable);
-        openColumnManagerModal();
-      } catch (e) {
-        toast('Add column failed: ' + e.message, 'error');
-      }
+      draft.push({ name: '', displayName: nm, type: tp, width: 160, options: [], isNew: true });
+      inp.value = '';
+      renderList();
+      listEl.scrollTop = listEl.scrollHeight;
+      inp.focus();
+    };
+    addBar.querySelector('#nc-add').addEventListener('click', stageNewCol);
+    addBar.querySelector('#nc-name').addEventListener('keydown', function (ev) {
+      if (ev.key === 'Enter') { ev.preventDefault(); stageNewCol(); }
     });
     container.appendChild(addBar);
 
@@ -1348,14 +1497,46 @@
       {
         label: 'Save Changes',
         className: 'primary',
-        onClick: async function () {
-          state.columns = draft.map(function (c, i) {
-            return Object.assign({}, c, { sortOrder: i });
-          });
-          await persistColumnMeta();
-          closeModal();
-          await loadTables(state.activeTable);
-          toast('Columns updated', 'success');
+        onClick: async function (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Saving...';
+          var base = '/api/localdb/dbs/' + encodeURIComponent(state.activeDb) +
+            '/tables/' + encodeURIComponent(state.activeTable);
+          try {
+            // 1. Add new columns first so deleting old ones never violates "last column" guard.
+            for (var i = 0; i < draft.length; i++) {
+              if (draft[i].isNew) {
+                var added = await apiJSON(base + '/columns', {
+                  method: 'POST',
+                  body: {
+                    displayName: draft[i].displayName.trim() || 'Column',
+                    type: draft[i].type,
+                    width: draft[i].width || 160,
+                    options: draft[i].options || []
+                  }
+                });
+                draft[i].name = added.name;
+                draft[i].isNew = false;
+              }
+            }
+            // 2. Delete removed columns.
+            for (var d = 0; d < deletedNames.length; d++) {
+              await apiJSON(base + '/columns/' + encodeURIComponent(deletedNames[d]), { method: 'DELETE' });
+              delete state.colFilters[deletedNames[d]];
+            }
+            // 3. Persist final order, labels, types, options, widths.
+            state.columns = draft.map(function (c, idx) {
+              return { name: c.name, displayName: c.displayName.trim() || c.name, type: c.type, options: c.options || [], width: c.width || 160, sortOrder: idx };
+            });
+            await persistColumnMeta();
+            closeModal();
+            await loadTables(state.activeTable);
+            toast('Columns saved', 'success');
+          } catch (e) {
+            btn.disabled = false;
+            btn.textContent = 'Save Changes';
+            toast('Save columns failed: ' + e.message, 'error', 4500);
+          }
         }
       }
     ], true);
@@ -2286,18 +2467,157 @@
     }
   });
 
-  // Global keyboard shortcuts
+  async function copyActiveSelection() {
+    if (state.selectedRowIds.size > 0) {
+      var selRows = state.rows.filter(function (r) { return state.selectedRowIds.has(r._id); });
+      var hdr = state.columns.map(function (c) { return c.displayName; }).join('\t');
+      var lines = selRows.map(function (r) {
+        return state.columns.map(function (c) {
+          var v = r[c.name];
+          if (c.type === 'image') {
+            var n = parseIDs(v).length;
+            return n > 0 ? '[' + n + ' image(s)]' : '';
+          }
+          return v == null ? '' : String(v).replace(/[\t\r\n]+/g, ' ');
+        }).join('\t');
+      });
+      try {
+        await navigator.clipboard.writeText([hdr].concat(lines).join('\n'));
+        toast('Copied ' + selRows.length + ' row(s)', 'success', 1500);
+      } catch (e) {
+        toast('Copy failed: ' + e.message, 'error');
+      }
+      return;
+    }
+    if (!state.activeCell) return;
+    var row = state.rows.find(function (r) { return r._id === state.activeCell.rowId; });
+    var col = state.columns.find(function (c) { return c.name === state.activeCell.colName; });
+    if (!row || !col) return;
+    if (col.type === 'image') {
+      var ids = parseIDs(row[col.name]);
+      if (ids.length === 0) return;
+      try {
+        var resp = await fetch(attUrl(ids[0], false, false));
+        var blob = await resp.blob();
+        var pngBlob = blob;
+        if (blob.type !== 'image/png') {
+          var img = await loadImageFromFile(new File([blob], 'copy.jpg', { type: blob.type }));
+          var c = document.createElement('canvas');
+          c.width = img.naturalWidth;
+          c.height = img.naturalHeight;
+          c.getContext('2d').drawImage(img, 0, 0);
+          pngBlob = await canvasToBlob(c, 'image/png', 1);
+        }
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+        toast('Copied image', 'success', 1500);
+      } catch (e) {
+        toast('Copy image failed: ' + e.message, 'error');
+      }
+      return;
+    }
+    var txt = row[col.name] == null ? '' : String(row[col.name]);
+    try {
+      await navigator.clipboard.writeText(txt);
+      toast('Copied', 'success', 1100);
+    } catch (e) {
+      toast('Copy failed: ' + e.message, 'error');
+    }
+  }
+
+  function focusGridCell(rowId, colName) {
+    state.activeCell = { rowId: rowId, colName: colName };
+    var tbody = $('grid-body');
+    var prev = tbody.querySelector('.cell-active');
+    if (prev) prev.classList.remove('cell-active');
+    var td = tbody.querySelector('td[data-row-id="' + rowId + '"][data-col-name="' + CSS.escape(colName) + '"]');
+    if (td) {
+      td.classList.add('cell-active');
+      td.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+    }
+    return td;
+  }
+
+  document.addEventListener('mousedown', function (ev) {
+    var pop = $('col-filter-pop');
+    if (pop && !pop.classList.contains('hidden')) {
+      if (!pop.contains(ev.target) && !ev.target.closest('.th-filter-btn')) {
+        closeColFilterPop();
+      }
+    }
+  });
+
+  // Global keyboard shortcuts & Excel-like grid navigation
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape') {
       if (state.lightbox.open) { closeLightbox(); return; }
+      if (!$('col-filter-pop').classList.contains('hidden')) { closeColFilterPop(); return; }
       if (!$('modal-backdrop').classList.contains('hidden')) { closeModal(); return; }
       if (state.drawerRowId != null) {
         state.drawerRowId = null;
         $('detail-drawer').classList.add('hidden');
       }
-    } else if (state.lightbox.open) {
+      return;
+    }
+    if (state.lightbox.open) {
       if (ev.key === 'ArrowLeft') $('lb-prev').click();
       if (ev.key === 'ArrowRight') $('lb-next').click();
+      return;
+    }
+    if (!$('modal-backdrop').classList.contains('hidden') || !$('col-filter-pop').classList.contains('hidden')) return;
+    if (state.sqlMode === 'docked' || !state.activeDb || !state.activeTable) return;
+    var tag = document.activeElement ? document.activeElement.tagName : '';
+    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'c') {
+      var selText = window.getSelection ? String(window.getSelection()) : '';
+      if (!selText && (state.activeCell || state.selectedRowIds.size > 0)) {
+        ev.preventDefault();
+        void copyActiveSelection();
+      }
+      return;
+    }
+    if (!state.activeCell || state.rows.length === 0 || state.columns.length === 0) return;
+
+    var rIdx = state.rows.findIndex(function (r) { return r._id === state.activeCell.rowId; });
+    var cIdx = state.columns.findIndex(function (c) { return c.name === state.activeCell.colName; });
+    if (rIdx < 0 || cIdx < 0) return;
+
+    if (ev.key === 'ArrowUp' && rIdx > 0) {
+      ev.preventDefault();
+      focusGridCell(state.rows[rIdx - 1]._id, state.columns[cIdx].name);
+    } else if (ev.key === 'ArrowDown' && rIdx < state.rows.length - 1) {
+      ev.preventDefault();
+      focusGridCell(state.rows[rIdx + 1]._id, state.columns[cIdx].name);
+    } else if (ev.key === 'ArrowLeft' && cIdx > 0) {
+      ev.preventDefault();
+      focusGridCell(state.rows[rIdx]._id, state.columns[cIdx - 1].name);
+    } else if (ev.key === 'ArrowRight' && cIdx < state.columns.length - 1) {
+      ev.preventDefault();
+      focusGridCell(state.rows[rIdx]._id, state.columns[cIdx + 1].name);
+    } else if (ev.key === 'Tab') {
+      ev.preventDefault();
+      var nextC = cIdx + (ev.shiftKey ? -1 : 1);
+      var nextR = rIdx;
+      if (nextC < 0) { nextC = state.columns.length - 1; nextR = Math.max(0, rIdx - 1); }
+      if (nextC >= state.columns.length) { nextC = 0; nextR = Math.min(state.rows.length - 1, rIdx + 1); }
+      focusGridCell(state.rows[nextR]._id, state.columns[nextC].name);
+    } else if (ev.key === 'Enter' || ev.key === 'F2') {
+      ev.preventDefault();
+      var curRow = state.rows[rIdx];
+      var curCol = state.columns[cIdx];
+      if (curCol.type === 'image') triggerImagePicker(curRow._id, curCol.name);
+      else if (curCol.type === 'checkbox') void saveCell(curRow._id, curCol.name, String(curRow[curCol.name]) === '1' ? 0 : 1);
+      else {
+        var td = focusGridCell(curRow._id, curCol.name);
+        if (td) startCellEdit(td, curRow, curCol);
+      }
+    } else if (ev.key === 'Delete' || ev.key === 'Backspace') {
+      var delCol = state.columns[cIdx];
+      if (delCol.type !== 'image') {
+        ev.preventDefault();
+        var clearVal = delCol.type === 'number' ? null : (delCol.type === 'checkbox' ? 0 : '');
+        void saveCell(state.rows[rIdx]._id, delCol.name, clearVal);
+      }
     }
   });
 

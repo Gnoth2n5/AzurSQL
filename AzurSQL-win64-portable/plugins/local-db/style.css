@@ -307,22 +307,32 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   min-width: 0;
   height: 100%;
 }
-.dyn-filters { display: flex; align-items: center; gap: 6px; flex-wrap: wrap; }
-.flt-group {
+.active-filter-chips { display: flex; align-items: center; gap: 5px; flex-wrap: wrap; }
+.filter-chip {
   display: inline-flex;
   align-items: center;
   gap: 4px;
-  font-size: 11px;
-  color: var(--muted);
-}
-.flt-group select, .flt-group input[type="date"] {
-  height: 23px;
-  padding: 0 4px;
-  border: 1px solid var(--border);
+  height: 22px;
+  padding: 0 4px 0 7px;
   border-radius: 3px;
-  background: var(--bg-surface);
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  color: var(--text);
   font-size: 11px;
+  white-space: nowrap;
 }
+.filter-chip-x {
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  padding: 1px 2px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 2px;
+}
+.filter-chip-x:hover { color: var(--danger); background: var(--danger-bg); }
 
 /* Grid Area */
 .ldb-grid-area {
@@ -373,6 +383,103 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   text-transform: uppercase;
 }
 .th-sort { font-size: 10px; color: var(--accent); }
+.th-filter-btn {
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: 1px solid transparent;
+  border-radius: 2px;
+  background: transparent;
+  color: var(--muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.th-filter-btn:hover { background: var(--bg-surface); border-color: var(--border); color: var(--text); }
+.th-filter-btn.active { background: var(--accent-soft); border-color: var(--accent); color: var(--accent); }
+
+/* Column AutoFilter Popup */
+.col-filter-pop {
+  position: fixed;
+  z-index: 260;
+  width: 256px;
+  max-height: 360px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.3);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.cf-hdr {
+  padding: 6px 8px;
+  background: var(--bg-chrome);
+  border-bottom: 1px solid var(--border);
+  font-weight: 600;
+  font-size: 11.5px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+.cf-body { padding: 8px; display: flex; flex-direction: column; gap: 6px; min-height: 0; flex: 1; overflow: hidden; }
+.cf-date-row { display: grid; grid-template-columns: 36px 1fr; gap: 5px; align-items: center; font-size: 11px; color: var(--muted); }
+.cf-actions-row { display: flex; gap: 6px; align-items: center; font-size: 11px; }
+.cf-link-btn {
+  border: none;
+  background: none;
+  color: var(--accent);
+  cursor: pointer;
+  padding: 0;
+  font-size: 11px;
+}
+.cf-link-btn:hover { text-decoration: underline; }
+.cf-list {
+  flex: 1;
+  min-height: 72px;
+  max-height: 190px;
+  overflow-y: auto;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  padding: 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+.cf-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 3px 5px;
+  border-radius: 2px;
+  cursor: pointer;
+  font-size: 11.5px;
+}
+.cf-item:hover { background: var(--bg-subtle); }
+.cf-val { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cf-val.blank { color: var(--muted); font-style: italic; }
+.cf-cnt { font-size: 10px; color: var(--muted); flex-shrink: 0; }
+.cf-note { font-size: 10.5px; color: var(--muted); }
+.cf-ftr {
+  padding: 6px 8px;
+  background: var(--bg-chrome);
+  border-top: 1px solid var(--border);
+  display: flex;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.cf-img-btns { display: flex; flex-direction: column; gap: 5px; }
+.col-badge-new {
+  font-size: 9.5px;
+  font-weight: 600;
+  padding: 1px 4px;
+  border-radius: 2px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  border: 1px solid var(--accent);
+}
 .col-resizer {
   position: absolute;
   top: 0;

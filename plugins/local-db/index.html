@@ -83,7 +83,7 @@
           <svg viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.6"><circle cx="7" cy="7" r="4.5"/><path d="M10.5 10.5L13.5 13.5"/></svg>
           <input id="search-input" type="text" placeholder="Search all columns..." />
         </div>
-        <div id="dynamic-filters" class="dyn-filters"></div>
+        <div id="active-filter-chips" class="active-filter-chips"></div>
         <button id="btn-clear-filters" class="ldb-mini-btn hidden">Clear Filters</button>
       </div>
 
@@ -178,6 +178,9 @@
     <!-- Hidden File Inputs -->
     <input id="image-file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple class="hidden" />
     <input id="import-file-input" type="file" accept=".xlsx,.csv" class="hidden" />
+
+    <!-- Column AutoFilter Popup -->
+    <div id="col-filter-pop" class="col-filter-pop hidden" role="dialog" aria-label="Column filter"></div>
 
     <!-- Modal Overlay Host -->
     <div id="modal-backdrop" class="ldb-modal-backdrop hidden">

@@ -588,12 +588,21 @@ func buildQueryClause(cols []LocalDBColumn, req localDBQueryReq) (whereSQL strin
 				vals = []string{f.Value}
 			}
 			if len(vals) > 0 {
+				hasBlank := slices.Contains(vals, "")
 				ph := make([]string, len(vals))
-				for i, v := range vals {
-					ph[i] = "?"
-					args = append(args, coerceFilterValue(c.Type, v))
+				if hasBlank || c.Type != "number" {
+					for i, v := range vals {
+						ph[i] = "?"
+						args = append(args, v)
+					}
+					conds = append(conds, fmt.Sprintf("COALESCE(CAST(%s AS TEXT), '') IN (%s)", qc, strings.Join(ph, ",")))
+				} else {
+					for i, v := range vals {
+						ph[i] = "?"
+						args = append(args, coerceFilterValue(c.Type, v))
+					}
+					conds = append(conds, fmt.Sprintf("%s IN (%s)", qc, strings.Join(ph, ",")))
 				}
-				conds = append(conds, fmt.Sprintf("%s IN (%s)", qc, strings.Join(ph, ",")))
 			}
 		case "contains":
 			if v := strings.TrimSpace(f.Value); v != "" {
@@ -1229,6 +1238,12 @@ func (s *localDBService) handleTablesRoute(w http.ResponseWriter, r *http.Reques
 			return
 		}
 		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
+	case "distinct":
+		if len(rest) == 3 && r.Method == http.MethodGet {
+			s.handleDistinctValues(w, r, db, tableName, rest[2])
+			return
+		}
+		writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 	case "rows":
 		s.handleRowsRoute(w, r, db, dbName, tableName, rest[2:])
 	case "export":
@@ -1410,6 +1425,68 @@ func (s *localDBService) handleQueryRows(w http.ResponseWriter, r *http.Request,
 		"columns":   cols,
 		"rows":      data,
 		"elapsedMs": time.Since(start).Milliseconds(),
+	})
+}
+
+func (s *localDBService) handleDistinctValues(w http.ResponseWriter, r *http.Request, db *sql.DB, tableName, colName string) {
+	if !isSafeSQLIdent(colName) {
+		writeJSONError(w, http.StatusBadRequest, "invalid column name")
+		return
+	}
+	cols, err := loadTableColumns(db, tableName)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	found := false
+	for _, c := range cols {
+		if c.Name == colName {
+			found = true
+			break
+		}
+	}
+	if !found {
+		writeJSONError(w, http.StatusNotFound, "column not found")
+		return
+	}
+	qc := quoteIdent(colName)
+	qt := quoteIdent(tableName)
+	search := strings.TrimSpace(r.URL.Query().Get("q"))
+	whereSQL := ""
+	var args []any
+	if search != "" {
+		whereSQL = fmt.Sprintf(" WHERE LOWER(COALESCE(CAST(%s AS TEXT), '')) LIKE ?", qc)
+		args = append(args, "%"+strings.ToLower(search)+"%")
+	}
+	qSQL := fmt.Sprintf("SELECT COALESCE(CAST(%s AS TEXT), '') AS val, COUNT(*) AS cnt FROM %s%s GROUP BY val ORDER BY cnt DESC, val ASC LIMIT 301", qc, qt, whereSQL)
+	rows, err := db.Query(qSQL, args...)
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	defer rows.Close()
+	type distinctItem struct {
+		Value string `json:"value"`
+		Count int64  `json:"count"`
+	}
+	items := make([]distinctItem, 0)
+	hasMore := false
+	for rows.Next() {
+		var it distinctItem
+		if err := rows.Scan(&it.Value, &it.Count); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		if len(items) >= 300 {
+			hasMore = true
+			break
+		}
+		items = append(items, it)
+	}
+	writeJSON(w, map[string]any{
+		"column":  colName,
+		"items":   items,
+		"hasMore": hasMore,
 	})
 }
 

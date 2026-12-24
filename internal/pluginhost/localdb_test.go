@@ -232,6 +232,23 @@ func TestLocalDB_FullWorkflowAndExcelRoundTrip(t *testing.T) {
 		t.Fatalf("unexpected query result: %+v", qResp)
 	}
 
+	// 5b. Distinct endpoint check
+	rr = doLDBReq(t, m, http.MethodGet, "/api/localdb/dbs/issues_2026/tables/issues/distinct/status", nil)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("distinct failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var distResp struct {
+		Items []struct {
+			Value string `json:"value"`
+			Count int64  `json:"count"`
+		} `json:"items"`
+		HasMore bool `json:"hasMore"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &distResp)
+	if distResp.HasMore || len(distResp.Items) < 2 {
+		t.Fatalf("unexpected distinct response: %+v", distResp)
+	}
+
 	// 6. Export filtered XLSX with embedded image
 	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/export", map[string]any{
 		"format":      "xlsx",
@@ -262,10 +279,22 @@ func TestLocalDB_FullWorkflowAndExcelRoundTrip(t *testing.T) {
 	if err != nil {
 		t.Fatalf("open exported xlsx: %v", err)
 	}
-	picCells, err := xl.GetPictureCells(xl.GetSheetName(0))
-	_ = xl.Close()
+	shName := xl.GetSheetName(0)
+	picCells, err := xl.GetPictureCells(shName)
 	if err != nil || len(picCells) != 1 {
+		_ = xl.Close()
 		t.Fatalf("expected 1 embedded picture in exported xlsx, got %v (err=%v)", picCells, err)
+	}
+	_, picRow, _ := excelize.CellNameToCoordinates(picCells[0])
+	rowH, _ := xl.GetRowHeight(shName, picRow)
+	titleStyleID, _ := xl.GetCellStyle(shName, "D2")
+	titleStyle, _ := xl.GetStyle(titleStyleID)
+	_ = xl.Close()
+	if rowH != 96 {
+		t.Fatalf("expected image row %d height 96, got %v", picRow, rowH)
+	}
+	if titleStyle != nil && titleStyle.Alignment != nil && titleStyle.Alignment.WrapText {
+		t.Fatalf("expected short column D2 to have WrapText=false")
 	}
 
 	// 7. Round-trip import preview & execute from exported XLSX
