@@ -900,3 +900,136 @@ func exportLocalDBXLSX(db *sql.DB, outPath, displayName string, cols []LocalDBCo
 	}
 	return imagesExported, nil
 }
+
+func (s *localDBService) handleExportSQLResult(w http.ResponseWriter, r *http.Request, dbName string) {
+	start := time.Now()
+	db, err := s.openExistingDB(dbName)
+	if err != nil {
+		writeJSONError(w, http.StatusNotFound, err.Error())
+		return
+	}
+	var req struct {
+		SQL       string            `json:"sql"`
+		Format    string            `json:"format"`
+		Dir       string            `json:"dir"`
+		FileName  string            `json:"fileName"`
+		HeaderMap map[string]string `json:"headerMap"`
+		OpenAfter bool              `json:"openAfter"`
+	}
+	if err := json.NewDecoder(io.LimitReader(r.Body, 512*1024)).Decode(&req); err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	stmt := strings.TrimSpace(req.SQL)
+	if stmt == "" {
+		writeJSONError(w, http.StatusBadRequest, "SQL statement is empty")
+		return
+	}
+	firstWord := strings.ToUpper(strings.Fields(stmt)[0])
+	if firstWord != "SELECT" && firstWord != "WITH" && firstWord != "PRAGMA" && firstWord != "EXPLAIN" {
+		writeJSONError(w, http.StatusBadRequest, "Only query statements (SELECT / WITH / PRAGMA / EXPLAIN) can be exported")
+		return
+	}
+	format := strings.ToLower(strings.TrimSpace(req.Format))
+	if format != "csv" {
+		format = "xlsx"
+	}
+	dir := strings.TrimSpace(req.Dir)
+	if dir == "" {
+		dir = s.exportDir
+	}
+	if err := os.MkdirAll(dir, 0o755); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, fmt.Sprintf("cannot create export directory: %v", err))
+		return
+	}
+	fileName := strings.TrimSpace(req.FileName)
+	if fileName == "" {
+		fileName = "query_" + time.Now().Format("20060102_150405")
+	}
+	outPath := filepath.Join(dir, sanitizeExportFileName(fileName, format))
+
+	rows, err := db.Query(stmt)
+	if err != nil {
+		writeJSONError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	defer rows.Close()
+	colNames, err := rows.Columns()
+	if err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+	data := make([]map[string]any, 0)
+	for rows.Next() {
+		vals := make([]any, len(colNames))
+		ptrs := make([]any, len(colNames))
+		for i := range vals {
+			ptrs[i] = &vals[i]
+		}
+		if err := rows.Scan(ptrs...); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		rec := make(map[string]any, len(colNames))
+		for i, name := range colNames {
+			switch v := vals[i].(type) {
+			case []byte:
+				if strings.Contains(strings.ToLower(name), "blob") {
+					rec[name] = fmt.Sprintf("<BLOB %d bytes>", len(v))
+				} else {
+					rec[name] = string(v)
+				}
+			default:
+				rec[name] = v
+			}
+		}
+		data = append(data, rec)
+	}
+	if err := rows.Err(); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
+
+	cols := make([]LocalDBColumn, len(colNames))
+	for i, name := range colNames {
+		disp := name
+		if mapped := strings.TrimSpace(req.HeaderMap[name]); mapped != "" {
+			disp = mapped
+		}
+		cols[i] = LocalDBColumn{
+			Name:        name,
+			DisplayName: disp,
+			Type:        "text",
+			Width:       160,
+			SortOrder:   i,
+		}
+	}
+
+	if format == "csv" {
+		if err := exportLocalDBCSV(outPath, cols, data); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	} else {
+		if _, err := exportLocalDBXLSX(db, outPath, "Query Result", cols, data, false); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+	}
+
+	var sizeBytes int64
+	if fi, serr := os.Stat(outPath); serr == nil {
+		sizeBytes = fi.Size()
+	}
+	if req.OpenAfter {
+		_ = openLocalPath(outPath)
+	}
+	applog.Info("LOCALDB", "Exported SQL %s rows=%d size=%d elapsedMs=%d",
+		outPath, len(data), sizeBytes, time.Since(start).Milliseconds())
+	writeJSON(w, map[string]any{
+		"filePath":     outPath,
+		"rowsExported": len(data),
+		"sizeBytes":    sizeBytes,
+		"elapsedMs":    time.Since(start).Milliseconds(),
+	})
+}

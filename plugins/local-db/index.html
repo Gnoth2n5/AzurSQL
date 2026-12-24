@@ -138,18 +138,39 @@
         </div>
       </footer>
 
-      <!-- Collapsible SQL Console Drawer -->
-      <section id="sql-drawer" class="ldb-sql-drawer hidden">
-        <div class="sql-hdr">
-          <span class="sql-title">SQLite Console</span>
-          <button id="btn-run-sql" class="ldb-btn primary compact">Run (Ctrl+Enter)</button>
+      <!-- SQL Workspace (Docked full-pane or Floating pop-out) -->
+      <section id="sql-workspace" class="ldb-sql-ws hidden">
+        <div id="sql-hdr" class="sql-hdr">
+          <span class="sql-title">SQL Workspace</span>
+          <button id="btn-run-sql" class="ldb-btn primary compact" title="Run selection or statement at cursor (F8 / Ctrl+Enter)">
+            <svg viewBox="0 0 16 16" width="11" height="11" fill="currentColor"><path d="M4 2.5v11l9-5.5z"/></svg>
+            <span>Run (F8)</span>
+          </button>
+          <select id="sql-tpl-select" class="ldb-select compact sql-mini-sel" title="Insert SQL template">
+            <option value="">Templates...</option>
+            <option value="select_100">SELECT * (LIMIT 100)</option>
+            <option value="count">COUNT(*)</option>
+            <option value="group_by">GROUP BY first column</option>
+            <option value="tables">List tables</option>
+          </select>
+          <select id="sql-history-select" class="ldb-select compact sql-mini-sel" title="Recent SQL queries">
+            <option value="">History...</option>
+          </select>
+          <button id="btn-sql-copy" class="ldb-btn compact" disabled title="Copy result as TSV (paste into Excel)">Copy TSV</button>
+          <button id="btn-sql-export" class="ldb-btn compact" disabled title="Export SQL result to Excel (.xlsx) or CSV">Export</button>
           <span id="sql-status" class="sql-status mono"></span>
           <div class="tb-spacer"></div>
-          <button id="btn-close-sql" class="ldb-icon-btn" title="Close SQL Console" aria-label="Close SQL Console">
+          <button id="btn-sql-float" class="ldb-btn compact" title="Pop out into floating window">
+            <svg id="sql-float-icon" viewBox="0 0 16 16" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/></svg>
+            <span id="sql-float-label">Float</span>
+          </button>
+          <button id="btn-close-sql" class="ldb-icon-btn" title="Close SQL Workspace" aria-label="Close SQL Workspace">
             <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M4 4l8 8M12 4l-8 8"/></svg>
           </button>
         </div>
-        <textarea id="sql-input" class="sql-editor mono" spellcheck="false" placeholder="SELECT * FROM &lt;table_name&gt; LIMIT 100;"></textarea>
+        <div id="sql-schema-bar" class="sql-schema-bar"></div>
+        <textarea id="sql-input" class="sql-editor mono" spellcheck="false" placeholder="Write SQLite query... Press F8 or Ctrl+Enter to run selection or statement at cursor."></textarea>
+        <div id="sql-splitter" class="sql-splitter" title="Drag to resize editor / result"></div>
         <div id="sql-result" class="sql-result"></div>
       </section>
     </div>

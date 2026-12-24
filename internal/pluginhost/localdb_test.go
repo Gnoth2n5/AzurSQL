@@ -329,6 +329,53 @@ func TestLocalDB_FullWorkflowAndExcelRoundTrip(t *testing.T) {
 		t.Fatalf("expected BLOB placeholder, got %v", sqlResp.Rows[0]["data_blob"])
 	}
 
+	// SQL result export (XLSX with headerMap, CSV, and reject DML)
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/sql/export", map[string]any{
+		"sql":       "SELECT issue_no, title FROM issues ORDER BY _id",
+		"format":    "xlsx",
+		"dir":       exportDir,
+		"fileName":  "sql_out",
+		"headerMap": map[string]string{"issue_no": "Issue Code"},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("sql export xlsx failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var sqlExpResp struct {
+		FilePath     string `json:"filePath"`
+		RowsExported int    `json:"rowsExported"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &sqlExpResp)
+	if sqlExpResp.RowsExported != 2 {
+		t.Fatalf("expected 2 exported sql rows, got %d", sqlExpResp.RowsExported)
+	}
+	xlSQL, err := excelize.OpenFile(sqlExpResp.FilePath)
+	if err != nil {
+		t.Fatalf("open sql export xlsx: %v", err)
+	}
+	hdrA1, _ := xlSQL.GetCellValue(xlSQL.GetSheetName(0), "A1")
+	_ = xlSQL.Close()
+	if hdrA1 != "Issue Code" {
+		t.Fatalf("expected mapped header 'Issue Code', got %q", hdrA1)
+	}
+
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/sql/export", map[string]any{
+		"sql":      "SELECT issue_no, title FROM issues",
+		"format":   "csv",
+		"dir":      exportDir,
+		"fileName": "sql_out_csv",
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("sql export csv failed: %d %s", rr.Code, rr.Body.String())
+	}
+
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/sql/export", map[string]any{
+		"sql":    "DELETE FROM issues",
+		"format": "xlsx",
+	})
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 rejecting DML sql export, got %d", rr.Code)
+	}
+
 	// 9. Compact, rename, and delete DB
 	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/compact", nil)
 	if rr.Code != http.StatusOK {

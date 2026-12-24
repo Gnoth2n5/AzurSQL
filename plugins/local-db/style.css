@@ -609,46 +609,126 @@ html[data-ide-theme="night"] .tag-pill {
 }
 .dr-thumb-del:hover { background: var(--danger); }
 
-/* SQL Console Drawer */
-.ldb-sql-drawer {
-  height: 220px;
-  min-height: 160px;
-  border-top: 2px solid var(--accent);
+/* SQL Workspace (Docked / Floating) */
+.ldb-sql-ws {
+  flex: 1;
+  min-height: 0;
   background: var(--bg-surface);
   display: flex;
   flex-direction: column;
+  overflow: hidden;
+}
+.ldb-sql-ws.floating {
+  position: fixed;
+  z-index: 250;
+  width: 780px;
+  height: 480px;
+  min-width: 440px;
+  min-height: 280px;
+  max-width: calc(100vw - 16px);
+  max-height: calc(100vh - 16px);
+  border: 1px solid var(--border-strong);
+  border-radius: 6px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.36);
+  resize: both;
 }
 .sql-hdr {
-  height: 30px;
+  height: 34px;
+  min-height: 34px;
   padding: 0 8px;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border);
   display: flex;
   align-items: center;
-  gap: 8px;
+  gap: 6px;
+  overflow-x: auto;
 }
-.sql-title { font-weight: 600; }
-.sql-status { font-size: 11px; color: var(--muted); }
-.sql-editor {
-  height: 68px;
-  padding: 6px 8px;
-  border: none;
+.ldb-sql-ws.floating .sql-hdr {
+  cursor: move;
+  user-select: none;
+  border-radius: 5px 5px 0 0;
+}
+.sql-title { font-weight: 600; white-space: nowrap; }
+.sql-mini-sel { max-width: 128px; }
+.sql-status { font-size: 11px; color: var(--muted); white-space: nowrap; }
+.sql-schema-bar {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 8px;
+  background: var(--bg-chrome);
   border-bottom: 1px solid var(--border);
+  overflow-x: auto;
+  flex-shrink: 0;
+}
+.sql-chip {
+  height: 22px;
+  padding: 0 6px;
+  border: 1px solid var(--border);
+  border-radius: 3px;
+  background: var(--bg-surface);
+  color: var(--text);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex-shrink: 0;
+  font-size: 11px;
+}
+.sql-chip:hover { border-color: var(--accent); background: var(--accent-soft); }
+.sql-chip.table-chip {
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.sql-chip-code { font-family: Consolas, "Cascadia Mono", monospace; }
+.sql-chip-lbl { color: var(--muted); font-size: 10.5px; }
+.sql-editor {
+  height: 150px;
+  min-height: 64px;
+  flex-shrink: 0;
+  padding: 8px 10px;
+  border: none;
   background: var(--bg-surface);
   resize: none;
   outline: none;
+  line-height: 1.45;
+  font-size: 12.5px;
 }
-.sql-result { flex: 1; overflow: auto; }
-.sql-result table { border-collapse: collapse; width: max-content; min-width: 100%; font-size: 11.5px; }
+.sql-splitter {
+  height: 5px;
+  background: var(--bg-chrome);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  cursor: row-resize;
+  flex-shrink: 0;
+}
+.sql-splitter:hover { background: var(--accent); }
+.sql-result { flex: 1; min-height: 80px; overflow: auto; background: var(--bg-surface); }
+.sql-result table { border-collapse: separate; border-spacing: 0; width: max-content; min-width: 100%; font-size: 11.5px; }
 .sql-result th, .sql-result td {
   border-right: 1px solid var(--border);
   border-bottom: 1px solid var(--border);
-  padding: 3px 6px;
+  padding: 3px 7px;
   text-align: left;
   white-space: nowrap;
+  vertical-align: middle;
 }
-.sql-result th { background: var(--bg-chrome); position: sticky; top: 0; }
-.sql-err { padding: 8px 10px; color: var(--danger); font-family: Consolas, monospace; }
+.sql-result th {
+  background: var(--bg-chrome);
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  padding: 4px 7px;
+}
+.sql-result tbody tr:nth-child(even) td { background: var(--bg-hover); }
+.sql-result tbody tr:hover td { background: var(--bg-subtle); }
+.sql-result td.sql-idx, .sql-result th.sql-idx { width: 38px; text-align: right; color: var(--muted); font-size: 10.5px; }
+.sql-th-code { display: block; font-weight: 600; font-family: Consolas, "Cascadia Mono", monospace; }
+.sql-th-sub { display: block; font-weight: 400; font-size: 10px; color: var(--muted); }
+.sql-err { padding: 10px 12px; color: var(--danger); font-family: Consolas, monospace; white-space: pre-wrap; }
+.sql-empty { padding: 16px; color: var(--muted); font-size: 11.5px; }
 
 /* Modals */
 .ldb-modal-backdrop {

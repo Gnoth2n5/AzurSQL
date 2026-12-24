@@ -32,7 +32,15 @@
     editingCell: null,  // { rowId, colName }
     drawerRowId: null,
     drawerFocusCol: '',
-    sqlOpen: false,
+    sqlMode: 'closed',  // 'closed' | 'docked' | 'floating'
+    sqlLastQuery: '',
+    sqlLastResult: null,
+    sqlHistory: (function () {
+      try {
+        var h = JSON.parse(localStorage.getItem('localdb:sqlHistory') || '[]');
+        return Array.isArray(h) ? h : [];
+      } catch (e) { return []; }
+    })(),
     pendingUpload: null, // { rowId, colName }
     lightbox: { open: false, ids: [], index: 0, zoomed: false, rowId: null, colName: '' },
     lastExportDir: localStorage.getItem('localdb:lastExportDir') || ''
@@ -454,11 +462,16 @@
 
   function renderWorkspace() {
     var hasTable = !!state.activeDb && !!state.activeTable;
-    $('empty-state').classList.toggle('hidden', hasTable);
-    $('grid-wrap').classList.toggle('hidden', !hasTable);
-    $('filter-bar').classList.toggle('hidden', !hasTable);
-    $('pager').classList.toggle('hidden', !hasTable);
+    var sqlDocked = state.sqlMode === 'docked' && !!state.activeDb;
+    document.querySelector('.ldb-grid-area').classList.toggle('hidden', sqlDocked);
+    $('empty-state').classList.toggle('hidden', hasTable || sqlDocked);
+    $('grid-wrap').classList.toggle('hidden', !hasTable || sqlDocked);
+    $('filter-bar').classList.toggle('hidden', !hasTable || sqlDocked);
+    $('pager').classList.toggle('hidden', !hasTable || sqlDocked);
     updateToolbarButtons();
+    renderSqlSchemaBar();
+
+    if (sqlDocked) return;
 
     if (!hasTable) {
       if (!state.activeDb) {
@@ -1555,10 +1568,189 @@
     }, 20);
   }
 
-  // ===== SQL Console =====
+  // ===== SQL Workspace (Docked / Floating) =====
+  var FLOAT_ICON_SVG = '<path d="M9 2.5h4.5V7M13.5 2.5L7.5 8.5M12.5 9.5v3a1 1 0 0 1-1 1h-8a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1h3"/>';
+  var DOCK_ICON_SVG = '<rect x="2" y="2.5" width="12" height="11" rx="1.2"/><path d="M2 8.5h12"/>';
+
+  function saveSqlFloatRect() {
+    var ws = $('sql-workspace');
+    if (!ws.classList.contains('floating')) return;
+    var rect = ws.getBoundingClientRect();
+    localStorage.setItem('localdb:sqlFloatRect', JSON.stringify({
+      left: Math.round(rect.left),
+      top: Math.round(rect.top),
+      width: Math.round(rect.width),
+      height: Math.round(rect.height)
+    }));
+  }
+
+  function applySqlFloatRect(forceCenter) {
+    var ws = $('sql-workspace');
+    var vw = window.innerWidth;
+    var vh = window.innerHeight;
+    var saved = null;
+    if (!forceCenter) {
+      try { saved = JSON.parse(localStorage.getItem('localdb:sqlFloatRect') || 'null'); } catch (e) {}
+    }
+    var w = Math.min(vw - 24, Math.max(440, (saved && saved.width) || 780));
+    var h = Math.min(vh - 24, Math.max(280, (saved && saved.height) || 480));
+    var l = (saved && typeof saved.left === 'number') ? saved.left : Math.round((vw - w) / 2);
+    var t = (saved && typeof saved.top === 'number') ? saved.top : Math.round((vh - h) / 2);
+    l = Math.max(8, Math.min(vw - 120, l));
+    t = Math.max(8, Math.min(vh - 48, t));
+    ws.style.width = w + 'px';
+    ws.style.height = h + 'px';
+    ws.style.left = l + 'px';
+    ws.style.top = t + 'px';
+  }
+
+  function setSqlMode(mode) {
+    state.sqlMode = mode;
+    var ws = $('sql-workspace');
+    var btn = $('btn-sql-toggle');
+    var isOpen = mode !== 'closed' && !!state.activeDb;
+    ws.classList.toggle('hidden', !isOpen);
+    ws.classList.toggle('floating', mode === 'floating');
+    btn.classList.toggle('active', isOpen);
+    $('sql-float-label').textContent = mode === 'floating' ? 'Dock' : 'Float';
+    $('sql-float-icon').innerHTML = mode === 'floating' ? DOCK_ICON_SVG : FLOAT_ICON_SVG;
+    $('btn-sql-float').title = mode === 'floating' ? 'Dock SQL Workspace to full pane' : 'Pop out into floating window';
+
+    if (mode === 'floating') {
+      applySqlFloatRect(false);
+    } else {
+      ws.style.left = '';
+      ws.style.top = '';
+      ws.style.width = '';
+      ws.style.height = '';
+    }
+    renderWorkspace();
+    renderSqlHistorySelect();
+    if (isOpen) {
+      if (!$('sql-input').value.trim() && state.activeTable) {
+        $('sql-input').value = 'SELECT * FROM "' + state.activeTable + '" LIMIT 100;';
+      }
+      if (!$('sql-result').innerHTML.trim()) {
+        $('sql-result').innerHTML = '<div class="sql-empty">Click a column chip above to insert at cursor. Press <b>F8</b> or <b>Ctrl+Enter</b> to run selection or statement at cursor.</div>';
+      }
+      $('sql-input').focus();
+    }
+  }
+
+  function activeColDisplayMap() {
+    var map = {};
+    var tObj = activeTableObj();
+    if (tObj && Array.isArray(tObj.columns)) {
+      tObj.columns.forEach(function (c) {
+        if (c.displayName && c.displayName !== c.name) map[c.name] = c.displayName;
+      });
+    }
+    return map;
+  }
+
+  function insertAtCursor(el, text) {
+    var start = typeof el.selectionStart === 'number' ? el.selectionStart : el.value.length;
+    var end = typeof el.selectionEnd === 'number' ? el.selectionEnd : el.value.length;
+    el.value = el.value.slice(0, start) + text + el.value.slice(end);
+    var nextPos = start + text.length;
+    el.focus();
+    el.setSelectionRange(nextPos, nextPos);
+  }
+
+  function renderSqlSchemaBar() {
+    var bar = $('sql-schema-bar');
+    if (!bar) return;
+    bar.innerHTML = '';
+    var tObj = activeTableObj();
+    if (!tObj) return;
+    var tChip = document.createElement('button');
+    tChip.className = 'sql-chip table-chip';
+    tChip.title = 'Click to insert table name';
+    tChip.innerHTML = '<span class="sql-chip-code">' + escHtml(tObj.name) + '</span>' +
+      (tObj.displayName && tObj.displayName !== tObj.name ? '<span class="sql-chip-lbl">(' + escHtml(tObj.displayName) + ')</span>' : '');
+    tChip.addEventListener('click', function () { insertAtCursor($('sql-input'), '"' + tObj.name + '"'); });
+    bar.appendChild(tChip);
+
+    (tObj.columns || []).forEach(function (c) {
+      var chip = document.createElement('button');
+      chip.className = 'sql-chip';
+      chip.title = 'Click to insert column "' + c.name + '"' + (c.displayName ? ' — ' + c.displayName : '');
+      chip.innerHTML = '<span class="sql-chip-code">' + escHtml(c.name) + '</span>' +
+        (c.displayName && c.displayName !== c.name ? '<span class="sql-chip-lbl">' + escHtml(c.displayName) + '</span>' : '');
+      chip.addEventListener('click', function () { insertAtCursor($('sql-input'), '"' + c.name + '"'); });
+      bar.appendChild(chip);
+    });
+  }
+
+  function renderSqlHistorySelect() {
+    var sel = $('sql-history-select');
+    if (!sel) return;
+    sel.innerHTML = '<option value="">History...</option>';
+    state.sqlHistory.forEach(function (q, idx) {
+      var opt = document.createElement('option');
+      opt.value = String(idx);
+      var oneLine = q.replace(/\s+/g, ' ').trim();
+      opt.textContent = oneLine.length > 48 ? oneLine.slice(0, 48) + '...' : oneLine;
+      opt.title = q;
+      sel.appendChild(opt);
+    });
+  }
+
+  function pushSqlHistory(q) {
+    var clean = q.trim();
+    if (!clean) return;
+    state.sqlHistory = state.sqlHistory.filter(function (x) { return x !== clean; });
+    state.sqlHistory.unshift(clean);
+    if (state.sqlHistory.length > 20) state.sqlHistory.length = 20;
+    try { localStorage.setItem('localdb:sqlHistory', JSON.stringify(state.sqlHistory)); } catch (e) {}
+    renderSqlHistorySelect();
+  }
+
+  function extractStatementToRun(ta) {
+    var full = ta.value || '';
+    var sStart = ta.selectionStart || 0;
+    var sEnd = ta.selectionEnd || 0;
+    if (sEnd > sStart) {
+      return full.slice(sStart, sEnd).trim();
+    }
+    var stmts = [];
+    var curStart = 0;
+    var inSingle = false;
+    var inDouble = false;
+    for (var i = 0; i < full.length; i++) {
+      var ch = full[i];
+      if (ch === "'" && !inDouble) {
+        if (inSingle && full[i + 1] === "'") { i++; continue; }
+        inSingle = !inSingle;
+      } else if (ch === '"' && !inSingle) {
+        if (inDouble && full[i + 1] === '"') { i++; continue; }
+        inDouble = !inDouble;
+      } else if (ch === ';' && !inSingle && !inDouble) {
+        stmts.push({ start: curStart, end: i, text: full.slice(curStart, i).trim() });
+        curStart = i + 1;
+      }
+    }
+    stmts.push({ start: curStart, end: full.length, text: full.slice(curStart).trim() });
+    for (var j = 0; j < stmts.length; j++) {
+      if (sStart >= stmts[j].start && sStart <= stmts[j].end + 1 && stmts[j].text) {
+        return stmts[j].text;
+      }
+    }
+    for (var k = stmts.length - 1; k >= 0; k--) {
+      if (stmts[k].text) return stmts[k].text;
+    }
+    return '';
+  }
+
+  function updateSqlActionButtons() {
+    var hasRows = !!(state.sqlLastResult && state.sqlLastResult.isQuery && Array.isArray(state.sqlLastResult.columns) && state.sqlLastResult.columns.length > 0);
+    $('btn-sql-copy').disabled = !hasRows;
+    $('btn-sql-export').disabled = !hasRows;
+  }
+
   async function runSQLConsole() {
     if (!state.activeDb) return;
-    var sql = $('sql-input').value.trim();
+    var sql = extractStatementToRun($('sql-input'));
     if (!sql) return;
     $('sql-status').textContent = 'Running...';
     $('sql-result').innerHTML = '';
@@ -1567,22 +1759,115 @@
         method: 'POST',
         body: { sql: sql }
       });
+      pushSqlHistory(sql);
+      state.sqlLastQuery = sql;
+      state.sqlLastResult = res;
+      updateSqlActionButtons();
       if (!res.isQuery) {
         $('sql-status').textContent = res.rowsAffected + ' row(s) affected (' + res.elapsedMs + ' ms)';
+        $('sql-result').innerHTML = '<div class="sql-empty">' + res.rowsAffected + ' row(s) affected in ' + res.elapsedMs + ' ms.</div>';
         await loadTables(state.activeTable);
         return;
       }
-      $('sql-status').textContent = (res.rows || []).length + ' row(s)' + (res.truncated ? ' (capped at 1000)' : '') + ' (' + res.elapsedMs + ' ms)';
+      var colMap = activeColDisplayMap();
+      var rows = res.rows || [];
+      $('sql-status').textContent = rows.length + ' row(s)' + (res.truncated ? ' (preview capped at 1000)' : '') + ' (' + res.elapsedMs + ' ms)';
       var tbl = document.createElement('table');
-      tbl.innerHTML = '<thead><tr>' + (res.columns || []).map(function (c) { return '<th>' + escHtml(c) + '</th>'; }).join('') + '</tr></thead>' +
-        '<tbody>' + (res.rows || []).map(function (r) {
-          return '<tr>' + (res.columns || []).map(function (c) { return '<td>' + escHtml(r[c]) + '</td>'; }).join('') + '</tr>';
-        }).join('') + '</tbody>';
+      var hdrHtml = '<tr><th class="sql-idx">#</th>' + (res.columns || []).map(function (c) {
+        var sub = colMap[c];
+        return '<th><span class="sql-th-code">' + escHtml(c) + '</span>' + (sub ? '<span class="sql-th-sub">' + escHtml(sub) + '</span>' : '') + '</th>';
+      }).join('') + '</tr>';
+      var bodyHtml = rows.map(function (r, idx) {
+        return '<tr><td class="sql-idx mono">' + (idx + 1) + '</td>' + (res.columns || []).map(function (c) {
+          var v = r[c];
+          return '<td title="' + escHtml(v) + '">' + escHtml(v) + '</td>';
+        }).join('') + '</tr>';
+      }).join('');
+      tbl.innerHTML = '<thead>' + hdrHtml + '</thead><tbody>' + bodyHtml + '</tbody>';
       $('sql-result').appendChild(tbl);
     } catch (e) {
+      state.sqlLastResult = null;
+      updateSqlActionButtons();
       $('sql-status').textContent = 'Error';
       $('sql-result').innerHTML = '<div class="sql-err">' + escHtml(e.message) + '</div>';
     }
+  }
+
+  function openSqlExportModal() {
+    if (!state.sqlLastQuery || !state.sqlLastResult || !state.sqlLastResult.isQuery) return;
+    var defaultDir = state.lastExportDir || state.defaultExportDir || '';
+    var today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
+    var defaultName = 'query_' + today + '.xlsx';
+    var wrap = document.createElement('div');
+    wrap.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
+    wrap.innerHTML =
+      '<div class="form-row"><label>Format</label><div class="radio-group">' +
+      '<label><input type="radio" name="sqe-fmt" value="xlsx" checked /> Excel (.xlsx)</label>' +
+      '<label><input type="radio" name="sqe-fmt" value="csv" /> CSV (.csv UTF-8)</label>' +
+      '</div></div>' +
+      '<div class="form-row"><label>Folder</label><div class="form-inline">' +
+      '<input id="sqe-dir" class="ldb-input mono" value="' + escHtml(defaultDir) + '" />' +
+      '<button id="sqe-browse" class="ldb-btn">Browse...</button></div></div>' +
+      '<div class="form-row"><label>File Name</label><input id="sqe-name" class="ldb-input mono" value="' + escHtml(defaultName) + '" /></div>' +
+      '<div class="form-check-row">' +
+      '<label class="form-check"><input id="sqe-hdrs" type="checkbox" checked /> Use sheet display names as headers</label>' +
+      '<label class="form-check"><input id="sqe-open" type="checkbox" checked /> Open file after export</label>' +
+      '</div>';
+
+    var nameIn = wrap.querySelector('#sqe-name');
+    wrap.querySelectorAll('input[name="sqe-fmt"]').forEach(function (r) {
+      r.addEventListener('change', function () {
+        var fmt = wrap.querySelector('input[name="sqe-fmt"]:checked').value;
+        nameIn.value = nameIn.value.replace(/\.(xlsx|csv)$/i, '') + '.' + fmt;
+      });
+    });
+    wrap.querySelector('#sqe-browse').addEventListener('click', async function () {
+      var chosen = await browseDirectory('Select Export Folder');
+      if (chosen) wrap.querySelector('#sqe-dir').value = chosen;
+    });
+
+    openModal('Export SQL Result', wrap, [
+      { label: 'Cancel', onClick: closeModal },
+      {
+        label: 'Export',
+        className: 'primary',
+        onClick: async function (btn) {
+          btn.disabled = true;
+          btn.textContent = 'Exporting...';
+          var dirVal = wrap.querySelector('#sqe-dir').value.trim();
+          var fmtVal = wrap.querySelector('input[name="sqe-fmt"]:checked').value;
+          var useFriendly = wrap.querySelector('#sqe-hdrs').checked;
+          try {
+            var res = await apiJSON('/api/localdb/dbs/' + encodeURIComponent(state.activeDb) + '/sql/export', {
+              method: 'POST',
+              body: {
+                sql: state.sqlLastQuery,
+                format: fmtVal,
+                dir: dirVal,
+                fileName: nameIn.value.trim(),
+                headerMap: useFriendly ? activeColDisplayMap() : {},
+                openAfter: wrap.querySelector('#sqe-open').checked
+              }
+            });
+            if (dirVal) {
+              state.lastExportDir = dirVal;
+              localStorage.setItem('localdb:lastExportDir', dirVal);
+            }
+            closeModal();
+            toast('Exported ' + res.rowsExported + ' row(s) in ' + res.elapsedMs + ' ms', 'success', 4000);
+          } catch (e) {
+            btn.disabled = false;
+            btn.textContent = 'Export';
+            toast('Export failed: ' + e.message, 'error', 5000);
+          }
+        }
+      }
+    ]);
+    setTimeout(function () {
+      nameIn.focus();
+      var dot = nameIn.value.lastIndexOf('.');
+      if (dot > 0) nameIn.setSelectionRange(0, dot);
+    }, 20);
   }
 
   // ===== Event Wiring =====
@@ -1704,15 +1989,13 @@
   $('btn-refresh').addEventListener('click', function () { void loadTables(state.activeTable); });
 
   $('btn-sql-toggle').addEventListener('click', function () {
-    state.sqlOpen = !state.sqlOpen;
-    $('sql-drawer').classList.toggle('hidden', !state.sqlOpen);
-    $('btn-sql-toggle').classList.toggle('active', state.sqlOpen);
-    if (state.sqlOpen) $('sql-input').focus();
+    setSqlMode(state.sqlMode === 'closed' ? 'docked' : 'closed');
+  });
+  $('btn-sql-float').addEventListener('click', function () {
+    setSqlMode(state.sqlMode === 'floating' ? 'docked' : 'floating');
   });
   $('btn-close-sql').addEventListener('click', function () {
-    state.sqlOpen = false;
-    $('sql-drawer').classList.add('hidden');
-    $('btn-sql-toggle').classList.remove('active');
+    setSqlMode('closed');
   });
   $('btn-run-sql').addEventListener('click', function () { void runSQLConsole(); });
   $('sql-input').addEventListener('keydown', function (ev) {
@@ -1720,6 +2003,109 @@
       ev.preventDefault();
       void runSQLConsole();
     }
+  });
+  $('sql-tpl-select').addEventListener('change', function (ev) {
+    var k = ev.target.value;
+    ev.target.value = '';
+    if (!k) return;
+    var tbl = state.activeTable || '<table_name>';
+    var tObj = activeTableObj();
+    var firstCol = (tObj && tObj.columns && tObj.columns[0]) ? tObj.columns[0].name : 'col_1';
+    var q = '';
+    if (k === 'select_100') q = 'SELECT * FROM "' + tbl + '" LIMIT 100;';
+    if (k === 'count') q = 'SELECT COUNT(*) AS cnt FROM "' + tbl + '";';
+    if (k === 'group_by') q = 'SELECT "' + firstCol + '", COUNT(*) AS cnt\nFROM "' + tbl + '"\nGROUP BY "' + firstCol + '"\nORDER BY cnt DESC;';
+    if (k === 'tables') q = 'SELECT name, display_name FROM _ldb_tables ORDER BY sort_order;';
+    if (q) {
+      var ta = $('sql-input');
+      ta.value = ta.value.trim() ? ta.value.replace(/\s*$/, '\n\n') + q : q;
+      ta.focus();
+      ta.setSelectionRange(ta.value.length - q.length, ta.value.length);
+    }
+  });
+  $('sql-history-select').addEventListener('change', function (ev) {
+    var idx = ev.target.value;
+    ev.target.value = '';
+    if (idx === '' || !state.sqlHistory[parseInt(idx, 10)]) return;
+    var ta = $('sql-input');
+    ta.value = state.sqlHistory[parseInt(idx, 10)];
+    ta.focus();
+  });
+  $('btn-sql-copy').addEventListener('click', async function () {
+    if (!state.sqlLastResult || !state.sqlLastResult.isQuery) return;
+    var cols = state.sqlLastResult.columns || [];
+    var rows = state.sqlLastResult.rows || [];
+    var colMap = activeColDisplayMap();
+    var header = cols.map(function (c) { return colMap[c] || c; }).join('\t');
+    var lines = rows.map(function (r) {
+      return cols.map(function (c) {
+        var v = r[c];
+        return v == null ? '' : String(v).replace(/[\t\r\n]+/g, ' ');
+      }).join('\t');
+    });
+    try {
+      await navigator.clipboard.writeText([header].concat(lines).join('\n'));
+      toast('Copied ' + rows.length + ' row(s) as TSV', 'success', 2000);
+    } catch (e) {
+      toast('Copy failed: ' + e.message, 'error');
+    }
+  });
+  $('btn-sql-export').addEventListener('click', openSqlExportModal);
+
+  // Drag Floating SQL Workspace by header
+  (function initSqlFloatingDrag() {
+    var hdr = $('sql-hdr');
+    var ws = $('sql-workspace');
+    hdr.addEventListener('dblclick', function (ev) {
+      if (state.sqlMode !== 'floating') return;
+      if (ev.target.closest('button,select,input')) return;
+      applySqlFloatRect(true);
+      saveSqlFloatRect();
+    });
+    hdr.addEventListener('mousedown', function (ev) {
+      if (state.sqlMode !== 'floating') return;
+      if (ev.target.closest('button,select,input')) return;
+      ev.preventDefault();
+      var r = ws.getBoundingClientRect();
+      var ox = ev.clientX - r.left;
+      var oy = ev.clientY - r.top;
+      var onMove = function (me) {
+        var nl = Math.max(8, Math.min(window.innerWidth - 120, me.clientX - ox));
+        var nt = Math.max(8, Math.min(window.innerHeight - 48, me.clientY - oy));
+        ws.style.left = nl + 'px';
+        ws.style.top = nt + 'px';
+      };
+      var onUp = function () {
+        document.removeEventListener('mousemove', onMove);
+        document.removeEventListener('mouseup', onUp);
+        saveSqlFloatRect();
+      };
+      document.addEventListener('mousemove', onMove);
+      document.addEventListener('mouseup', onUp);
+    });
+    ws.addEventListener('mouseup', function () {
+      if (state.sqlMode === 'floating') saveSqlFloatRect();
+    });
+  })();
+
+  // Vertical Splitter between SQL Editor & Result
+  $('sql-splitter').addEventListener('mousedown', function (ev) {
+    ev.preventDefault();
+    var ws = $('sql-workspace');
+    var ta = $('sql-input');
+    var startY = ev.clientY;
+    var startH = ta.offsetHeight;
+    var onMove = function (me) {
+      var maxH = Math.max(120, ws.clientHeight - 160);
+      var nh = Math.max(64, Math.min(maxH, startH + (me.clientY - startY)));
+      ta.style.height = nh + 'px';
+    };
+    var onUp = function () {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
   });
 
   $('search-input').addEventListener('input', function (ev) {

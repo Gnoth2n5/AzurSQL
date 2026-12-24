@@ -991,6 +991,10 @@ func (m *Manager) handleLocalDB(w http.ResponseWriter, r *http.Request) {
 				s.handleSQLConsole(w, r, dbName)
 				return
 			}
+			if len(parts) == 4 && parts[3] == "export" && r.Method == http.MethodPost {
+				s.handleExportSQLResult(w, r, dbName)
+				return
+			}
 
 		case "attachments":
 			if len(parts) == 4 {
