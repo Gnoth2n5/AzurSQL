@@ -90,6 +90,19 @@ async function onMessage(ev: MessageEvent) {
         '*'
       )
     }
+  } else if (d.type === 'azur:copy-text') {
+    try {
+      await navigator.clipboard.writeText(String(d.text ?? ''))
+      frameRef.value?.contentWindow?.postMessage(
+        { type: 'azur:copy-text-result', reqId: d.reqId, ok: true },
+        '*'
+      )
+    } catch (e) {
+      frameRef.value?.contentWindow?.postMessage(
+        { type: 'azur:copy-text-result', reqId: d.reqId, ok: false, error: e instanceof Error ? e.message : String(e) },
+        '*'
+      )
+    }
   }
 }
 
@@ -131,6 +144,7 @@ onUnmounted(() => {
       v-if="tabObj?.pluginUrl"
       ref="frameRef"
       :src="tabObj.pluginUrl"
+      allow="clipboard-read; clipboard-write"
       class="plugin-iframe"
       @load="onFrameLoad"
     ></iframe>

@@ -53,6 +53,8 @@
 
   var browseResolvers = {};
   var browseSeq = 1;
+  var copyResolvers = {};
+  var copySeq = 1;
   var searchTimer = null;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -102,8 +104,61 @@
       var res = browseResolvers[d.reqId];
       delete browseResolvers[d.reqId];
       res(d.path || '');
+    } else if (d.type === 'azur:copy-text-result' && d.reqId && copyResolvers[d.reqId]) {
+      var cres = copyResolvers[d.reqId];
+      delete copyResolvers[d.reqId];
+      cres(d);
     }
   });
+
+  async function copyTextSafe(text) {
+    var str = text == null ? '' : String(text);
+    var lastErr = null;
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      try {
+        await navigator.clipboard.writeText(str);
+        return;
+      } catch (e) {
+        lastErr = e;
+      }
+    }
+    try {
+      var ta = document.createElement('textarea');
+      ta.value = str;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.left = '-9999px';
+      ta.style.top = '0';
+      ta.style.opacity = '0';
+      var prevFocus = document.activeElement;
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      if (ta.setSelectionRange) ta.setSelectionRange(0, str.length);
+      var ok = document.execCommand && document.execCommand('copy');
+      ta.remove();
+      if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
+      if (ok) return;
+    } catch (e2) {
+      if (!lastErr) lastErr = e2;
+    }
+    if (window.parent && window.parent !== window) {
+      var bridged = await new Promise(function (resolve) {
+        var reqId = 'cp_' + (copySeq++);
+        copyResolvers[reqId] = resolve;
+        window.parent.postMessage({ type: 'azur:copy-text', reqId: reqId, text: str }, '*');
+        setTimeout(function () {
+          if (copyResolvers[reqId]) {
+            delete copyResolvers[reqId];
+            resolve({ ok: false, error: 'Parent clipboard request timed out' });
+          }
+        }, 3000);
+      });
+      if (bridged && bridged.ok) return;
+      throw new Error((bridged && bridged.error) || (lastErr ? lastErr.message : 'Clipboard copy failed'));
+    }
+    throw lastErr || new Error('Clipboard copy failed');
+  }
 
   function browseDirectory(title) {
     return new Promise(function (resolve) {
@@ -2521,7 +2576,7 @@
       }).join('\t');
     });
     try {
-      await navigator.clipboard.writeText([header].concat(lines).join('\n'));
+      await copyTextSafe([header].concat(lines).join('\n'));
       toast('Copied ' + rows.length + ' row(s) as TSV', 'success', 2000);
     } catch (e) {
       toast('Copy failed: ' + e.message, 'error');
@@ -2801,7 +2856,7 @@
         }).join('\t');
       });
       try {
-        await navigator.clipboard.writeText([hdr].concat(lines).join('\n'));
+        await copyTextSafe([hdr].concat(lines).join('\n'));
         toast('Copied ' + selRows.length + ' row(s)', 'success', 1500);
       } catch (e) {
         toast('Copy failed: ' + e.message, 'error');
@@ -2836,7 +2891,7 @@
     }
     var txt = row[col.name] == null ? '' : String(row[col.name]);
     try {
-      await navigator.clipboard.writeText(txt);
+      await copyTextSafe(txt);
       toast('Copied', 'success', 1100);
     } catch (e) {
       toast('Copy failed: ' + e.message, 'error');
