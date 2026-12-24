@@ -31,8 +31,8 @@ import (
 const (
 	ldbMaxUploadBytes = 15 << 20 // 15 MB per image
 	ldbMaxSQLRows     = 1000
-	ldbDefaultPageSz  = 100
-	ldbMaxPageSz      = 500
+	ldbDefaultPageSz  = 500
+	ldbMaxPageSz      = 2000
 )
 
 var (
@@ -114,7 +114,7 @@ func isSafeDBName(name string) bool {
 
 func isReservedColName(name string) bool {
 	low := strings.ToLower(name)
-	return low == "_id" || low == "_created_at" || low == "_updated_at" || strings.HasPrefix(low, "_ldb_")
+	return low == "_id" || low == "_row_order" || low == "_created_at" || low == "_updated_at" || strings.HasPrefix(low, "_ldb_")
 }
 
 func isSafeSQLIdent(name string) bool {
@@ -496,6 +496,7 @@ func createTableTx(tx *sql.Tx, tableName, displayName string, cols []LocalDBColu
 	cleanCols := make([]LocalDBColumn, 0, len(cols))
 	colDefs := []string{
 		`_id INTEGER PRIMARY KEY AUTOINCREMENT`,
+		`_row_order REAL NOT NULL DEFAULT 0`,
 		`_created_at TEXT NOT NULL DEFAULT ''`,
 		`_updated_at TEXT NOT NULL DEFAULT ''`,
 	}
@@ -633,12 +634,12 @@ func buildQueryClause(cols []LocalDBColumn, req localDBQueryReq) (whereSQL strin
 		dir = "DESC"
 	}
 	sc := strings.TrimSpace(req.SortCol)
-	if sc == "_id" || sc == "_created_at" || sc == "_updated_at" {
-		orderSQL = fmt.Sprintf(" ORDER BY %s %s", quoteIdent(sc), dir)
+	if sc == "_id" || sc == "_row_order" || sc == "_created_at" || sc == "_updated_at" {
+		orderSQL = fmt.Sprintf(" ORDER BY %s %s, _id ASC", quoteIdent(sc), dir)
 	} else if _, ok := colMap[sc]; ok {
-		orderSQL = fmt.Sprintf(" ORDER BY %s %s, _id DESC", quoteIdent(sc), dir)
+		orderSQL = fmt.Sprintf(" ORDER BY %s %s, _row_order ASC, _id ASC", quoteIdent(sc), dir)
 	} else {
-		orderSQL = " ORDER BY _id DESC"
+		orderSQL = " ORDER BY _row_order ASC, _id ASC"
 	}
 	return whereSQL, args, orderSQL
 }
@@ -1257,9 +1258,92 @@ func (s *localDBService) handleTablesRoute(w http.ResponseWriter, r *http.Reques
 	}
 }
 
+func hasRowOrderCol(rows *sql.Rows) (bool, error) {
+	defer rows.Close()
+	for rows.Next() {
+		var cid int
+		var name, ctype string
+		var notnull, pk int
+		var dflt sql.NullString
+		if err := rows.Scan(&cid, &name, &ctype, &notnull, &dflt, &pk); err != nil {
+			return false, err
+		}
+		if strings.EqualFold(name, "_row_order") {
+			return true, nil
+		}
+	}
+	return false, rows.Err()
+}
+
+func ensureTableRowOrder(db *sql.DB, tableName string) error {
+	rows, err := db.Query("PRAGMA table_info(" + quoteIdent(tableName) + ")")
+	if err != nil {
+		return err
+	}
+	ok, err := hasRowOrderCol(rows)
+	if err != nil || ok {
+		return err
+	}
+	qt := quoteIdent(tableName)
+	if _, err := db.Exec("ALTER TABLE " + qt + " ADD COLUMN _row_order REAL NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	_, err = db.Exec("UPDATE " + qt + " SET _row_order = _id * 1000.0 WHERE _row_order = 0")
+	return err
+}
+
+func ensureTableRowOrderTx(tx *sql.Tx, tableName string) error {
+	rows, err := tx.Query("PRAGMA table_info(" + quoteIdent(tableName) + ")")
+	if err != nil {
+		return err
+	}
+	ok, err := hasRowOrderCol(rows)
+	if err != nil || ok {
+		return err
+	}
+	qt := quoteIdent(tableName)
+	if _, err := tx.Exec("ALTER TABLE " + qt + " ADD COLUMN _row_order REAL NOT NULL DEFAULT 0"); err != nil {
+		return err
+	}
+	_, err = tx.Exec("UPDATE " + qt + " SET _row_order = _id * 1000.0 WHERE _row_order = 0")
+	return err
+}
+
+func rebalanceRowOrderTx(tx *sql.Tx, tableName string) error {
+	qt := quoteIdent(tableName)
+	rows, err := tx.Query("SELECT _id FROM " + qt + " ORDER BY _row_order ASC, _id ASC")
+	if err != nil {
+		return err
+	}
+	var ids []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			_ = rows.Close()
+			return err
+		}
+		ids = append(ids, id)
+	}
+	_ = rows.Close()
+	stmt, err := tx.Prepare("UPDATE " + qt + " SET _row_order = ? WHERE _id = ?")
+	if err != nil {
+		return err
+	}
+	defer stmt.Close()
+	for i, id := range ids {
+		if _, err := stmt.Exec(float64(i+1)*1000.0, id); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 func (s *localDBService) handleColumnsRoute(w http.ResponseWriter, r *http.Request, db *sql.DB, tableName string, rest []string) {
 	if len(rest) == 0 && r.Method == http.MethodPost {
-		var req LocalDBColumn
+		var req struct {
+			LocalDBColumn
+			InsertAt *int `json:"insertAt"`
+		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&req); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
@@ -1304,6 +1388,14 @@ func (s *localDBService) handleColumnsRoute(w http.ResponseWriter, r *http.Reque
 			return
 		}
 		nextOrd := len(existing)
+		if req.InsertAt != nil && *req.InsertAt >= 0 && *req.InsertAt <= len(existing) {
+			nextOrd = *req.InsertAt
+			if _, err := tx.Exec(`UPDATE _ldb_columns SET sort_order = sort_order + 1 WHERE table_name = ? AND sort_order >= ?`, tableName, nextOrd); err != nil {
+				_ = tx.Rollback()
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+		}
 		if _, err := tx.Exec(`
 			INSERT INTO _ldb_columns(table_name, col_name, display_name, col_type, options_json, width, sort_order)
 			VALUES (?, ?, ?, ?, ?, ?, ?)
@@ -1388,6 +1480,10 @@ func (s *localDBService) handleQueryRows(w http.ResponseWriter, r *http.Request,
 	if req.PageSize > ldbMaxPageSz {
 		req.PageSize = ldbMaxPageSz
 	}
+	if err := ensureTableRowOrder(db, tableName); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	cols, err := loadTableColumns(db, tableName)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -1400,7 +1496,7 @@ func (s *localDBService) handleQueryRows(w http.ResponseWriter, r *http.Request,
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
 		return
 	}
-	selCols := []string{"_id", "_created_at", "_updated_at"}
+	selCols := []string{"_id", "_row_order", "_created_at", "_updated_at"}
 	for _, c := range cols {
 		selCols = append(selCols, quoteIdent(c.Name))
 	}
@@ -1491,6 +1587,10 @@ func (s *localDBService) handleDistinctValues(w http.ResponseWriter, r *http.Req
 }
 
 func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request, db *sql.DB, dbName, tableName string, rest []string) {
+	if err := ensureTableRowOrder(db, tableName); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
+	}
 	cols, err := loadTableColumns(db, tableName)
 	if err != nil {
 		writeJSONError(w, http.StatusInternalServerError, err.Error())
@@ -1507,26 +1607,110 @@ func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request,
 		switch r.Method {
 		case http.MethodPost:
 			var req struct {
-				Values map[string]any `json:"values"`
+				Values          map[string]any `json:"values"`
+				Position        string         `json:"position"` // end | above | below
+				AnchorID        int64          `json:"anchorId"`
+				DuplicateFromID int64          `json:"duplicateFromId"`
 			}
 			_ = json.NewDecoder(io.LimitReader(r.Body, 512*1024)).Decode(&req)
+			tx, err := db.Begin()
+			if err != nil {
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			baseVals := make(map[string]any)
+			if req.DuplicateFromID > 0 {
+				var nonImgCols []string
+				for _, c := range cols {
+					if c.Type != "image" {
+						nonImgCols = append(nonImgCols, quoteIdent(c.Name))
+					}
+				}
+				if len(nonImgCols) > 0 {
+					rows, qerr := tx.Query(fmt.Sprintf("SELECT %s FROM %s WHERE _id = ?", strings.Join(nonImgCols, ", "), qt), req.DuplicateFromID)
+					if qerr == nil {
+						_, dupData, serr := scanRowsToMaps(rows)
+						_ = rows.Close()
+						if serr == nil && len(dupData) > 0 {
+							baseVals = dupData[0]
+						}
+					}
+				}
+			}
+			for k, v := range req.Values {
+				baseVals[k] = v
+			}
+
+			var newOrder float64
+			pos := strings.ToLower(strings.TrimSpace(req.Position))
+			if (pos == "above" || pos == "below") && req.AnchorID > 0 {
+				var anchorOrder float64
+				if err := tx.QueryRow("SELECT _row_order FROM "+qt+" WHERE _id = ?", req.AnchorID).Scan(&anchorOrder); err != nil {
+					pos = "end"
+				} else if pos == "above" {
+					var prev sql.NullFloat64
+					_ = tx.QueryRow("SELECT MAX(_row_order) FROM "+qt+" WHERE _row_order < ?", anchorOrder).Scan(&prev)
+					if !prev.Valid {
+						newOrder = anchorOrder - 1000.0
+					} else if anchorOrder-prev.Float64 < 1e-6 {
+						_ = rebalanceRowOrderTx(tx, tableName)
+						_ = tx.QueryRow("SELECT _row_order FROM "+qt+" WHERE _id = ?", req.AnchorID).Scan(&anchorOrder)
+						_ = tx.QueryRow("SELECT MAX(_row_order) FROM "+qt+" WHERE _row_order < ?", anchorOrder).Scan(&prev)
+						if !prev.Valid {
+							newOrder = anchorOrder - 1000.0
+						} else {
+							newOrder = (prev.Float64 + anchorOrder) / 2.0
+						}
+					} else {
+						newOrder = (prev.Float64 + anchorOrder) / 2.0
+					}
+				} else {
+					var next sql.NullFloat64
+					_ = tx.QueryRow("SELECT MIN(_row_order) FROM "+qt+" WHERE _row_order > ?", anchorOrder).Scan(&next)
+					if !next.Valid {
+						newOrder = anchorOrder + 1000.0
+					} else if next.Float64-anchorOrder < 1e-6 {
+						_ = rebalanceRowOrderTx(tx, tableName)
+						_ = tx.QueryRow("SELECT _row_order FROM "+qt+" WHERE _id = ?", req.AnchorID).Scan(&anchorOrder)
+						_ = tx.QueryRow("SELECT MIN(_row_order) FROM "+qt+" WHERE _row_order > ?", anchorOrder).Scan(&next)
+						if !next.Valid {
+							newOrder = anchorOrder + 1000.0
+						} else {
+							newOrder = (anchorOrder + next.Float64) / 2.0
+						}
+					} else {
+						newOrder = (anchorOrder + next.Float64) / 2.0
+					}
+				}
+			}
+			if pos != "above" && pos != "below" {
+				var maxOrd float64
+				_ = tx.QueryRow("SELECT COALESCE(MAX(_row_order), 0) FROM " + qt).Scan(&maxOrd)
+				newOrder = maxOrd + 1000.0
+			}
+
 			now := time.Now().Format("2006-01-02 15:04:05")
-			names := []string{"_created_at", "_updated_at"}
-			ph := []string{"?", "?"}
-			args := []any{now, now}
+			names := []string{"_row_order", "_created_at", "_updated_at"}
+			ph := []string{"?", "?", "?"}
+			args := []any{newOrder, now, now}
 			for _, c := range cols {
-				if v, ok := req.Values[c.Name]; ok {
+				if v, ok := baseVals[c.Name]; ok {
 					names = append(names, quoteIdent(c.Name))
 					ph = append(ph, "?")
 					args = append(args, coerceCellValue(c.Type, v))
 				}
 			}
-			res, err := db.Exec(fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", qt, strings.Join(names, ", "), strings.Join(ph, ", ")), args...)
+			res, err := tx.Exec(fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", qt, strings.Join(names, ", "), strings.Join(ph, ", ")), args...)
 			if err != nil {
+				_ = tx.Rollback()
 				writeJSONError(w, http.StatusInternalServerError, err.Error())
 				return
 			}
 			id, _ := res.LastInsertId()
+			if err := tx.Commit(); err != nil {
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
 			row, _ := fetchSingleRow(db, tableName, cols, id)
 			writeJSON(w, map[string]any{"id": id, "row": row})
 
@@ -1591,8 +1775,8 @@ func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request,
 			return
 		}
 		now := time.Now().Format("2006-01-02 15:04:05")
-		colNames := []string{"_created_at", "_updated_at"}
-		ph := []string{"?", "?"}
+		colNames := []string{"_row_order", "_created_at", "_updated_at"}
+		ph := []string{"?", "?", "?"}
 		for _, c := range cols {
 			if c.Type == "image" {
 				continue
@@ -1606,6 +1790,8 @@ func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request,
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
+		var maxOrd float64
+		_ = tx.QueryRow("SELECT COALESCE(MAX(_row_order), 0) FROM " + qt).Scan(&maxOrd)
 		stmt, err := tx.Prepare(insSQL)
 		if err != nil {
 			_ = tx.Rollback()
@@ -1614,9 +1800,9 @@ func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request,
 		}
 		defer stmt.Close()
 		inserted := 0
-		for _, rec := range req.Rows {
+		for i, rec := range req.Rows {
 			args := make([]any, 0, len(colNames))
-			args = append(args, now, now)
+			args = append(args, maxOrd+float64(i+1)*1000.0, now, now)
 			for _, c := range cols {
 				if c.Type == "image" {
 					continue
@@ -1711,7 +1897,7 @@ func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request,
 }
 
 func fetchSingleRow(db *sql.DB, tableName string, cols []LocalDBColumn, rowID int64) (map[string]any, error) {
-	selCols := []string{"_id", "_created_at", "_updated_at"}
+	selCols := []string{"_id", "_row_order", "_created_at", "_updated_at"}
 	for _, c := range cols {
 		selCols = append(selCols, quoteIdent(c.Name))
 	}

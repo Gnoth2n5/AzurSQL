@@ -405,6 +405,55 @@ func TestLocalDB_FullWorkflowAndExcelRoundTrip(t *testing.T) {
 		t.Fatalf("expected 400 rejecting DML sql export, got %d", rr.Code)
 	}
 
+	// 8b. Insert row above/below, duplicate row, and insert column at position
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/columns", map[string]any{
+		"displayName": "Mid Col",
+		"type":        "text",
+		"insertAt":    1,
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("insert column at 1 failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var midCol LocalDBColumn
+	_ = json.Unmarshal(rr.Body.Bytes(), &midCol)
+	if midCol.SortOrder != 1 {
+		t.Fatalf("expected inserted col sortOrder=1, got %d", midCol.SortOrder)
+	}
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/query", map[string]any{})
+	var baseQ struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &baseQ)
+	if len(baseQ.Rows) != 2 {
+		t.Fatalf("expected 2 remaining rows in issues, got %d", len(baseQ.Rows))
+	}
+	firstID := int64(baseQ.Rows[0]["_id"].(float64))
+	secondID := int64(baseQ.Rows[1]["_id"].(float64))
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/rows", map[string]any{
+		"position": "above",
+		"anchorId": secondID,
+		"values":   map[string]any{"issue_no": "ISS-MID"},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("insert row above failed: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/rows", map[string]any{
+		"position":        "below",
+		"anchorId":        firstID,
+		"duplicateFromId": firstID,
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("duplicate row failed: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/query", map[string]any{})
+	var ordQ struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &ordQ)
+	if len(ordQ.Rows) != 4 || ordQ.Rows[1]["issue_no"] != ordQ.Rows[0]["issue_no"] || ordQ.Rows[2]["issue_no"] != "ISS-MID" {
+		t.Fatalf("unexpected row order after insert/duplicate: %+v", ordQ.Rows)
+	}
+
 	// 9. Compact, rename, and delete DB
 	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/compact", nil)
 	if rr.Code != http.StatusOK {

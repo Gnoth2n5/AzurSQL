@@ -120,21 +120,13 @@
         </aside>
       </div>
 
-      <!-- Pagination Footer -->
+      <!-- Virtual Scroll Footer -->
       <footer id="pager" class="ldb-pager hidden">
-        <span id="pager-info" class="mono">0 rows</span>
+        <span id="pager-info" class="mono">0 row(s)</span>
         <div class="pager-controls">
-          <label class="pager-size-lbl">Rows/page
-            <select id="page-size" class="ldb-select compact">
-              <option value="50">50</option>
-              <option value="100" selected>100</option>
-              <option value="200">200</option>
-              <option value="500">500</option>
-            </select>
-          </label>
-          <button id="btn-prev-page" class="ldb-mini-btn">Prev</button>
-          <span id="page-num" class="mono">1 / 1</span>
-          <button id="btn-next-page" class="ldb-mini-btn">Next</button>
+          <button id="btn-load-more" class="ldb-mini-btn hidden">Load +2,000</button>
+          <button id="btn-load-all" class="ldb-mini-btn hidden">Load All</button>
+          <button id="btn-toggle-id" class="ldb-mini-btn" title="Show or hide database _id column">Show _id</button>
         </div>
       </footer>
 
@@ -178,6 +170,9 @@
     <!-- Hidden File Inputs -->
     <input id="image-file-input" type="file" accept="image/png,image/jpeg,image/gif,image/webp" multiple class="hidden" />
     <input id="import-file-input" type="file" accept=".xlsx,.csv" class="hidden" />
+
+    <!-- Reusable Context Menu -->
+    <div id="ctx-menu" class="ctx-menu hidden" role="menu"></div>
 
     <!-- Column AutoFilter Popup -->
     <div id="col-filter-pop" class="col-filter-pop hidden" role="dialog" aria-label="Column filter"></div>

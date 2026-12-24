@@ -371,6 +371,11 @@ func (s *localDBService) handleImportExecute(w http.ResponseWriter, r *http.Requ
 		if len(existingCols) > 0 {
 			cols = existingCols
 		}
+		if err := ensureTableRowOrderTx(tx, tableName); err != nil {
+			_ = tx.Rollback()
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
 	} else {
 		disp := strings.TrimSpace(r.FormValue("displayName"))
 		if disp == "" {
@@ -402,8 +407,10 @@ func (s *localDBService) handleImportExecute(w http.ResponseWriter, r *http.Requ
 	}
 
 	qt := quoteIdent(tableName)
-	colIdents := []string{"_created_at", "_updated_at"}
-	ph := []string{"?", "?"}
+	var maxOrd float64
+	_ = tx.QueryRow("SELECT COALESCE(MAX(_row_order), 0) FROM " + qt).Scan(&maxOrd)
+	colIdents := []string{"_row_order", "_created_at", "_updated_at"}
+	ph := []string{"?", "?", "?"}
 	for _, c := range cols {
 		colIdents = append(colIdents, quoteIdent(c.Name))
 		ph = append(ph, "?")
@@ -431,7 +438,7 @@ func (s *localDBService) handleImportExecute(w http.ResponseWriter, r *http.Requ
 			rowSlice = dataRows[rIdx]
 		}
 		args := make([]any, 0, len(colIdents))
-		args = append(args, now, now)
+		args = append(args, maxOrd+float64(rIdx+1)*1000.0, now, now)
 		for cIdx, c := range cols {
 			if c.Type == "image" {
 				args = append(args, "[]")
@@ -614,6 +621,10 @@ func (s *localDBService) handleExportReport(w http.ResponseWriter, r *http.Reque
 	_ = db.QueryRow(`SELECT display_name FROM _ldb_tables WHERE name = ?`, tableName).Scan(&dispName)
 	if dispName == "" {
 		dispName = tableName
+	}
+	if err := ensureTableRowOrder(db, tableName); err != nil {
+		writeJSONError(w, http.StatusInternalServerError, err.Error())
+		return
 	}
 	cols, err := loadTableColumns(db, tableName)
 	if err != nil {
