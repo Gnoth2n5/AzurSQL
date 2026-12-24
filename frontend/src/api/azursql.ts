@@ -733,6 +733,34 @@ interface ImportBuildResult {
   extractedCount?: number
 }
 
+export interface ImportBulkRequest {
+  tabId: string
+  build: ImportBuildRequest
+  beforeMode?: 'keep' | 'delete' | 'truncate'
+  commitAfterImport?: boolean
+}
+
+export interface ImportBulkResult {
+  target: string
+  totalRows: number
+  insertedRows: number
+  batches: number
+  batchSize: number
+  elapsedMs: number
+  committed: boolean
+  cancelled: boolean
+  dirtyTx: boolean
+}
+
+export interface ImportProgressEvent {
+  tabId: string
+  target: string
+  batchIndex: number
+  totalBatches: number
+  insertedRows: number
+  totalRows: number
+}
+
 interface PipelineParam {
   key: string
   label: string
@@ -1068,6 +1096,9 @@ export const azurApi = {
     callAPI('ImportAPI', 'PreviewImportFile', req),
   buildImportBatches: (req: ImportBuildRequest): Promise<ImportBuildResult> =>
     callAPI('ImportAPI', 'BuildImportBatches', req),
+  executeBulkImport: (req: ImportBulkRequest): Promise<ImportBulkResult> =>
+    callAPI('ImportAPI', 'ExecuteBulkImport', req),
+  cancelImport: (tabId: string): Promise<void> => callAPI('ImportAPI', 'CancelTab', tabId),
 
   // Local Update Channel (UpdaterAPI)
   checkForUpdate: (silent: boolean): Promise<UpdateCheckResult> => callAPI('UpdaterAPI', 'CheckForUpdate', silent),

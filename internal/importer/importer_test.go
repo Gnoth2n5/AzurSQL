@@ -206,3 +206,104 @@ func TestAutoDateAndMergeDuplicates(t *testing.T) {
 		t.Fatal("expected missing key column error for overwrite mode")
 	}
 }
+
+func TestPrepareBulkInsert(t *testing.T) {
+	dir := t.TempDir()
+	csvPath := filepath.Join(dir, "bulk.csv")
+	content := "NAME,QTY,DT_KNOWN,DT_CUSTOM,DT_NLS,RAW_ID\n" +
+		"Alice,12.50,2026-12-24 08:30:00,24-12-2026,2026-12-24,A1\n" +
+		"Bob,,12/25/2026 02:15:00 PM,,25-DEC-26,B2\n" +
+		"Carol,-0.005,2026/12/26,26-12-2026,,C3\n"
+	if err := os.WriteFile(csvPath, []byte(content), 0o644); err != nil {
+		t.Fatalf("write bulk.csv: %v", err)
+	}
+
+	cols := []ColumnMap{
+		{SourceIndex: 0, SourceName: "NAME", TargetColumn: "NAME", DataType: "VARCHAR2", Include: true},
+		{SourceIndex: 1, SourceName: "QTY", TargetColumn: "QTY", DataType: "NUMBER", Include: true},
+		{SourceIndex: 2, SourceName: "DT_KNOWN", TargetColumn: "DT_KNOWN", DataType: "DATE", Include: true},
+		{SourceIndex: 3, SourceName: "DT_CUSTOM", TargetColumn: "DT_CUSTOM", DataType: "DATE", SqlExpr: "TO_DATE(#, 'DD-MM-YYYY')", Include: true},
+		{SourceIndex: 4, SourceName: "DT_NLS", TargetColumn: "DT_NLS", DataType: "DATE", Include: true},
+		{SourceIndex: 5, SourceName: "RAW_ID", TargetColumn: "COMBO", DataType: "VARCHAR2", SqlExpr: "# || '-' || #", Include: true},
+		{SourceIndex: 0, SourceName: "STATIC", TargetColumn: "SRC", DataType: "VARCHAR2", SqlExpr: "'EXCEL'", Include: true},
+	}
+
+	plan, err := PrepareBulkInsert(BuildRequest{
+		FilePath:      csvPath,
+		HasHeader:     true,
+		TrimValues:    true,
+		TargetMode:    "table",
+		TargetOwner:   "LMS",
+		TargetTable:   "BULK_TBL",
+		DuplicateMode: "normal",
+		BatchSize:     2,
+		Columns:       cols,
+	})
+	if err != nil {
+		t.Fatalf("PrepareBulkInsert failed: %v", err)
+	}
+	wantSQL := "INSERT INTO LMS.BULK_TBL (NAME, QTY, DT_KNOWN, DT_CUSTOM, DT_NLS, COMBO, SRC) VALUES (:1, :2, :3, TO_DATE(:4, 'DD-MM-YYYY'), :5, :6 || '-' || :7, 'EXCEL')"
+	if plan.SQL != wantSQL {
+		t.Fatalf("unexpected SQL:\n got: %s\nwant: %s", plan.SQL, wantSQL)
+	}
+	if plan.TotalRows != 3 || plan.BatchSize != 2 {
+		t.Fatalf("unexpected plan counts: rows=%d batchSize=%d", plan.TotalRows, plan.BatchSize)
+	}
+	if len(plan.BindCols) != 7 || plan.BindCols[5] != 5 || plan.BindCols[6] != 5 {
+		t.Fatalf("unexpected BindCols: %+v", plan.BindCols)
+	}
+	if plan.Columns[0].Kind != BulkColString || plan.Columns[1].Kind != BulkColNumber || plan.Columns[2].Kind != BulkColTimestamp {
+		t.Fatalf("unexpected column kinds: %v %v %v", plan.Columns[0].Kind, plan.Columns[1].Kind, plan.Columns[2].Kind)
+	}
+	if plan.Columns[3].Kind != BulkColString || plan.Columns[4].Kind != BulkColString {
+		t.Fatalf("expected custom SqlExpr and unknown NLS date column to fall back to string, got %v / %v", plan.Columns[3].Kind, plan.Columns[4].Kind)
+	}
+	if plan.Columns[1].Strings[1].Valid || plan.Columns[1].Strings[2].String != "-0.005" {
+		t.Fatalf("unexpected NUMBER column values: %+v", plan.Columns[1].Strings)
+	}
+	if !plan.Columns[2].Timestamps[1].Valid || plan.Columns[2].Timestamps[1].Time.Hour() != 14 {
+		t.Fatalf("unexpected parsed PM timestamp: %+v", plan.Columns[2].Timestamps[1])
+	}
+
+	// Row range subset (data rows 2..3).
+	sub, err := PrepareBulkInsert(BuildRequest{
+		FilePath:    csvPath,
+		HasHeader:   true,
+		TrimValues:  true,
+		StartRow:    2,
+		EndRow:      3,
+		TargetTable: "BULK_TBL",
+		Columns:     cols[:1],
+	})
+	if err != nil {
+		t.Fatalf("PrepareBulkInsert range failed: %v", err)
+	}
+	if sub.TotalRows != 2 || sub.Columns[0].Strings[0].String != "Bob" || sub.Columns[0].Strings[1].String != "Carol" {
+		t.Fatalf("unexpected row range result: %+v", sub.Columns[0].Strings)
+	}
+
+	// Invalid NUMBER must fail clearly.
+	badCSV := filepath.Join(dir, "bad.csv")
+	if err := os.WriteFile(badCSV, []byte("QTY\nabc\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := PrepareBulkInsert(BuildRequest{
+		FilePath:    badCSV,
+		HasHeader:   true,
+		TargetTable: "BULK_TBL",
+		Columns:     []ColumnMap{{SourceIndex: 0, TargetColumn: "QTY", DataType: "NUMBER", Include: true}},
+	}); err == nil {
+		t.Fatal("expected invalid NUMBER error")
+	}
+
+	// Reject non-normal duplicate mode.
+	if _, err := PrepareBulkInsert(BuildRequest{
+		FilePath:      csvPath,
+		HasHeader:     true,
+		TargetTable:   "BULK_TBL",
+		DuplicateMode: "overwrite",
+		Columns:       cols[:1],
+	}); err == nil {
+		t.Fatal("expected error for overwrite duplicateMode")
+	}
+}

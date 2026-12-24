@@ -4,8 +4,10 @@ import {
   azurApi,
   isWailsRuntime,
   type ColumnDetail,
+  type ImportBulkResult,
   type ImportColumnMap,
   type ImportPreviewResult,
+  type ImportProgressEvent,
   type PipelineStep
 } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
@@ -76,7 +78,7 @@ export const useImportStore = defineStore('importer', () => {
   const targetTable = ref('')
   const targetParam = ref('IMPORT_KEYS')
   const duplicateMode = ref<'normal' | 'overwrite' | 'ignore'>('normal')
-  const batchSize = ref(100)
+  const batchSize = ref(500)
   const beforeImportMode = ref<BeforeImportMode>('keep')
   const commitAfterImport = ref(false)
   const lastResult = ref<ImportResultSummary | null>(null)
@@ -157,7 +159,7 @@ export const useImportStore = defineStore('importer', () => {
     targetTable.value = step.importTargetTable || ''
     targetParam.value = step.importTargetParam || 'IMPORT_KEYS'
     duplicateMode.value = step.importDuplicateMode || 'normal'
-    batchSize.value = step.importBatchSize || 100
+    batchSize.value = step.importBatchSize || 500
     beforeImportMode.value = 'keep'
     commitAfterImport.value = false
 
@@ -287,7 +289,7 @@ export const useImportStore = defineStore('importer', () => {
       targetOwner: targetOwner.value,
       targetTable: targetTable.value,
       duplicateMode: duplicateMode.value,
-      batchSize: batchSize.value || 100,
+      batchSize: batchSize.value || 500,
       columns: columns.value.map((c) => ({ ...c }))
     }
   }
@@ -306,7 +308,7 @@ export const useImportStore = defineStore('importer', () => {
         importTargetTable: targetTable.value,
         importTargetParam: targetParam.value.trim().toUpperCase() || 'IMPORT_KEYS',
         importDuplicateMode: duplicateMode.value,
-        importBatchSize: batchSize.value || 100,
+        importBatchSize: batchSize.value || 500,
         importColumns: columns.value.map((c) => ({ ...c }))
       },
       preview.value
@@ -321,6 +323,7 @@ export const useImportStore = defineStore('importer', () => {
     statusText.value = 'Cancelling import...'
     const tabId = connStore.activeTab?.tabId
     if (tabId && isWailsRuntime()) {
+      azurApi.cancelImport(tabId).catch(() => {})
       azurApi.cancelTab(tabId).catch(() => {})
     }
     logClient('WARN', 'Import cancel requested', `table=${targetOwner.value}.${targetTable.value}`)
@@ -390,7 +393,60 @@ export const useImportStore = defineStore('importer', () => {
 
     importing.value = true
     const startedAt = performance.now()
+    let offProgress: (() => void) | null = null
     try {
+      // Fast path: Normal table insert runs natively in Go using go-ora Array Bind.
+      if (duplicateMode.value === 'normal' && isWailsRuntime()) {
+        statusText.value = `Preparing bulk import into ${fullTarget}...`
+        offProgress = azurApi.onEvent('import:progress', (raw) => {
+          const ev = raw as ImportProgressEvent | undefined
+          if (!ev || ev.tabId !== tab.tabId) return
+          statusText.value = `Importing batch ${ev.batchIndex} / ${ev.totalBatches} (${ev.insertedRows} / ${ev.totalRows} rows)...`
+        })
+        logClient(
+          'INFO',
+          'Import started (bulk array-bind)',
+          `target=${fullTarget} env=${env} file=${filePath.value} dupMode=normal batchSize=${batchSize.value || 500} before=${beforeMode} commit=${commitAfterImport.value}`
+        )
+        const res: ImportBulkResult = await azurApi.executeBulkImport({
+          tabId: tab.tabId,
+          build: buildRequest(),
+          beforeMode,
+          commitAfterImport: commitAfterImport.value
+        })
+        if (tab.session && Boolean(tab.session.dirtyTx) !== Boolean(res.dirtyTx)) {
+          connStore.updateTabSession({ ...tab.session, dirtyTx: res.dirtyTx })
+        }
+        if (res.totalRows === 0) {
+          statusText.value = 'No non-empty rows found to import.'
+          logClient('WARN', 'Import skipped (0 rows)', `target=${fullTarget} file=${filePath.value}`)
+          return
+        }
+        if (res.cancelled) {
+          statusText.value = `Cancelled at ${res.insertedRows} / ${res.totalRows} row(s).`
+          logClient('WARN', 'Import cancelled', `target=${fullTarget} inserted=${res.insertedRows}/${res.totalRows}`)
+          toast.warn(`Import cancelled at ${res.insertedRows} / ${res.totalRows} row(s). Existing uncommitted work can be rolled back (Shift+F10).`)
+          return
+        }
+        if (res.committed) {
+          logClient('INFO', 'Import completed & committed', `target=${res.target} rows=${res.insertedRows} batches=${res.batches} elapsedMs=${res.elapsedMs} mode=array-bind`)
+          toast.success(`Imported & committed ${res.insertedRows} row(s) into ${res.target}.`)
+        } else {
+          logClient('INFO', 'Import completed (uncommitted)', `target=${res.target} rows=${res.insertedRows} batches=${res.batches} elapsedMs=${res.elapsedMs} mode=array-bind`)
+          toast.success(`Imported ${res.insertedRows} row(s) into ${res.target} (uncommitted — F10 to Commit).`)
+        }
+        lastResult.value = {
+          target: res.target,
+          rows: res.insertedRows,
+          batches: res.batches,
+          elapsedMs: res.elapsedMs,
+          committed: res.committed,
+          rolledBack: false
+        }
+        statusText.value = `Completed: ${res.insertedRows} row(s) in ${res.batches} batch(es), ${res.elapsedMs} ms — ${res.committed ? 'Committed' : 'Uncommitted'}`
+        return
+      }
+
       const built = await azurApi.buildImportBatches(buildRequest())
       const batches = built.batches || []
       if (batches.length === 0) {
@@ -496,6 +552,7 @@ export const useImportStore = defineStore('importer', () => {
       logClient('ERROR', 'Import failed', `target=${fullTarget} err=${msg}`)
       toast.error('Import failed: ' + msg)
     } finally {
+      if (offProgress) offProgress()
       importing.value = false
     }
   }

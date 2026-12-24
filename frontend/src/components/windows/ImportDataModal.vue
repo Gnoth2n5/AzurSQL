@@ -269,7 +269,7 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
               <div class="imp-opt-controls">
                 <label class="imp-inline-field">
                   <span>Batch Size</span>
-                  <input v-model.number="store.batchSize" type="number" min="1" max="500" style="width: 68px;" />
+                  <input v-model.number="store.batchSize" type="number" min="1" max="2000" style="width: 68px;" />
                 </label>
                 <label v-if="store.mode === 'standalone'" class="imp-check">
                   <input v-model="store.commitAfterImport" type="checkbox" />

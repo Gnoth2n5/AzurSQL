@@ -591,8 +591,9 @@ export const usePipelineStore = defineStore('pipeline', () => {
           rt.status = 'done'
           rt.metric = `${rt.rows.length}${rt.hasMore ? '+' : ''} rows · ${rt.elapsedMs}ms`
         } else if (step.type === 'import_file') {
-          const mode = step.importTargetMode === 'param' ? 'param' : 'table'
-          const built = await azurApi.buildImportBatches({
+          const mode: 'table' | 'param' = step.importTargetMode === 'param' ? 'param' : 'table'
+          const dupMode = step.importDuplicateMode || 'normal'
+          const buildReq = {
             filePath: step.importFilePath || '',
             sheetName: step.importSheet || '',
             delimiter: step.importDelimiter || ',',
@@ -602,10 +603,33 @@ export const usePipelineStore = defineStore('pipeline', () => {
             targetMode: mode,
             targetOwner: step.importTargetOwner || tab?.session?.username || '',
             targetTable: step.importTargetTable || '',
-            duplicateMode: step.importDuplicateMode || 'normal',
-            batchSize: step.importBatchSize || 100,
+            duplicateMode: dupMode,
+            batchSize: step.importBatchSize || (dupMode === 'normal' ? 500 : 100),
             columns: step.importColumns || []
-          })
+          }
+          if (!dryRun && mode === 'table' && dupMode === 'normal' && isWailsRuntime()) {
+            const res = await azurApi.executeBulkImport({
+              tabId,
+              build: buildReq,
+              beforeMode: 'keep',
+              commitAfterImport: false
+            })
+            if (tab?.session && Boolean(tab.session.dirtyTx) !== Boolean(res.dirtyTx)) {
+              connStore.updateTabSession({ ...tab.session, dirtyTx: res.dirtyTx })
+            }
+            if (res.cancelled) {
+              throw new Error('Import cancelled by user.')
+            }
+            if (step.autoRollback && res.insertedRows > 0) {
+              hasExecutedAutoRollbackDml = true
+            }
+            rt.importedRows = res.insertedRows
+            rt.elapsedMs = res.elapsedMs || Math.round(performance.now() - stepStart)
+            rt.status = 'done'
+            rt.metric = `${res.insertedRows} inserted · ${rt.elapsedMs}ms`
+            continue
+          }
+          const built = await azurApi.buildImportBatches(buildReq)
           if (mode === 'param') {
             const pKey = (step.importTargetParam || 'IMPORT_KEYS').trim().toUpperCase()
             st.paramValues[pKey] = built.extractedValues || ''
@@ -885,6 +909,7 @@ export const usePipelineStore = defineStore('pipeline', () => {
     const st = tabsMap[tabId]
     if (!st || !st.running) return
     st.cancelRequested = true
+    azurApi.cancelImport(tabId).catch(() => {})
     azurApi.cancelTab(tabId).catch(() => {})
   }
 

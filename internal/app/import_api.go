@@ -6,6 +6,7 @@ import (
 
 	"azursql/internal/applog"
 	"azursql/internal/importer"
+	"azursql/internal/services"
 
 	"github.com/wailsapp/wails/v2/pkg/runtime"
 )
@@ -13,10 +14,11 @@ import (
 // ImportAPI exposes the standalone, reusable Excel/CSV Data Import module to the Wails frontend.
 type ImportAPI struct {
 	ctx context.Context
+	svc *services.ImportService
 }
 
-func NewImportAPI() *ImportAPI {
-	return &ImportAPI{}
+func NewImportAPI(svc *services.ImportService) *ImportAPI {
+	return &ImportAPI{svc: svc}
 }
 
 func (a *ImportAPI) SetContext(ctx context.Context) {
@@ -61,4 +63,27 @@ func (a *ImportAPI) BuildImportBatches(req importer.BuildRequest) (res importer.
 	applog.Info("IMPORT", "Build batches file=%q mode=%s target=%s.%s dupMode=%s rows=%d batches=%d",
 		req.FilePath, res.TargetMode, req.TargetOwner, req.TargetTable, req.DuplicateMode, res.TotalRows, len(res.Batches))
 	return res, nil
+}
+
+func (a *ImportAPI) ExecuteBulkImport(req services.BulkImportRequest) (res services.BulkImportResult, err error) {
+	defer recoverErr("ExecuteBulkImport", &err)
+	if a.svc == nil {
+		return res, errors.New("import service unavailable")
+	}
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	res, err = a.svc.ExecuteBulkImport(ctx, req)
+	if err != nil {
+		applog.Error("IMPORT", "ExecuteBulkImport failed tab=%s file=%q err=%v", req.TabID, req.Build.FilePath, err)
+		return res, err
+	}
+	return res, nil
+}
+
+func (a *ImportAPI) CancelTab(tabID string) {
+	if a.svc != nil {
+		a.svc.CancelTab(tabID)
+	}
 }

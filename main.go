@@ -135,6 +135,7 @@ func main() {
 	planSvc := services.NewPlanService(sessMgr, testRepo)
 	searchSvc := services.NewSearchService(drv, sessMgr, emitter)
 	monitorSvc := services.NewMonitorService(sessMgr)
+	importSvc := services.NewImportService(sessMgr, emitter)
 
 	applyRuntimeSettings := func(s config.AppSettings) {
 		sessMgr.SetMode(oracle.SessionMode(s.SessionMode))
@@ -165,6 +166,7 @@ func main() {
 		programSvc.CancelInvalidCompile(tabID)
 		testSvc.CancelTab(tabID)
 		searchSvc.CancelTab(tabID)
+		importSvc.CancelTab(tabID)
 	})
 	queryAPI := app.NewQueryAPI(querySvc, repo, paths.DataDir)
 	browserAPI := app.NewBrowserAPI(browserSvc, browserRepo)
@@ -175,7 +177,7 @@ func main() {
 	pluginAPI := app.NewPluginAPI(pluginMgr, querySvc)
 	pipelineStore := pipeline.NewStore(filepath.Join(paths.DataDir, "pipelines"))
 	pipelineAPI := app.NewPipelineAPI(pipelineStore, repo, paths.DataDir)
-	importAPI := app.NewImportAPI()
+	importAPI := app.NewImportAPI(importSvc)
 	updaterAPI := app.NewUpdaterAPI(paths, repo)
 
 	if err := wails.Run(&options.App{
@@ -267,6 +269,7 @@ func main() {
 				programSvc.CancelInvalidCompile(s.TabID)
 				testSvc.CancelTab(s.TabID)
 				searchSvc.CancelTab(s.TabID)
+				importSvc.CancelTab(s.TabID)
 			}
 			sessMgr.Stop()
 			pluginMgr.Close()
