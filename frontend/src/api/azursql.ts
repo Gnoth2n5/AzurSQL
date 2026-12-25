@@ -675,7 +675,50 @@ interface PluginExtensionInfo {
 }
 
 export type PipelineParamKind = 'string' | 'number' | 'csv_strings' | 'raw'
-export type PipelineStepType = 'select' | 'import_file' | 'export' | 'dml' | 'plsql' | 'condition' | 'manual_commit'
+export interface BatchExportRequest {
+  tabId: string
+  sql: string
+  format: 'xlsx' | 'sql' | 'both'
+  fileMode: 'combined' | 'per_query'
+  basePath: string
+  continueOnError: boolean
+  skipEmpty: boolean
+}
+
+export interface BatchExportItemResult {
+  index: number
+  name: string
+  tableName: string
+  status: 'ok' | 'empty' | 'error' | 'cancelled'
+  rowCount: number
+  elapsedMs: number
+  error?: string
+  files?: string[]
+}
+
+export interface BatchExportResult {
+  outputDir: string
+  primaryFiles: string[]
+  items: BatchExportItemResult[]
+  totalQueries: number
+  successCount: number
+  emptyCount: number
+  errorCount: number
+  totalRows: number
+  totalElapsedMs: number
+  cancelled: boolean
+}
+
+export interface BatchExportProgressEvent {
+  tabId: string
+  current: number
+  total: number
+  name: string
+  status: string
+  rows: number
+}
+
+export type PipelineStepType = 'select' | 'import_file' | 'export' | 'batch_export' | 'dml' | 'plsql' | 'condition' | 'manual_commit'
 
 export interface ImportColumnMap {
   sourceIndex: number
@@ -774,10 +817,13 @@ export interface PipelineStep {
   enabled: boolean
   sql?: string
   stopIfEmpty?: boolean
-  exportFormat?: 'xlsx' | 'csv' | 'sql'
+  exportFormat?: 'xlsx' | 'csv' | 'sql' | 'both'
   exportDir?: string
   exportTemplate?: string
   sourceStepId?: string
+  continueOnError?: boolean
+  batchFileMode?: 'combined' | 'per_query'
+  skipEmpty?: boolean
   unsafeGuard?: boolean
   autoRollback?: boolean
   requireCheckOnPrd?: boolean
@@ -933,6 +979,8 @@ export const azurApi = {
   resolveExportTarget: (dir: string, fileName: string, format: string): Promise<ExportTargetInfo> =>
     callAPI('QueryAPI', 'ResolveExportTarget', dir, fileName, format),
   exportResult: (req: ExportRequest): Promise<ExportSummary> => callAPI('QueryAPI', 'ExportResult', req),
+  executeBatchExport: (req: BatchExportRequest): Promise<BatchExportResult> =>
+    callAPI('QueryAPI', 'ExecuteBatchExport', req),
 
   // BrowserAPI
   listOwners: (tabId: string): Promise<string[]> => callAPI('BrowserAPI', 'ListOwners', tabId),

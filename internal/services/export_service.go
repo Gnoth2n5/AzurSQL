@@ -197,16 +197,8 @@ func exportCSV(path string, cols []ColumnMeta, iter func(func([]CellValue) error
 	return count, w.Error()
 }
 
-func exportSQLInserts(path string, tableName string, cols []ColumnMeta, iter func(func([]CellValue) error) (int, error)) (int, error) {
-	f, err := os.Create(path)
-	if err != nil {
-		return 0, err
-	}
-	defer f.Close()
-
-	bw := bufio.NewWriter(f)
-
-	// Exclude synthetic ROWID column from INSERT statements.
+func buildSQLInsertPrefix(tableName string, cols []ColumnMeta) (string, []int) {
+	// Exclude synthetic ROWID and hidden columns from INSERT statements.
 	exportIdx := make([]int, 0, len(cols))
 	colNames := make([]string, 0, len(cols))
 	for i, c := range cols {
@@ -217,35 +209,54 @@ func exportSQLInserts(path string, tableName string, cols []ColumnMeta, iter fun
 		colNames = append(colNames, `"`+strings.ReplaceAll(c.Name, `"`, `""`)+`"`)
 	}
 	prefix := fmt.Sprintf(`INSERT INTO %s (%s) VALUES (`, tableName, strings.Join(colNames, ", "))
+	return prefix, exportIdx
+}
+
+func formatSQLInsertValue(col ColumnMeta, cell CellValue) string {
+	if cell.IsNull || col.IsBinary {
+		return "NULL"
+	}
+	dbT := strings.ToUpper(col.DatabaseType)
+	txt := cell.Text
+	switch {
+	case strings.Contains(dbT, "DATE") || strings.Contains(dbT, "TIME"):
+		esc := strings.ReplaceAll(txt, "'", "''")
+		trimmed := strings.TrimSpace(txt)
+		switch {
+		case reISOTimestampTZFrac.MatchString(trimmed):
+			return fmt.Sprintf("TO_TIMESTAMP_TZ('%s', 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')", esc)
+		case reISOTimestampTZ.MatchString(trimmed):
+			return fmt.Sprintf("TO_TIMESTAMP_TZ('%s', 'YYYY-MM-DD HH24:MI:SS TZH:TZM')", esc)
+		case reISOTimestampFrac.MatchString(trimmed):
+			return fmt.Sprintf("TO_TIMESTAMP('%s', 'YYYY-MM-DD HH24:MI:SS.FF')", esc)
+		default:
+			return fmt.Sprintf("TO_DATE('%s', 'YYYY-MM-DD HH24:MI:SS')", esc)
+		}
+	case strings.Contains(dbT, "NUM") || strings.Contains(dbT, "INT") || strings.Contains(dbT, "FLOAT"):
+		return txt
+	default:
+		return "'" + strings.ReplaceAll(txt, "'", "''") + "'"
+	}
+}
+
+func exportSQLInserts(path string, tableName string, cols []ColumnMeta, iter func(func([]CellValue) error) (int, error)) (int, error) {
+	f, err := os.Create(path)
+	if err != nil {
+		return 0, err
+	}
+	defer f.Close()
+
+	bw := bufio.NewWriter(f)
+	prefix, exportIdx := buildSQLInsertPrefix(tableName, cols)
 
 	count, err := iter(func(row []CellValue) error {
 		vals := make([]string, 0, len(exportIdx))
 		for _, ci := range exportIdx {
-			if ci >= len(row) || row[ci].IsNull {
+			if ci >= len(row) {
 				vals = append(vals, "NULL")
 				continue
 			}
-			dbT := strings.ToUpper(cols[ci].DatabaseType)
-			txt := row[ci].Text
-			switch {
-			case strings.Contains(dbT, "DATE") || strings.Contains(dbT, "TIME"):
-				esc := strings.ReplaceAll(txt, "'", "''")
-				trimmed := strings.TrimSpace(txt)
-				switch {
-				case reISOTimestampTZFrac.MatchString(trimmed):
-					vals = append(vals, fmt.Sprintf("TO_TIMESTAMP_TZ('%s', 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')", esc))
-				case reISOTimestampTZ.MatchString(trimmed):
-					vals = append(vals, fmt.Sprintf("TO_TIMESTAMP_TZ('%s', 'YYYY-MM-DD HH24:MI:SS TZH:TZM')", esc))
-				case reISOTimestampFrac.MatchString(trimmed):
-					vals = append(vals, fmt.Sprintf("TO_TIMESTAMP('%s', 'YYYY-MM-DD HH24:MI:SS.FF')", esc))
-				default:
-					vals = append(vals, fmt.Sprintf("TO_DATE('%s', 'YYYY-MM-DD HH24:MI:SS')", esc))
-				}
-			case strings.Contains(dbT, "NUM") || strings.Contains(dbT, "INT") || strings.Contains(dbT, "FLOAT"):
-				vals = append(vals, txt)
-			default:
-				vals = append(vals, "'"+strings.ReplaceAll(txt, "'", "''")+"'")
-			}
+			vals = append(vals, formatSQLInsertValue(cols[ci], row[ci]))
 		}
 		_, werr := fmt.Fprintf(bw, "%s%s);\n", prefix, strings.Join(vals, ", "))
 		return werr

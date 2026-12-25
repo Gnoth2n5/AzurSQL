@@ -19,6 +19,7 @@ const (
 	StepSelect       StepType = "select"
 	StepImportFile   StepType = "import_file"
 	StepExport       StepType = "export"
+	StepBatchExport  StepType = "batch_export"
 	StepDML          StepType = "dml"
 	StepPLSQL        StepType = "plsql"
 	StepCondition    StepType = "condition"
@@ -54,6 +55,9 @@ type StepDef struct {
 	ExportDir         string   `json:"exportDir,omitempty"`
 	ExportTemplate    string   `json:"exportTemplate,omitempty"`
 	SourceStepID      string   `json:"sourceStepId,omitempty"`
+	ContinueOnError   bool     `json:"continueOnError,omitempty"`
+	BatchFileMode     string   `json:"batchFileMode,omitempty"` // combined | per_query
+	SkipEmpty         *bool    `json:"skipEmpty,omitempty"`
 	UnsafeGuard       bool     `json:"unsafeGuard,omitempty"`
 	AutoRollback      bool     `json:"autoRollback,omitempty"`
 	RequireCheckOnPrd bool     `json:"requireCheckOnPrd,omitempty"`

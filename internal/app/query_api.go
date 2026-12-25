@@ -172,3 +172,20 @@ func (a *QueryAPI) ExportResult(req services.ExportRequest) (services.ExportSumm
 		sum.Format, len(req.Rows), sum.RowCount, req.StreamAll, elapsedMs, sum.FilePath)
 	return sum, nil
 }
+
+func (a *QueryAPI) ExecuteBatchExport(req services.BatchExportRequest) (services.BatchExportResult, error) {
+	ctx := a.ctx
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	applog.Info("BATCH_EXPORT", "Started tab=%s format=%s fileMode=%s continueOnError=%t skipEmpty=%t basePath=%s",
+		req.TabID, req.Format, req.FileMode, req.ContinueOnError, req.SkipEmpty, req.BasePath)
+	res, err := a.query.ExecuteBatchExport(ctx, req)
+	if err != nil {
+		applog.Error("BATCH_EXPORT", "Failed tab=%s basePath=%s err=%v", req.TabID, req.BasePath, err)
+		return res, err
+	}
+	applog.Info("BATCH_EXPORT", "Finished tab=%s total=%d ok=%d empty=%d err=%d rows=%d elapsedMs=%d cancelled=%t",
+		req.TabID, res.TotalQueries, res.SuccessCount, res.EmptyCount, res.ErrorCount, res.TotalRows, res.TotalElapsedMs, res.Cancelled)
+	return res, nil
+}

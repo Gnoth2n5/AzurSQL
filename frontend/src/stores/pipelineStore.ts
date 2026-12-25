@@ -3,6 +3,8 @@ import { reactive, ref } from 'vue'
 import {
   azurApi,
   isWailsRuntime,
+  type BatchExportProgressEvent,
+  type BatchExportResult,
   type CellValue,
   type ColumnMeta,
   type ImportPreviewResult,
@@ -41,6 +43,7 @@ export interface StepRuntimeState {
   conditionActual: string
   conditionPassed: boolean | null
   renderedSql: string
+  batchResult: BatchExportResult | null
 }
 
 export interface PipelineTabState {
@@ -116,7 +119,8 @@ function emptyStepRuntime(): StepRuntimeState {
     dbmsOutput: [],
     conditionActual: '',
     conditionPassed: null,
-    renderedSql: ''
+    renderedSql: '',
+    batchResult: null
   }
 }
 
@@ -454,7 +458,7 @@ export const usePipelineStore = defineStore('pipeline', () => {
     if (!isWailsRuntime()) return
     const next: Record<string, string> = {}
     for (const step of st.draft.steps) {
-      if (step.type !== 'select' && step.type !== 'dml' && step.type !== 'plsql') continue
+      if (step.type !== 'select' && step.type !== 'batch_export' && step.type !== 'dml' && step.type !== 'plsql') continue
       try {
         next[step.id] = await azurApi.renderPipelineSQL(step.sql || '', st.draft.params, st.paramValues)
       } catch (e) {
@@ -477,6 +481,7 @@ export const usePipelineStore = defineStore('pipeline', () => {
       (s) =>
         s.enabled &&
         (s.type === 'select' ||
+          s.type === 'batch_export' ||
           s.type === 'dml' ||
           s.type === 'plsql' ||
           (s.type === 'import_file' && s.importTargetMode !== 'param'))
@@ -573,7 +578,16 @@ export const usePipelineStore = defineStore('pipeline', () => {
           rt.elapsedMs = Math.round(performance.now() - stepStart)
           const res0 = resp.results?.[0]
           if (!res0) throw new Error(`Step "${step.name}" returned no result set.`)
-          if (res0.error) throw new Error(res0.error)
+          if (res0.error) {
+            if (step.continueOnError) {
+              rt.status = 'error'
+              rt.error = res0.error
+              rt.metric = 'Error (continued)'
+              st.expanded[step.id] = true
+              continue
+            }
+            throw new Error(res0.error)
+          }
           rt.columns = res0.columns || []
           rt.rows = res0.rows || []
           rt.hasMore = Boolean(res0.hasMore)
@@ -687,6 +701,11 @@ export const usePipelineStore = defineStore('pipeline', () => {
           const srcStep = findPriorSelectStep(steps, i, step.sourceStepId)
           if (!srcStep) throw new Error(`Export step "${step.name}" requires an earlier SELECT step.`)
           const srcRT = getRT(srcStep.id)
+          if (srcStep.continueOnError && (srcRT.status === 'error' || srcRT.columns.length === 0)) {
+            rt.status = 'skipped'
+            rt.metric = 'Skipped (source error)'
+            continue
+          }
           if (srcRT.columns.length === 0) {
             throw new Error(`Source step "${srcStep.name}" has no columns to export.`)
           }
@@ -702,9 +721,11 @@ export const usePipelineStore = defineStore('pipeline', () => {
             rt.metric = 'Preview path'
             st.expanded[step.id] = true
           } else {
+            const singleFmt: 'xlsx' | 'csv' | 'sql' =
+              step.exportFormat === 'csv' || step.exportFormat === 'sql' ? step.exportFormat : 'xlsx'
             const summary = await azurApi.exportResult({
               filePath: outPath,
-              format: step.exportFormat || 'xlsx',
+              format: singleFmt,
               tableName: srcStep.name.replace(/\s+/g, '_').toUpperCase(),
               resultId: srcRT.resultId,
               streamAll: Boolean(srcRT.hasMore && srcRT.resultId),
@@ -716,6 +737,60 @@ export const usePipelineStore = defineStore('pipeline', () => {
             rt.elapsedMs = Math.round(performance.now() - stepStart)
             rt.status = 'done'
             rt.metric = `${summary.rowCount} rows · .${summary.format}`
+          }
+        } else if (step.type === 'batch_export') {
+          const rendered = await azurApi.renderPipelineSQL(step.sql || '', st.draft.params, st.paramValues)
+          rt.renderedSql = rendered
+          const fmt: 'xlsx' | 'sql' | 'both' =
+            step.exportFormat === 'sql' || step.exportFormat === 'both' ? step.exportFormat : 'xlsx'
+          const fileMode: 'combined' | 'per_query' =
+            step.batchFileMode === 'per_query' ? 'per_query' : 'combined'
+          const basePath = await azurApi.prepareExportPath(
+            step.exportTemplate || 'BATCH_{{date}}_{{time}}',
+            step.exportDir || '',
+            st.paramValues
+          )
+          rt.exportPath = basePath
+          if (dryRun) {
+            rt.elapsedMs = Math.round(performance.now() - stepStart)
+            rt.status = 'done'
+            rt.metric = `Dry-run (${fileMode === 'per_query' ? 'per query' : 'combined'} · ${fmt})`
+            st.expanded[step.id] = true
+            continue
+          }
+          const offProgress = azurApi.onEvent('batch-export:progress', (raw) => {
+            const ev = raw as BatchExportProgressEvent | undefined
+            if (!ev || ev.tabId !== tabId) return
+            rt.metric = `${ev.current}/${ev.total} · ${ev.name}`
+          })
+          try {
+            const res = await azurApi.executeBatchExport({
+              tabId,
+              sql: rendered,
+              format: fmt,
+              fileMode,
+              basePath,
+              continueOnError: step.continueOnError !== false,
+              skipEmpty: step.skipEmpty !== false
+            })
+            rt.batchResult = res
+            rt.exportPath = res.primaryFiles?.[0] || res.outputDir
+            rt.exportedRows = res.totalRows
+            rt.elapsedMs = res.totalElapsedMs || Math.round(performance.now() - stepStart)
+            st.expanded[step.id] = true
+            if (res.cancelled) {
+              throw new Error('Batch export cancelled by user.')
+            }
+            if (step.continueOnError === false && res.errorCount > 0) {
+              const firstErr = res.items.find((it) => it.status === 'error')?.error || 'Batch export failed.'
+              rt.status = 'error'
+              rt.error = firstErr
+              throw new Error(firstErr)
+            }
+            rt.status = 'done'
+            rt.metric = `${res.successCount}/${res.totalQueries} OK${res.errorCount ? ` · ${res.errorCount} err` : ''} · ${res.totalRows} rows`
+          } finally {
+            offProgress()
           }
         } else if (step.type === 'dml') {
           if (dryRun) {

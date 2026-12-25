@@ -44,6 +44,7 @@ const STEP_CATALOG: Array<{ type: PipelineStepType; badge: string; label: string
   { type: 'select', badge: 'SELECT', label: 'Query (SELECT)', desc: 'Fetch rows and optionally stop if 0 rows' },
   { type: 'import_file', badge: 'IMPORT', label: 'Import Excel / CSV', desc: 'Preview 10 rows, pick columns, insert or extract param' },
   { type: 'export', badge: 'EXPORT', label: 'Export File', desc: 'Save query results to .xlsx, .csv, or .sql' },
+  { type: 'batch_export', badge: 'BATCH', label: 'Batch Export (Multi-Query)', desc: 'Run multiple SELECTs to multi-sheet .xlsx, .sql, or per-query files' },
   { type: 'dml', badge: 'DML', label: 'Execute DML', desc: 'Run UPDATE / DELETE / INSERT (uncommitted)' },
   { type: 'plsql', badge: 'PL/SQL', label: 'PL/SQL Block', desc: 'Execute BEGIN...END with DBMS_OUTPUT' },
   { type: 'condition', badge: 'IF', label: 'Condition Gate', desc: 'Check rowCount/value and stop if false' },
@@ -53,7 +54,7 @@ const STEP_CATALOG: Array<{ type: PipelineStepType; badge: string; label: string
 const sqlSteps = computed(() =>
   st.value.draft.steps
     .map((step, idx) => ({ step, idx }))
-    .filter((e) => e.step.type === 'select' || e.step.type === 'dml' || e.step.type === 'plsql')
+    .filter((e) => e.step.type === 'select' || e.step.type === 'batch_export' || e.step.type === 'dml' || e.step.type === 'plsql')
 )
 
 const activeConfigStepIndex = computed(() => {
@@ -128,6 +129,7 @@ function stepTypeLabel(t: PipelineStepType): string {
   if (t === 'select') return 'SELECT'
   if (t === 'import_file') return 'IMPORT'
   if (t === 'export') return 'EXPORT'
+  if (t === 'batch_export') return 'BATCH'
   if (t === 'dml') return 'DML'
   if (t === 'plsql') return 'PL/SQL'
   if (t === 'condition') return 'IF'
@@ -152,6 +154,12 @@ function stepSubtitle(step: PipelineStep): string {
   if (step.type === 'export') {
     const dirLabel = step.exportDir ? baseFileName(step.exportDir) : 'data/export'
     return `Export .${step.exportFormat || 'xlsx'} · ${step.exportTemplate || ''} · ${dirLabel}`
+  }
+  if (step.type === 'batch_export') {
+    const fmtLabel = step.exportFormat === 'both' ? '.xlsx + .sql' : `.${step.exportFormat || 'xlsx'}`
+    const modeLabel = step.batchFileMode === 'per_query' ? 'per query' : 'combined'
+    const dirLabel = step.exportDir ? baseFileName(step.exportDir) : 'data/export'
+    return `Batch ${fmtLabel} (${modeLabel}) · ${step.exportTemplate || 'BATCH_{{date}}_{{time}}'} · ${dirLabel}`
   }
   if (step.type === 'dml') {
     return step.unsafeGuard ? 'Uncommitted DML · Unsafe Guard enabled' : 'Uncommitted DML'
@@ -218,6 +226,7 @@ function addStep(type: PipelineStepType) {
     select: 'Query Step',
     import_file: 'Import Excel / CSV',
     export: 'Export File',
+    batch_export: 'Batch Export',
     dml: 'Update Data',
     plsql: 'PL/SQL Block',
     condition: 'Condition Gate',
@@ -231,15 +240,25 @@ function addStep(type: PipelineStepType) {
     sql:
       type === 'select'
         ? 'SELECT * FROM dual'
+        : type === 'batch_export'
+          ? "-- Optional hints: -- @sheet: MY_SHEET  /  -- @table: OWNER.TABLE\nSELECT * FROM dual;"
         : type === 'dml'
           ? 'UPDATE target_table\nSET status = 1\nWHERE id = 1'
           : type === 'plsql'
             ? "BEGIN\n  DBMS_OUTPUT.PUT_LINE('Step completed');\nEND;"
             : '',
     stopIfEmpty: type === 'select',
-    exportFormat: type === 'export' ? 'xlsx' : undefined,
-    exportDir: type === 'export' ? '' : undefined,
-    exportTemplate: type === 'export' ? 'EXPORT_{{date}}.xlsx' : undefined,
+    exportFormat: type === 'export' || type === 'batch_export' ? 'xlsx' : undefined,
+    exportDir: type === 'export' || type === 'batch_export' ? '' : undefined,
+    exportTemplate:
+      type === 'export'
+        ? 'EXPORT_{{date}}.xlsx'
+        : type === 'batch_export'
+          ? 'BATCH_{{date}}_{{time}}'
+          : undefined,
+    continueOnError: type === 'batch_export' ? true : undefined,
+    batchFileMode: type === 'batch_export' ? 'combined' : undefined,
+    skipEmpty: type === 'batch_export' ? true : undefined,
     unsafeGuard: type === 'dml',
     autoRollback: type === 'dml' || type === 'plsql' || type === 'import_file',
     requireCheckOnPrd: type === 'manual_commit',
@@ -484,6 +503,13 @@ function handleSwitchPipeline(e: Event) {
 
 function handleStepTypeChange(step: PipelineStep, raw: string) {
   step.type = raw as PipelineStepType
+  if (step.type === 'batch_export') {
+    if (!step.exportFormat || step.exportFormat === 'csv') step.exportFormat = 'xlsx'
+    if (!step.batchFileMode) step.batchFileMode = 'combined'
+    if (!step.exportTemplate) step.exportTemplate = 'BATCH_{{date}}_{{time}}'
+    if (step.continueOnError === undefined) step.continueOnError = true
+    if (step.skipEmpty === undefined) step.skipEmpty = true
+  }
   store.markConfigDirty(props.tabId)
 }
 
@@ -808,6 +834,84 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                   </div>
                 </template>
 
+                <!-- BATCH EXPORT result -->
+                <template v-else-if="step.type === 'batch_export'">
+                  <div v-if="st.lastMode === 'dry' && !rtOf(step.id)?.batchResult" class="sc-export-row">
+                    <div>
+                      <span class="muted-txt">Preview base path: </span>
+                      <span class="mono">{{ rtOf(step.id)?.exportPath }}</span>
+                    </div>
+                    <span class="mono">
+                      {{ step.batchFileMode === 'per_query' ? 'per query' : 'combined' }} ·
+                      {{ step.exportFormat === 'both' ? '.xlsx + .sql' : '.' + (step.exportFormat || 'xlsx') }}
+                    </span>
+                  </div>
+                  <div v-else-if="rtOf(step.id)?.batchResult" class="be-res">
+                    <div class="be-summary-bar">
+                      <div class="be-files">
+                        <span class="muted-txt">{{ step.batchFileMode === 'per_query' ? 'Output: ' : 'Saved: ' }}</span>
+                        <button
+                          v-for="fp in rtOf(step.id)!.batchResult!.primaryFiles"
+                          :key="fp"
+                          class="link-btn mono"
+                          @click="openExportedFile(fp)"
+                        >
+                          {{ fp }}
+                        </button>
+                      </div>
+                      <div class="be-stats mono">
+                        <span>{{ rtOf(step.id)!.batchResult!.totalQueries }} queries</span>
+                        <span class="be-ok">{{ rtOf(step.id)!.batchResult!.successCount }} OK</span>
+                        <span v-if="rtOf(step.id)!.batchResult!.emptyCount" class="muted-txt">{{ rtOf(step.id)!.batchResult!.emptyCount }} empty</span>
+                        <span v-if="rtOf(step.id)!.batchResult!.errorCount" class="be-err">{{ rtOf(step.id)!.batchResult!.errorCount }} err</span>
+                        <span>{{ rtOf(step.id)!.batchResult!.totalRows }} rows</span>
+                        <span>{{ rtOf(step.id)!.batchResult!.totalElapsedMs }}ms</span>
+                      </div>
+                    </div>
+                    <div class="sc-table-wrap">
+                      <table class="sc-table">
+                        <thead>
+                          <tr>
+                            <th class="col-num">#</th>
+                            <th>Sheet / File</th>
+                            <th>Target Table</th>
+                            <th>Status</th>
+                            <th>Rows</th>
+                            <th>Time</th>
+                            <th>Details / Error</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="it in rtOf(step.id)!.batchResult!.items" :key="it.index">
+                            <td class="col-num mono">{{ it.index }}</td>
+                            <td class="mono">{{ it.name }}</td>
+                            <td class="mono">{{ it.tableName }}</td>
+                            <td>
+                              <span class="be-badge mono" :class="'be-st-' + it.status">{{ it.status.toUpperCase() }}</span>
+                            </td>
+                            <td class="mono">{{ it.rowCount }}</td>
+                            <td class="mono">{{ it.elapsedMs }}ms</td>
+                            <td class="mono">
+                              <span v-if="it.error" class="be-err">{{ it.error }}</span>
+                              <template v-else-if="step.batchFileMode === 'per_query' && it.files?.length">
+                                <button
+                                  v-for="qf in it.files"
+                                  :key="qf"
+                                  class="link-btn mono be-qf-link"
+                                  @click="openExportedFile(qf)"
+                                >
+                                  {{ baseFileName(qf) }}
+                                </button>
+                              </template>
+                              <span v-else class="muted-txt">—</span>
+                            </td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </template>
+
                 <!-- DML result -->
                 <template v-else-if="step.type === 'dml'">
                   <div class="sc-dml-box">
@@ -959,10 +1063,16 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                   <!-- ponytail: plain monospace textarea keeps modal lightweight; swap to MonacoSqlEditor if full autocomplete is needed -->
                   <textarea v-model="activeConfigStep.sql" rows="10" class="mono sc-textarea" @input="store.markConfigDirty(tabId)"></textarea>
                 </div>
-                <label v-if="activeConfigStep.type === 'select'" class="rd-check">
-                  <input v-model="activeConfigStep.stopIfEmpty" type="checkbox" @change="store.markConfigDirty(tabId)" />
-                  <span>Stop pipeline safely if 0 rows returned</span>
-                </label>
+                <template v-if="activeConfigStep.type === 'select'">
+                  <label class="rd-check">
+                    <input v-model="activeConfigStep.stopIfEmpty" type="checkbox" @change="store.markConfigDirty(tabId)" />
+                    <span>Stop pipeline safely if 0 rows returned</span>
+                  </label>
+                  <label class="rd-check">
+                    <input v-model="activeConfigStep.continueOnError" type="checkbox" @change="store.markConfigDirty(tabId)" />
+                    <span>Continue pipeline if this query fails (e.g. ORA-00942)</span>
+                  </label>
+                </template>
                 <template v-else-if="activeConfigStep.type === 'dml'">
                   <label class="rd-check">
                     <input v-model="activeConfigStep.unsafeGuard" type="checkbox" @change="store.markConfigDirty(tabId)" />
@@ -983,6 +1093,81 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                     <span>Auto-rollback transaction if a later step fails</span>
                   </label>
                 </template>
+              </template>
+
+              <!-- Batch Export Config -->
+              <template v-else-if="activeConfigStep.type === 'batch_export'">
+                <div class="rd-field">
+                  <span>SELECT Statements <span class="muted-txt">(separated by <code>;</code> — optional <code>-- @sheet:</code> / <code>-- @table:</code> hints)</span></span>
+                  <div v-if="st.draft.params.length" class="chip-row">
+                    <button v-for="p in st.draft.params" :key="p.key" class="chip mono" @click="insertToken(activeConfigStep, ':' + p.key)">
+                      :{{ p.key }}
+                    </button>
+                  </div>
+                  <textarea
+                    v-model="activeConfigStep.sql"
+                    rows="12"
+                    class="mono sc-textarea"
+                    placeholder="-- @sheet: SERVICE_TAG&#10;SELECT * FROM ppservicetag WHERE plant = :PLANT;&#10;&#10;SELECT * FROM tibcoeai.tmpps021_n WHERE pino IN (:DN) AND ncmp = :PLANT;"
+                    @input="store.markConfigDirty(tabId)"
+                  ></textarea>
+                </div>
+                <div class="rd-row">
+                  <label class="rd-field flex-1">
+                    <span>Output Format</span>
+                    <select v-model="activeConfigStep.exportFormat" @change="store.markConfigDirty(tabId)">
+                      <option value="xlsx">Excel (.xlsx)</option>
+                      <option value="sql">SQL Inserts (.sql)</option>
+                      <option value="both">Both (.xlsx + .sql)</option>
+                    </select>
+                  </label>
+                  <label class="rd-field flex-1">
+                    <span>File Layout</span>
+                    <select v-model="activeConfigStep.batchFileMode" @change="store.markConfigDirty(tabId)">
+                      <option value="combined">Combined (1 multi-sheet .xlsx / 1 .sql)</option>
+                      <option value="per_query">Split per Query (1 file per query in subfolder)</option>
+                    </select>
+                  </label>
+                </div>
+                <div class="rd-field">
+                  <span>Output Folder</span>
+                  <div class="rd-row" style="align-items: center;">
+                    <input
+                      v-model="activeConfigStep.exportDir"
+                      class="mono flex-1"
+                      :placeholder="defaultExportDir || 'Default: data/export'"
+                      @input="store.markConfigDirty(tabId)"
+                    />
+                    <button @click="browseExportDir(activeConfigStep)">Browse...</button>
+                    <button
+                      v-if="activeConfigStep.exportDir"
+                      title="Use default data/export folder"
+                      @click="activeConfigStep.exportDir = ''; store.markConfigDirty(tabId)"
+                    >
+                      Reset
+                    </button>
+                  </div>
+                </div>
+                <label class="rd-field">
+                  <span>Output Name Template <span v-pre class="muted-txt">(base name without extension — supports {{date}}, {{time}}, {{datetime}}, {{PARAM}})</span></span>
+                  <input v-model="activeConfigStep.exportTemplate" class="mono" placeholder="BATCH_{{PLANT}}_{{date}}_{{time}}" @input="store.markConfigDirty(tabId)" />
+                </label>
+                <label class="rd-check">
+                  <input
+                    :checked="activeConfigStep.continueOnError !== false"
+                    type="checkbox"
+                    @change="activeConfigStep.continueOnError = ($event.target as HTMLInputElement).checked; store.markConfigDirty(tabId)"
+                  />
+                  <span>Continue on error (skip missing tables like ORA-00942 and record in summary)</span>
+                </label>
+                <label class="rd-check">
+                  <input
+                    :checked="activeConfigStep.skipEmpty !== false"
+                    type="checkbox"
+                    @change="activeConfigStep.skipEmpty = ($event.target as HTMLInputElement).checked; store.markConfigDirty(tabId)"
+                  />
+                  <span>Skip empty results (do not create empty sheets or files for 0-row queries)</span>
+                </label>
               </template>
 
               <!-- Export Config -->
@@ -1595,6 +1780,8 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
 .ty-select { background: var(--bg-selected); color: var(--accent); }
 .ty-import_file { background: var(--env-qas-bg); color: var(--env-qas-fg); }
 .ty-export { background: var(--env-dev-bg); color: var(--env-dev-fg); }
+.ty-batch_export { background: #e6f4ea; color: #137333; }
+[data-theme='night'] .ty-batch_export { background: #1d3525; color: #81c995; }
 .ty-dml { background: var(--env-prd-bg); color: var(--env-prd-fg); }
 .ty-plsql { background: var(--bg-subtle); color: var(--text-primary); }
 .ty-condition { background: var(--bg-selected); color: var(--env-dev-fg); }
@@ -1937,4 +2124,32 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
   gap: 6px;
 }
 .stmt-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.be-res { display: flex; flex-direction: column; }
+.be-summary-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 8px;
+  padding: 7px 10px;
+  background: var(--bg-subbar);
+  border-bottom: 1px solid var(--border-color);
+  font-size: 11px;
+}
+.be-files { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; min-width: 0; }
+.be-stats { display: flex; align-items: center; gap: 10px; font-size: 11px; }
+.be-ok { color: var(--env-dev-fg); font-weight: 600; }
+.be-err { color: var(--danger); font-weight: 600; }
+.be-badge {
+  display: inline-block;
+  padding: 1px 6px;
+  border-radius: 3px;
+  font-size: 10px;
+  font-weight: 600;
+}
+.be-st-ok { background: var(--env-dev-bg); color: var(--env-dev-fg); }
+.be-st-empty { background: var(--bg-subtle); color: var(--text-muted); }
+.be-st-error { background: var(--env-prd-bg); color: var(--danger); }
+.be-st-cancelled { background: var(--env-qas-bg); color: var(--env-qas-fg); }
+.be-qf-link { margin-right: 8px; }
 </style>
