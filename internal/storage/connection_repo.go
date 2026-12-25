@@ -442,9 +442,6 @@ func normalizeAppSettings(s config.AppSettings) config.AppSettings {
 	if s.GridFontSize < 9 || s.GridFontSize > 22 {
 		s.GridFontSize = def.GridFontSize
 	}
-	if strings.TrimSpace(s.DateFormat) == "" {
-		s.DateFormat = def.DateFormat
-	}
 	if s.NumberFormat != "grouped" {
 		s.NumberFormat = "plain"
 	}

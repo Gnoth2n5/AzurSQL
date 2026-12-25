@@ -1314,14 +1314,6 @@ function getCellDisplay(rowKey: number, origColIdx: number): { text: string; isN
 function formatDisplayCell(rawText: string, col: ColumnMeta | undefined): string {
   if (!rawText || !col || col.isRowId || col.isLob || col.isBinary) return rawText
   const dbType = (col.databaseType || '').toUpperCase()
-  if (dbType.includes('DATE') || dbType.includes('TIME')) {
-    const fmt = connStore.settings.dateFormat
-    const m = /^(\d{4})-(\d{2})-(\d{2})(?:\s+(\d{2}:\d{2}:\d{2}))?/.exec(rawText)
-    if (m) {
-      if (fmt === 'YYYY-MM-DD') return `${m[1]}-${m[2]}-${m[3]}`
-      if (fmt === 'DD/MM/YYYY HH24:MI:SS') return m[4] ? `${m[3]}/${m[2]}/${m[1]} ${m[4]}` : `${m[3]}/${m[2]}/${m[1]}`
-    }
-  }
   if (connStore.settings.numberFormat === 'grouped' && (dbType.includes('NUM') || dbType.includes('INT') || dbType.includes('DEC') || dbType.includes('FLOAT'))) {
     const m = /^(-?\d+)(\.\d+)?$/.exec(rawText.trim())
     if (m) {

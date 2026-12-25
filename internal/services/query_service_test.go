@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"azursql/internal/oracle"
 
@@ -196,5 +197,97 @@ func TestQueryServicePaginationBatchAndExport(t *testing.T) {
 	}
 	if info, err := mgr.CommitTab("tab-1"); err != nil || info.DirtyTx {
 		t.Fatalf("CommitTab failed: %+v err=%v", info, err)
+	}
+}
+
+func TestFormatOracleTimeAndEditPlaceholder(t *testing.T) {
+	loc := time.FixedZone("ICT", 7*3600)
+	tWhole := time.Date(2026, 12, 25, 13, 50, 12, 0, loc)
+	tFrac := time.Date(2026, 12, 25, 13, 50, 12, 123456000, loc)
+
+	cases := []struct {
+		name   string
+		val    time.Time
+		dbType string
+		want   string
+	}{
+		{"date whole", tWhole, "DATE", "2026-12-25 13:50:12"},
+		{"timestamp whole", tWhole, "TimeStampDTY", "2026-12-25 13:50:12"},
+		{"timestamp frac", tFrac, "TimeStampDTY", "2026-12-25 13:50:12.123456"},
+		{"timestamp tz dty whole", tWhole, "TimeStampTZ_DTY", "2026-12-25 13:50:12 +07:00"},
+		{"timestamp tz dty frac", tFrac, "TimeStampTZ_DTY", "2026-12-25 13:50:12.123456 +07:00"},
+		{"timestamp with time zone frac", tFrac, "TIMESTAMP WITH TIME ZONE", "2026-12-25 13:50:12.123456 +07:00"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := formatCellValue(tc.val, ColumnMeta{DatabaseType: tc.dbType})
+			if got.Text != tc.want {
+				t.Fatalf("formatCellValue(%s) = %q, want %q", tc.dbType, got.Text, tc.want)
+			}
+		})
+	}
+
+	colTypes := map[string]string{
+		"D":   "DATE",
+		"TS":  "TimeStampDTY",
+		"TST": "TimeStampTZ_DTY",
+	}
+	phCases := []struct {
+		col  string
+		val  string
+		want string
+	}{
+		{"D", "2026-12-25 13:50:12", "TO_DATE(:1, 'YYYY-MM-DD HH24:MI:SS')"},
+		{"TS", "2026-12-25 13:50:12.123456", "TO_TIMESTAMP(:1, 'YYYY-MM-DD HH24:MI:SS.FF')"},
+		{"TST", "2026-12-25 13:50:12 +07:00", "TO_TIMESTAMP_TZ(:1, 'YYYY-MM-DD HH24:MI:SS TZH:TZM')"},
+		{"TST", "2026-12-25 13:50:12.123456 +07:00", "TO_TIMESTAMP_TZ(:1, 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')"},
+	}
+	for _, pc := range phCases {
+		got, _ := formatEditPlaceholder(pc.col, pc.val, colTypes, 1)
+		if got != pc.want {
+			t.Fatalf("formatEditPlaceholder(%s, %q) = %q, want %q", pc.col, pc.val, got, pc.want)
+		}
+	}
+
+	mgr := oracle.NewSessionManager(&sqliteMockDriver{}, oracle.NoopEmitter{})
+	defer mgr.Stop()
+	qs := NewQueryService(mgr, oracle.NoopEmitter{})
+	sqlPath := filepath.Join(t.TempDir(), "ts.sql")
+	_, err := qs.ExportResult(context.Background(), ExportRequest{
+		FilePath:  sqlPath,
+		Format:    "sql",
+		TableName: "EVENTS",
+		Columns: []ColumnMeta{
+			{Name: "D", DatabaseType: "DATE"},
+			{Name: "TS", DatabaseType: "TimeStampDTY"},
+			{Name: "TST", DatabaseType: "TimeStampTZ_DTY"},
+			{Name: "TST_WHOLE", DatabaseType: "TimeStampTZ_DTY"},
+		},
+		Rows: [][]CellValue{
+			{
+				{Text: "2026-12-25 13:50:12"},
+				{Text: "2026-12-25 13:50:12.123456"},
+				{Text: "2026-12-25 13:50:12.123456 +07:00"},
+				{Text: "2026-12-25 13:50:12 +07:00"},
+			},
+		},
+	})
+	if err != nil {
+		t.Fatalf("ExportResult sql: %v", err)
+	}
+	raw, err := os.ReadFile(sqlPath)
+	if err != nil {
+		t.Fatalf("ReadFile: %v", err)
+	}
+	sqlText := string(raw)
+	for _, want := range []string{
+		"TO_DATE('2026-12-25 13:50:12', 'YYYY-MM-DD HH24:MI:SS')",
+		"TO_TIMESTAMP('2026-12-25 13:50:12.123456', 'YYYY-MM-DD HH24:MI:SS.FF')",
+		"TO_TIMESTAMP_TZ('2026-12-25 13:50:12.123456 +07:00', 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')",
+		"TO_TIMESTAMP_TZ('2026-12-25 13:50:12 +07:00', 'YYYY-MM-DD HH24:MI:SS TZH:TZM')",
+	} {
+		if !strings.Contains(sqlText, want) {
+			t.Fatalf("expected SQL export to contain %q, got:\n%s", want, sqlText)
+		}
 	}
 }

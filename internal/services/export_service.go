@@ -225,11 +225,22 @@ func exportSQLInserts(path string, tableName string, cols []ColumnMeta, iter fun
 				vals = append(vals, "NULL")
 				continue
 			}
-			dbT := cols[ci].DatabaseType
+			dbT := strings.ToUpper(cols[ci].DatabaseType)
 			txt := row[ci].Text
 			switch {
-			case strings.Contains(dbT, "DATE") || strings.Contains(dbT, "TIMESTAMP"):
-				vals = append(vals, fmt.Sprintf("TO_DATE('%s', 'YYYY-MM-DD HH24:MI:SS')", strings.ReplaceAll(txt, "'", "''")))
+			case strings.Contains(dbT, "DATE") || strings.Contains(dbT, "TIME"):
+				esc := strings.ReplaceAll(txt, "'", "''")
+				trimmed := strings.TrimSpace(txt)
+				switch {
+				case reISOTimestampTZFrac.MatchString(trimmed):
+					vals = append(vals, fmt.Sprintf("TO_TIMESTAMP_TZ('%s', 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')", esc))
+				case reISOTimestampTZ.MatchString(trimmed):
+					vals = append(vals, fmt.Sprintf("TO_TIMESTAMP_TZ('%s', 'YYYY-MM-DD HH24:MI:SS TZH:TZM')", esc))
+				case reISOTimestampFrac.MatchString(trimmed):
+					vals = append(vals, fmt.Sprintf("TO_TIMESTAMP('%s', 'YYYY-MM-DD HH24:MI:SS.FF')", esc))
+				default:
+					vals = append(vals, fmt.Sprintf("TO_DATE('%s', 'YYYY-MM-DD HH24:MI:SS')", esc))
+				}
 			case strings.Contains(dbT, "NUM") || strings.Contains(dbT, "INT") || strings.Contains(dbT, "FLOAT"):
 				vals = append(vals, txt)
 			default:

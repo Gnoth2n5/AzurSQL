@@ -903,11 +903,13 @@ func inspectColumns(rows *sql.Rows) ([]ColumnMeta, int, error) {
 }
 
 var (
-	reISOTimestampFrac = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+$`)
-	reISODateTime      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$`)
-	reISODateOnly      = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
-	reDMYDateTime      = regexp.MustCompile(`^\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}:\d{2}$`)
-	reDMYDateOnly      = regexp.MustCompile(`^\d{2}/\d{2}/\d{4}$`)
+	reISOTimestampTZFrac = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+[+-]\d{2}:\d{2}$`)
+	reISOTimestampTZ     = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\s+[+-]\d{2}:\d{2}$`)
+	reISOTimestampFrac   = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+$`)
+	reISODateTime        = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}$`)
+	reISODateOnly        = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+	reDMYDateTime        = regexp.MustCompile(`^\d{2}/\d{2}/\d{4}\s+\d{2}:\d{2}:\d{2}$`)
+	reDMYDateOnly        = regexp.MustCompile(`^\d{2}/\d{2}/\d{4}$`)
 )
 
 func isRowIDRewriteFallbackErr(err error) bool {
@@ -927,6 +929,10 @@ func formatEditPlaceholder(colName, val string, colTypes map[string]string, idx 
 	if strings.Contains(dbType, "DATE") || strings.Contains(dbType, "TIME") {
 		trimmed := strings.TrimSpace(val)
 		switch {
+		case reISOTimestampTZFrac.MatchString(trimmed):
+			return fmt.Sprintf("TO_TIMESTAMP_TZ(:%d, 'YYYY-MM-DD HH24:MI:SS.FF TZH:TZM')", idx), trimmed
+		case reISOTimestampTZ.MatchString(trimmed):
+			return fmt.Sprintf("TO_TIMESTAMP_TZ(:%d, 'YYYY-MM-DD HH24:MI:SS TZH:TZM')", idx), trimmed
 		case reISOTimestampFrac.MatchString(trimmed):
 			return fmt.Sprintf("TO_TIMESTAMP(:%d, 'YYYY-MM-DD HH24:MI:SS.FF')", idx), trimmed
 		case reISODateTime.MatchString(trimmed):
@@ -1004,7 +1010,7 @@ func formatCellValue(v any, col ColumnMeta) CellValue {
 			ByteLen: len(val),
 		}
 	case time.Time:
-		return CellValue{Text: val.Format("2006-01-02 15:04:05")}
+		return CellValue{Text: formatOracleTime(val, col.DatabaseType)}
 	case string:
 		return CellValue{
 			Text:    truncateStr(val, DefaultMaxCellLen),
@@ -1015,6 +1021,21 @@ func formatCellValue(v any, col ColumnMeta) CellValue {
 		s := fmt.Sprint(val)
 		return CellValue{Text: s}
 	}
+}
+
+func formatOracleTime(val time.Time, databaseType string) string {
+	dbType := strings.ToUpper(databaseType)
+	hasTZ := strings.Contains(dbType, "TZ") || strings.Contains(dbType, "TIME ZONE")
+	if hasTZ {
+		if val.Nanosecond() != 0 {
+			return val.Format("2006-01-02 15:04:05.999999999 -07:00")
+		}
+		return val.Format("2006-01-02 15:04:05 -07:00")
+	}
+	if val.Nanosecond() != 0 {
+		return val.Format("2006-01-02 15:04:05.999999999")
+	}
+	return val.Format("2006-01-02 15:04:05")
 }
 
 func truncateStr(s string, maxLen int) string {

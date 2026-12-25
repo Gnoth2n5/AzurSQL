@@ -33,7 +33,6 @@ export interface AppSettings {
   gridCopyWithHeader: boolean
   dbmsOutputDefault: boolean
   dbmsOutputBufferSize: number
-  dateFormat: string
   numberFormat: 'plain' | 'grouped'
   gridFontSize: number
 

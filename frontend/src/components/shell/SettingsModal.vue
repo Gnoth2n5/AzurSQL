@@ -374,15 +374,6 @@ function envColorReset() {
             </div>
 
             <div class="fld">
-              <label>Date Display Format:</label>
-              <select v-model="form.dateFormat">
-                <option value="YYYY-MM-DD HH24:MI:SS">YYYY-MM-DD HH24:MI:SS</option>
-                <option value="DD/MM/YYYY HH24:MI:SS">DD/MM/YYYY HH24:MI:SS</option>
-                <option value="YYYY-MM-DD">YYYY-MM-DD</option>
-              </select>
-            </div>
-
-            <div class="fld">
               <label>Number Display Format:</label>
               <select v-model="form.numberFormat">
                 <option value="plain">Plain (1234567.89)</option>

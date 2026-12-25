@@ -26,7 +26,6 @@ type AppSettings struct {
 	GridCopyWithHeader   bool   `json:"gridCopyWithHeader"`
 	DbmsOutputDefault    bool   `json:"dbmsOutputDefault"`
 	DbmsOutputBufferSize int    `json:"dbmsOutputBufferSize"` // 0 = unlimited
-	DateFormat           string `json:"dateFormat"`           // YYYY-MM-DD HH24:MI:SS | DD/MM/YYYY HH24:MI:SS | YYYY-MM-DD
 	NumberFormat         string `json:"numberFormat"`         // plain | grouped
 	GridFontSize         int    `json:"gridFontSize"`
 
@@ -127,7 +126,6 @@ func DefaultSettings() AppSettings {
 		GridCopyWithHeader:        false,
 		DbmsOutputDefault:         false,
 		DbmsOutputBufferSize:      0,
-		DateFormat:                "YYYY-MM-DD HH24:MI:SS",
 		NumberFormat:              "plain",
 		GridFontSize:              12,
 		Theme:                     "classic",

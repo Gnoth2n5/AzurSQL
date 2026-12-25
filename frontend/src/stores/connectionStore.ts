@@ -78,7 +78,6 @@ export function createDefaultSettings(): AppSettings {
     gridCopyWithHeader: false,
     dbmsOutputDefault: false,
     dbmsOutputBufferSize: 0,
-    dateFormat: 'YYYY-MM-DD HH24:MI:SS',
     numberFormat: 'plain',
     gridFontSize: 12,
     theme: 'classic',
