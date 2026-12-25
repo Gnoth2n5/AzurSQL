@@ -519,7 +519,7 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 /* Context Menu */
 .ctx-menu {
   position: fixed;
-  z-index: 280;
+  z-index: 500;
   min-width: 180px;
   padding: 4px;
   background: var(--bg-surface);

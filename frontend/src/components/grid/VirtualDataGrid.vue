@@ -2979,13 +2979,14 @@ function onGridKeyDown(e: KeyboardEvent) {
     </div>
 
     <!-- PL/SQL Developer 14 Right-Click Context Menu -->
-    <div
-      v-if="ctxMenu.open"
-      class="ctx-menu"
-      :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
-      @click.stop
-      @mouseleave="ctxMenu.openSub = ''"
-    >
+    <Teleport to="body">
+      <div
+        v-if="ctxMenu.open"
+        class="ctx-menu"
+        :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+        @click.stop
+        @mouseleave="ctxMenu.openSub = ''"
+      >
       <div class="ctx-item" @mouseenter="ctxMenu.openSub = ''" @click="copySelection(false); ctxMenu.open = false">
         <span>Copy</span>
         <span class="ctx-sc">Ctrl+C</span>
@@ -3276,7 +3277,8 @@ function onGridKeyDown(e: KeyboardEvent) {
           </template>
         </div>
       </div>
-    </div>
+      </div>
+    </Teleport>
 
     <!-- Excel-style Column AutoFilter Popup -->
     <div
@@ -3855,6 +3857,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   z-index: var(--z-context);
   min-width: 196px;
   background: var(--bg-surface);
+  color: var(--text-primary);
   border: 1px solid var(--border-color);
   border-radius: 3px;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);

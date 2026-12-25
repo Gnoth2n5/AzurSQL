@@ -606,12 +606,13 @@ onUnmounted(() => {
     </div>
 
     <!-- Right-Click Context Menu -->
-    <div
-      v-if="ctxMenu.open"
-      class="sb-ctx"
-      :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
-      @click.stop
-    >
+    <Teleport to="body">
+      <div
+        v-if="ctxMenu.open"
+        class="sb-ctx"
+        :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }"
+        @click.stop
+      >
       <template v-if="ctxMenu.kind === 'conn' && ctxMenu.conn">
         <div class="sc-item" @click="handleConnectProfile(ctxMenu.conn, false); closeCtxMenu()">Connect</div>
         <div class="sc-item" @click="handleConnectProfile(ctxMenu.conn, true); closeCtxMenu()">Connect in New Tab</div>
@@ -651,7 +652,8 @@ onUnmounted(() => {
         <div class="sc-sep"></div>
         <div class="sc-item sc-danger" @click="handleDeleteFolder(ctxMenu.folder); closeCtxMenu()">Delete Folder...</div>
       </template>
-    </div>
+      </div>
+    </Teleport>
   </aside>
 </template>
 

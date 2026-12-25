@@ -679,7 +679,8 @@ async function ctxDrop(item: ObjectItem) {
     </template>
 
     <!-- Context Menu -->
-    <div v-if="ctxMenu.open && ctxMenu.item" class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
+    <Teleport to="body">
+      <div v-if="ctxMenu.open && ctxMenu.item" class="ctx-menu" :style="{ left: ctxMenu.x + 'px', top: ctxMenu.y + 'px' }">
       <div
         v-if="isRelationObject(ctxMenu.item.objectType)"
         class="ctx-item"
@@ -749,7 +750,8 @@ async function ctxDrop(item: ObjectItem) {
       </div>
       <div class="ctx-sep"></div>
       <div class="ctx-item danger" @click="ctxDrop(ctxMenu.item)">Drop {{ ctxMenu.item.objectType }}...</div>
-    </div>
+      </div>
+    </Teleport>
 
     <!-- Package Member Picker Modal for Test Window -->
     <div v-if="pkgMemberModal.open" class="pkg-modal-bg" @mousedown.self="pkgMemberModal.open = false">

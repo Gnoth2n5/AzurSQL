@@ -31,13 +31,13 @@
   --env-prd-fg: #C93B3B;
   --env-prd-bg: #FDECEC;
 
-  /* Layering Scale */
-  --z-dropdown: 120;
-  --z-context: 200;
-  --z-modal: 300;
-  --z-toast: 350;
-  --z-dialog: 400;
-  --z-drag: 420;
+  /* Layering Scale (above Monaco's 2575 overlay ceiling) */
+  --z-dropdown: 2600;
+  --z-modal: 3000;
+  --z-dialog: 3200;
+  --z-toast: 3400;
+  --z-context: 3500;
+  --z-drag: 3600;
 
   --editor-font: Consolas, "Cascadia Mono", "Courier New", monospace;
   --editor-font-size: 12px;

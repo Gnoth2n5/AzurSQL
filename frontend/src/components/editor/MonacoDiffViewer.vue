@@ -77,6 +77,7 @@ onMounted(() => {
   diffEditor = monacoApi.editor.createDiffEditor(hostRef.value, {
     theme: props.theme === 'night' ? 'azursql-night' : 'azursql-classic',
     automaticLayout: true,
+    fixedOverflowWidgets: true,
     originalEditable: Boolean(props.originalEditable) && !props.ignoreCase,
     readOnly: !(Boolean(props.modifiedEditable) && !props.ignoreCase),
     renderSideBySide: props.sideBySide,

@@ -230,6 +230,7 @@ onMounted(() => {
     theme: props.theme === 'night' ? 'azursql-night' : 'azursql-classic',
     readOnly: Boolean(props.readOnly),
     automaticLayout: true,
+    fixedOverflowWidgets: true,
     minimap: { enabled: false },
     scrollBeyondLastLine: false,
     lineNumbersMinChars: 4,
