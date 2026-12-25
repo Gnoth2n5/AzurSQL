@@ -381,6 +381,12 @@ function onKeyDown(e: KeyboardEvent) {
     e.preventDefault()
     e.stopPropagation()
     if (!prog.assistRefreshing) {
+      void prog.refreshColumnsAtCursor()
+    }
+  } else if (matchesShortcut(e, kb.reloadAllCols)) {
+    e.preventDefault()
+    e.stopPropagation()
+    if (!prog.assistRefreshing) {
       void prog.refreshAssistCache(undefined, true)
     }
   } else if ((e.ctrlKey || e.metaKey) && !e.altKey && e.key.toLowerCase() === 's') {

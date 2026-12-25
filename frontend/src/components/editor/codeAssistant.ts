@@ -167,6 +167,106 @@ function extractAliasTableMap(stmtText: string, cursorInStmt: number): Record<st
   return map
 }
 
+function lineColToOffset(text: string, line: number, col: number): number {
+  const targetLine = Math.max(1, line)
+  const targetCol = Math.max(1, col)
+  let curLine = 1
+  let lineStart = 0
+  for (let i = 0; i < text.length && curLine < targetLine; i++) {
+    if (text[i] === '\n') {
+      curLine++
+      lineStart = i + 1
+    }
+  }
+  return Math.min(text.length, lineStart + targetCol - 1)
+}
+
+function cleanIdent(raw: string): string {
+  return raw.replace(/"/g, '').trim().toUpperCase()
+}
+
+function isTableContextBefore(stmtText: string, startOffset: number): boolean {
+  const prefix = maskCommentsAndStrings(stmtText.slice(0, startOffset)).trimEnd()
+  return /\b(?:FROM|JOIN|UPDATE|INTO)\s*$/i.test(prefix) || /,\s*$/.test(prefix)
+}
+
+export function resolveTablesAtCursor(
+  sqlText: string,
+  cursorLine: number,
+  cursorCol: number
+): Array<{ owner: string; table: string }> {
+  if (!sqlText || !sqlText.trim()) return []
+  const cursorOffset = lineColToOffset(sqlText, cursorLine, cursorCol)
+  const { text: stmtText, cursorInStmt } = extractCurrentStatement(sqlText, cursorOffset)
+  if (!stmtText.trim()) return []
+
+  const aliasMap = extractAliasTableMap(stmtText, cursorInStmt)
+  const seen = new Set<string>()
+  const out: Array<{ owner: string; table: string }> = []
+  const pushUnique = (owner: string, table: string) => {
+    const o = cleanIdent(owner)
+    const t = cleanIdent(table)
+    if (!t || SQL_CLAUSE_STOPWORDS.has(t)) return
+    const key = `${o}.${t}`
+    if (seen.has(key)) return
+    seen.add(key)
+    out.push({ owner: o, table: t })
+  }
+
+  // Priority 1: Cursor immediately after qualifier dot (alias.|, alias.col|, OWNER.TABLE.col|)
+  const before = stmtText.slice(0, cursorInStmt)
+  const m2 = /([a-zA-Z0-9_$#"]+)\.([a-zA-Z0-9_$#"]+)\.([a-zA-Z0-9_$#"]*)$/.exec(before)
+  if (m2) {
+    pushUnique(m2[1], m2[2])
+    if (out.length > 0) return out
+  }
+  const m1 = /([a-zA-Z0-9_$#"]+)\.([a-zA-Z0-9_$#"]*)$/.exec(before)
+  if (m1) {
+    const q = cleanIdent(m1[1])
+    const right = cleanIdent(m1[2])
+    if (aliasMap[q]) {
+      pushUnique(aliasMap[q].owner, aliasMap[q].table)
+      if (out.length > 0) return out
+    } else if (right && isTableContextBefore(stmtText, m1.index)) {
+      pushUnique(q, right)
+      if (out.length > 0) return out
+    }
+  }
+
+  // Priority 2: Cursor directly on an identifier/table token (FROM tbl|, FROM owner.tb|l, SELECT a|.col)
+  const identCharRe = /[a-zA-Z0-9_$#".]/
+  let start = cursorInStmt
+  let end = cursorInStmt
+  while (start > 0 && identCharRe.test(stmtText[start - 1])) start--
+  while (end < stmtText.length && identCharRe.test(stmtText[end])) end++
+  const token = stmtText.slice(start, end)
+  if (token) {
+    const parts = token.split('.').map(cleanIdent)
+    if (parts.length === 2 && parts[0] && parts[1]) {
+      if (aliasMap[parts[0]]) {
+        pushUnique(aliasMap[parts[0]].owner, aliasMap[parts[0]].table)
+      } else if (!SQL_CLAUSE_STOPWORDS.has(parts[0]) && !SQL_CLAUSE_STOPWORDS.has(parts[1])) {
+        pushUnique(parts[0], parts[1])
+      }
+      if (out.length > 0) return out
+    } else if (parts.length === 1 && parts[0]) {
+      const w = parts[0]
+      if (aliasMap[w]) {
+        pushUnique(aliasMap[w].owner, aliasMap[w].table)
+      } else if (isTableContextBefore(stmtText, start)) {
+        pushUnique('', w)
+      }
+      if (out.length > 0) return out
+    }
+  }
+
+  // Priority 3: Fallback to all unique tables in the current statement
+  for (const entry of Object.values(aliasMap)) {
+    pushUnique(entry.owner, entry.table)
+  }
+  return out
+}
+
 function isRelationType(t: string): boolean {
   return t === 'TABLE' || t === 'VIEW' || t === 'MATERIALIZED VIEW' || t === 'SYNONYM'
 }

@@ -48,8 +48,10 @@ function keyHint(action: string, fallback: string): string {
   return formatShortcutBadge(store.settings.keyBindings?.[action], fallback)
 }
 
-type MenuName = 'file' | 'session' | 'tools' | 'configure' | 'plugins' | null
+type MenuName = 'file' | 'session' | 'tools' | 'configure' | 'plugins' | 'reloadCols' | null
 const openMenu = ref<MenuName>(null)
+const reloadSplitRef = ref<HTMLElement | null>(null)
+const reloadDropPos = ref<{ top: number; left: number }>({ top: 62, left: 8 })
 const navRoot = ref<HTMLElement | null>(null)
 const actionBarCollapsed = ref(false)
 const isMaximised = ref(true)
@@ -112,6 +114,20 @@ function handleToggleMaximise() {
 function handleClose() {
   openMenu.value = null
   window.runtime?.Quit?.()
+}
+
+function toggleReloadMenu() {
+  if (openMenu.value === 'reloadCols') {
+    openMenu.value = null
+    return
+  }
+  const rect = reloadSplitRef.value?.getBoundingClientRect()
+  if (rect) {
+    const dropW = 285
+    const left = Math.max(8, Math.min(window.innerWidth - dropW - 8, rect.right - dropW))
+    reloadDropPos.value = { top: Math.round(rect.bottom + 2), left: Math.round(left) }
+  }
+  openMenu.value = 'reloadCols'
 }
 
 function toggleMenu(m: Exclude<MenuName, null>) {
@@ -393,9 +409,16 @@ async function openPluginsFolder() {
           <div
             class="m-item"
             :class="{ disabled: !isConnected || prog.assistRefreshing }"
+            @click="isConnected && !prog.assistRefreshing && runAndClose(() => prog.refreshColumnsAtCursor())"
+          >
+            <span>{{ prog.assistRefreshing ? 'Reloading Columns...' : 'Reload Columns at Cursor' }}</span><span class="m-key">{{ keyHint('reloadCols', 'Ctrl+Shift+R') }}</span>
+          </div>
+          <div
+            class="m-item"
+            :class="{ disabled: !isConnected || prog.assistRefreshing }"
             @click="isConnected && !prog.assistRefreshing && runAndClose(() => prog.refreshAssistCache(undefined, true))"
           >
-            <span>{{ prog.assistRefreshing ? 'Refreshing Code Assistant...' : 'Refresh Code Assistant Cache' }}</span><span class="m-key">{{ keyHint('reloadCols', 'Ctrl+Shift+R') }}</span>
+            <span>Reload All Schema &amp; Columns</span><span class="m-key">{{ keyHint('reloadAllCols', 'Ctrl+Alt+Shift+R') }}</span>
           </div>
           <div class="m-sep"></div>
           <div class="m-item" @click="openDebugLog()">
@@ -617,15 +640,53 @@ async function openPluginsFolder() {
         <span class="tb-txt-opt">Diff</span>
       </button>
 
-      <button
-        :disabled="!isConnected || prog.assistRefreshing"
-        :title="`Reload Columns & Schema Cache (${keyHint('reloadCols', 'Ctrl+Shift+R')})`"
-        aria-label="Reload columns"
-        @click="prog.refreshAssistCache(undefined, true)"
-      >
-        <AppIcon name="refresh" :size="13" color="var(--accent)" />
-        <span class="tb-txt-opt">Reload Cols</span>
-      </button>
+      <div ref="reloadSplitRef" class="tb-split">
+        <button
+          class="tb-split-main"
+          :disabled="!isConnected || prog.assistRefreshing"
+          :title="`Reload Columns at Cursor (${keyHint('reloadCols', 'Ctrl+Shift+R')})`"
+          aria-label="Reload columns at cursor"
+          @click="prog.refreshColumnsAtCursor()"
+        >
+          <AppIcon name="refresh" :size="13" color="var(--accent)" />
+          <span class="tb-txt-opt">Reload Cols</span>
+        </button>
+        <button
+          class="tb-split-caret"
+          :disabled="!isConnected || prog.assistRefreshing"
+          title="Reload options"
+          aria-label="Reload columns menu"
+          @click.stop="toggleReloadMenu"
+        >
+          <AppIcon name="chevron-down" :size="10" />
+        </button>
+      </div>
+
+      <Teleport to="body">
+        <div
+          v-if="openMenu === 'reloadCols'"
+          class="tb-split-drop"
+          :style="{ top: reloadDropPos.top + 'px', left: reloadDropPos.left + 'px' }"
+          @mousedown.stop
+        >
+          <div
+            class="m-item"
+            :class="{ disabled: !isConnected || prog.assistRefreshing }"
+            @click="isConnected && !prog.assistRefreshing && runAndClose(() => prog.refreshColumnsAtCursor())"
+          >
+            <span>Reload Columns at Cursor</span>
+            <span class="m-key">{{ keyHint('reloadCols', 'Ctrl+Shift+R') }}</span>
+          </div>
+          <div
+            class="m-item"
+            :class="{ disabled: !isConnected || prog.assistRefreshing }"
+            @click="isConnected && !prog.assistRefreshing && runAndClose(() => prog.refreshAssistCache(undefined, true))"
+          >
+            <span>Reload All Schema &amp; Columns</span>
+            <span class="m-key">{{ keyHint('reloadAllCols', 'Ctrl+Alt+Shift+R') }}</span>
+          </div>
+        </div>
+      </Teleport>
     </div>
   </div>
 </template>
@@ -857,6 +918,33 @@ async function openPluginsFolder() {
   border-color: var(--danger);
   color: var(--danger);
   font-weight: 600;
+}
+.tb-split {
+  display: inline-flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.tb-split-main {
+  border-top-right-radius: 0;
+  border-bottom-right-radius: 0;
+  border-right: none;
+}
+.tb-split-caret {
+  border-top-left-radius: 0;
+  border-bottom-left-radius: 0;
+  padding: 0 5px;
+  min-width: 18px;
+}
+.tb-split-drop {
+  position: fixed;
+  z-index: var(--z-dropdown);
+  min-width: 285px;
+  background: var(--sb-bg);
+  color: var(--sb-text);
+  border: 1px solid var(--sb-border);
+  border-radius: 3px;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.3);
+  padding: 3px 0;
 }
 
 @media (max-width: 1120px) {

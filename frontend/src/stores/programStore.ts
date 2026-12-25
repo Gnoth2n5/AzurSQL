@@ -12,6 +12,7 @@ import { useConnectionStore } from './connectionStore'
 import { useToastStore } from './toastStore'
 import { useWorkspaceStore } from './workspaceStore'
 import { formatOracleSql } from '../components/editor/sqlFormatter'
+import { resolveTablesAtCursor } from '../components/editor/codeAssistant'
 
 export interface ProgramTabRuntime {
   tabId: string
@@ -586,6 +587,50 @@ export const useProgramStore = defineStore('program', () => {
     }
   }
 
+  async function refreshColumnsAtCursor(tabId = connStore.activeTabId) {
+    if (!tabId || !isWailsRuntime()) return
+    const t = connStore.tabs.find((x) => x.tabId === tabId)
+    if (!t?.session || t.session.status !== 'connected') {
+      toast.warn('Tab is not connected — select a connection first.')
+      return
+    }
+    if (assistRefreshInFlight.has(tabId)) return
+    const ws = useWorkspaceStore()
+    const snap = ws.getTabEditorSnapshot(tabId)
+    const targets = snap ? resolveTablesAtCursor(snap.text, snap.cursorLine, snap.cursorCol) : []
+    if (targets.length === 0) {
+      toast.info('No table found at cursor — use Reload All to refresh entire schema.')
+      return
+    }
+    const pk = profileKeyForTab(tabId)
+    assistRefreshInFlight.add(tabId)
+    assistRefreshing.value = assistRefreshInFlight.size > 0
+    try {
+      let totalCols = 0
+      for (const target of targets) {
+        await azurApi.invalidateColumnCache(pk, target.owner, target.table)
+        const cols = await azurApi.getTableColumns(tabId, pk, target.owner, target.table)
+        totalCols += cols.length
+      }
+      if (targets.length === 1) {
+        const label = targets[0].owner ? `${targets[0].owner}.${targets[0].table}` : targets[0].table
+        if (totalCols === 0) {
+          toast.warn(`No columns found for ${label}. Try Reload All Schema & Columns.`)
+        } else {
+          toast.success(`Reloaded ${label} (${totalCols} cols)`)
+        }
+      } else {
+        toast.success(`Reloaded ${targets.length} table(s) at cursor (${totalCols} cols)`)
+      }
+      ws.triggerSuggestTabEditor(tabId)
+    } catch (e) {
+      toast.error('Reload columns failed: ' + (e instanceof Error ? e.message : String(e)))
+    } finally {
+      assistRefreshInFlight.delete(tabId)
+      assistRefreshing.value = assistRefreshInFlight.size > 0
+    }
+  }
+
   return {
     programMap,
     diffMap,
@@ -619,6 +664,7 @@ export const useProgramStore = defineStore('program', () => {
     loadInvalidObjects,
     runInvalidCompile,
     cancelInvalidCompile,
-    refreshAssistCache
+    refreshAssistCache,
+    refreshColumnsAtCursor
   }
 })

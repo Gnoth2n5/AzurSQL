@@ -22,6 +22,16 @@ const browser = useBrowserStore()
 const editorRef = ref<InstanceType<typeof MonacoSqlEditor> | null>(null)
 
 onMounted(() => {
+  workspace.registerSnapshotProvider(props.tabId, () => {
+    return (
+      editorRef.value?.getEditorSnapshot() ?? {
+        text: st.value.script,
+        selectedText: '',
+        cursorLine: 1,
+        cursorCol: 1
+      }
+    )
+  })
   workspace.registerEditorActions(props.tabId, {
     formatSql: () => editorRef.value?.formatSql(),
     toggleComment: () => editorRef.value?.toggleLineComment(),
@@ -33,6 +43,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  workspace.unregisterSnapshotProvider(props.tabId)
   workspace.unregisterEditorActions(props.tabId)
 })
 

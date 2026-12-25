@@ -157,6 +157,10 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     return snapshotProviders.get(tabId)?.().selectedText ?? ''
   }
 
+  function getTabEditorSnapshot(tabId: string): SqlEditorSnapshot | null {
+    return snapshotProviders.get(tabId)?.() ?? null
+  }
+
   function ensureTabState(tabId: string): SqlTabRuntime {
     if (!stateMap[tabId]) {
       const initialSql = '-- Press F8 to execute statement at cursor\nSELECT USER, SYSDATE FROM DUAL;\n'
@@ -448,6 +452,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     triggerSuggestTabEditor,
     pasteAsInTabEditor,
     getTabSelectedText,
+    getTabEditorSnapshot,
     executeTab,
     cancelTab,
     fetchNext,

@@ -98,6 +98,7 @@ func DefaultKeyBindings() map[string]string {
 		"formatSql":     "Ctrl+Shift+F",
 		"toggleComment": "Ctrl+/",
 		"reloadCols":    "Ctrl+Shift+R",
+		"reloadAllCols": "Ctrl+Alt+Shift+R",
 		"pasteAsIn":     "Ctrl+Shift+I",
 	}
 }

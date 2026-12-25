@@ -10,6 +10,7 @@ export type ShortcutAction =
   | 'formatSql'
   | 'toggleComment'
   | 'reloadCols'
+  | 'reloadAllCols'
   | 'pasteAsIn'
 
 export const SHORTCUT_ORDER: ShortcutAction[] = [
@@ -24,6 +25,7 @@ export const SHORTCUT_ORDER: ShortcutAction[] = [
   'formatSql',
   'toggleComment',
   'reloadCols',
+  'reloadAllCols',
   'pasteAsIn'
 ]
 
@@ -38,7 +40,8 @@ export const SHORTCUT_LABELS: Record<ShortcutAction, string> = {
   toggleSidebar: 'Toggle Left Sidebar',
   formatSql: 'Format / Beautify SQL',
   toggleComment: 'Toggle Line Comment',
-  reloadCols: 'Reload Columns & Schema Cache',
+  reloadCols: 'Reload Columns at Cursor',
+  reloadAllCols: 'Reload All Schema & Columns',
   pasteAsIn: 'Paste as IN (...) List'
 }
 
@@ -54,6 +57,7 @@ export const DEFAULT_KEY_BINDINGS: Record<ShortcutAction, string> = {
   formatSql: 'Ctrl+Shift+F',
   toggleComment: 'Ctrl+/',
   reloadCols: 'Ctrl+Shift+R',
+  reloadAllCols: 'Ctrl+Alt+Shift+R',
   pasteAsIn: 'Ctrl+Shift+I'
 }
 

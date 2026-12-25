@@ -18,6 +18,16 @@ const workspace = useWorkspaceStore()
 const browser = useBrowserStore()
 
 onMounted(() => {
+  workspace.registerSnapshotProvider(props.tabId, () => {
+    return (
+      editorRef.value?.getEditorSnapshot() ?? {
+        text: activeSource.value,
+        selectedText: '',
+        cursorLine: 1,
+        cursorCol: 1
+      }
+    )
+  })
   workspace.registerEditorActions(props.tabId, {
     formatSql: () => editorRef.value?.formatSql(),
     toggleComment: () => editorRef.value?.toggleLineComment(),
@@ -29,6 +39,7 @@ onMounted(() => {
 })
 
 onUnmounted(() => {
+  workspace.unregisterSnapshotProvider(props.tabId)
   workspace.unregisterEditorActions(props.tabId)
 })
 
