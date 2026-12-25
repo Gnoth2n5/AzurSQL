@@ -83,6 +83,13 @@ import { useProgramStore } from '../../stores/programStore'
 import { useBrowserStore } from '../../stores/browserStore'
 import { useToastStore } from '../../stores/toastStore'
 import { useDialogStore } from '../../stores/dialogStore'
+import {
+  MAX_HTML_TABLE_ROWS,
+  MAX_IMAGE_TABLE_COLS,
+  MAX_IMAGE_TABLE_ROWS,
+  writeExcelTableToClipboard,
+  writeTableImageToClipboard
+} from './copyTableFormats'
 import LobModal from './LobModal.vue'
 import ExportResultModal from './ExportResultModal.vue'
 import ExportToLocalDBModal from './ExportToLocalDBModal.vue'
@@ -1753,6 +1760,54 @@ function copySelection(withHeaders: boolean) {
   copyText(lines.join('\n'), `Copied ${vrs.length} row(s)${withHeaders ? ' with header' : ''}.`)
 }
 
+function buildSelectedTableCopyInput() {
+  if (visibleColumns.value.length === 0 || displayRowKeys.value.length === 0) return null
+  const { vrs, vcs } = getSelectedMatrix()
+  if (vrs.length === 0 || vcs.length === 0) return null
+  const headers = vcs.map((vc) => visibleColumns.value[vc].col.name)
+  const numericCols = vcs.map((vc) => /NUM|INT|DEC|FLOAT|DOUBLE/i.test(visibleColumns.value[vc].col.databaseType || ''))
+  const rows = vrs.map((vr) => {
+    const rowKey = displayRowKeys.value[vr]
+    return vcs.map((vc) => {
+      const d = getCellDisplay(rowKey, visibleColumns.value[vc].origIdx)
+      return d.isNull ? '' : d.text
+    })
+  })
+  return { headers, rows, numericCols }
+}
+
+async function copyAsExcelTable() {
+  const input = buildSelectedTableCopyInput()
+  if (!input) return
+  if (input.rows.length > MAX_HTML_TABLE_ROWS) {
+    toast.warn(`Select at most ${MAX_HTML_TABLE_ROWS} rows for Copy as Excel Table (selected ${input.rows.length}).`)
+    return
+  }
+  try {
+    await writeExcelTableToClipboard(input)
+    toast.success(`Copied ${input.rows.length} row(s) as Excel table.`)
+  } catch (e) {
+    toast.error('Clipboard copy failed: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
+async function copyAsTableImage() {
+  const input = buildSelectedTableCopyInput()
+  if (!input) return
+  if (input.rows.length > MAX_IMAGE_TABLE_ROWS || input.headers.length > MAX_IMAGE_TABLE_COLS) {
+    toast.warn(
+      `Table image supports up to ${MAX_IMAGE_TABLE_ROWS} rows and ${MAX_IMAGE_TABLE_COLS} columns (selected ${input.rows.length} × ${input.headers.length}).`
+    )
+    return
+  }
+  try {
+    await writeTableImageToClipboard(input)
+    toast.success(`Copied ${input.rows.length} row(s) as table image.`)
+  } catch (e) {
+    toast.error('Image copy failed: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
+
 function copyHeadersOnly() {
   if (visibleColumns.value.length === 0) return
   const { vcs } = getSelectedMatrix()
@@ -3012,6 +3067,13 @@ function onGridKeyDown(e: KeyboardEvent) {
           </div>
           <div class="ctx-item" @click="copyAsSqlInserts(); ctxMenu.open = false">
             <span>Copy as SQL INSERT</span>
+          </div>
+          <div class="ctx-sep"></div>
+          <div class="ctx-item" @click="copyAsExcelTable(); ctxMenu.open = false">
+            <span>Copy as Excel Table</span>
+          </div>
+          <div class="ctx-item" @click="copyAsTableImage(); ctxMenu.open = false">
+            <span>Copy as Table Image</span>
           </div>
         </div>
       </div>
