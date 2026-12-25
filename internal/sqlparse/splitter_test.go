@@ -328,3 +328,38 @@ func TestDetectPrimaryTable(t *testing.T) {
 		})
 	}
 }
+
+func TestSplitSkipsSQLPlusClientDirectives(t *testing.T) {
+	plsqlExport := `
+prompt Importing table tibcoeai.tmpps021_n...
+set feedback off
+set define off
+
+insert into tibcoeai.tmpps021_n (NCMP, PINO)
+values ('F7V1', 8705909714);
+
+prompt Done.
+`
+	stmts := Split(plsqlExport)
+	if len(stmts) != 1 || stmts[0].Kind != KindDML {
+		t.Fatalf("expected 1 INSERT statement, got %d: %+v", len(stmts), stmts)
+	}
+	if !strings.HasPrefix(strings.ToLower(stmts[0].Trimmed), "insert into tibcoeai.tmpps021_n") {
+		t.Fatalf("unexpected statement: %q", stmts[0].Trimmed)
+	}
+
+	inline := Split("SET DEFINE OFF; SELECT 1 FROM dual;")
+	if len(inline) != 1 || inline[0].Trimmed != "SELECT 1 FROM dual" {
+		t.Fatalf("expected inline SELECT only, got %+v", inline)
+	}
+
+	realOracle := Split("SET TRANSACTION READ ONLY;\nSET ROLE ALL;\nUPDATE t\nSET define = 'x' WHERE id = 1;")
+	if len(realOracle) != 3 {
+		t.Fatalf("expected 3 real Oracle statements preserved, got %d: %+v", len(realOracle), realOracle)
+	}
+	if !strings.HasPrefix(realOracle[0].Trimmed, "SET TRANSACTION") ||
+		!strings.HasPrefix(realOracle[1].Trimmed, "SET ROLE") ||
+		!strings.HasPrefix(realOracle[2].Trimmed, "UPDATE t") {
+		t.Fatalf("unexpected real Oracle statements: %+v", realOracle)
+	}
+}

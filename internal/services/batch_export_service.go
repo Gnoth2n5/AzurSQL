@@ -270,7 +270,7 @@ func (q *QueryService) ExecuteBatchExport(ctx context.Context, req BatchExportRe
 		}
 		defer combinedSQL.Close()
 		combinedBW = bufio.NewWriter(combinedSQL)
-		_, _ = fmt.Fprintf(combinedBW, "-- AzurSQL Batch Export (%d statements)\nSET DEFINE OFF;\n\n", len(stmts))
+		_, _ = fmt.Fprintf(combinedBW, "-- AzurSQL Batch Export (%d statements)\n\n", len(stmts))
 	}
 
 	started := time.Now()
@@ -515,7 +515,7 @@ func (q *QueryService) ExecuteBatchExport(ctx context.Context, req BatchExportRe
 				sqlFile, writeErr = os.Create(sqlOutPath)
 				if writeErr == nil {
 					sqlBW = bufio.NewWriter(sqlFile)
-					_, writeErr = fmt.Fprintf(sqlBW, "-- Table: %s\nSET DEFINE OFF;\n\n", sqlTableName)
+					_, writeErr = fmt.Fprintf(sqlBW, "-- Table: %s\n\n", sqlTableName)
 				}
 			} else {
 				sqlBW = combinedBW

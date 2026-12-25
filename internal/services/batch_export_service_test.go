@@ -69,8 +69,10 @@ func TestExecuteBatchExport_CombinedBothAndDedupe(t *testing.T) {
 		t.Fatalf("read sql: %v", err)
 	}
 	sqlText := string(sqlBytes)
+	if strings.Contains(sqlText, "SET DEFINE OFF") {
+		t.Fatalf("did not expect SQL*Plus SET DEFINE OFF in exported SQL:\n%s", sqlText)
+	}
 	for _, want := range []string{
-		"SET DEFINE OFF;",
 		"INSERT INTO ITEMS",
 		"O''Brien",
 		"-- [EMPTY 03]",

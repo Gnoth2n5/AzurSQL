@@ -234,6 +234,60 @@ func isWordPart(b byte) bool {
 	return isWordStart(b) || (b >= '0' && b <= '9')
 }
 
+var sqlPlusSetOptions = map[string]bool{
+	"DEFINE": true, "FEEDBACK": true, "FEED": true, "SCAN": true,
+	"ECHO": true, "SERVEROUTPUT": true, "TIMING": true, "TIME": true,
+	"VERIFY": true, "VER": true, "HEADING": true, "HEAD": true,
+	"PAGESIZE": true, "PAGES": true, "LINESIZE": true, "LINES": true,
+	"TRIMSPOOL": true, "TRIMOUT": true, "TERMOUT": true, "AUTOCOMMIT": true,
+	"SQLBLANKLINES": true, "LONG": true, "ARRAYSIZE": true, "NUMWIDTH": true,
+	"PAUSE": true, "WRAP": true, "TAB": true, "NEWPAGE": true,
+	"RECSEP": true, "COLSEP": true, "NULL": true, "ESCAPE": true,
+	"CONCAT": true, "APPINFO": true, "CMDSEP": true, "MARKUP": true,
+	"UNDERLINE": true, "SPACE": true, "FLAGGER": true, "INSTANCE": true,
+}
+
+func skipSQLPlusDirective(src string, tokens []token, idx int) (int, bool) {
+	if idx >= len(tokens) || tokens[idx].kind != tokWord {
+		return idx, false
+	}
+	lineEnd := strings.IndexByte(src[tokens[idx].start:], '\n')
+	if lineEnd < 0 {
+		lineEnd = len(src)
+	} else {
+		lineEnd += tokens[idx].start
+	}
+	advanceToLineEnd := func() int {
+		k := idx + 1
+		for k < len(tokens) && tokens[k].start < lineEnd {
+			k++
+		}
+		return k
+	}
+	advanceToSemiOrLineEnd := func() int {
+		k := idx + 1
+		for k < len(tokens) && tokens[k].start < lineEnd {
+			if tokens[k].kind == tokSemi {
+				return k + 1
+			}
+			k++
+		}
+		return k
+	}
+	switch tokens[idx].upper {
+	case "PROMPT", "REM", "REMARK":
+		return advanceToLineEnd(), true
+	case "SPOOL", "WHENEVER", "DEFINE", "UNDEFINE":
+		return advanceToSemiOrLineEnd(), true
+	case "SET":
+		if idx+1 < len(tokens) && tokens[idx+1].kind == tokWord &&
+			tokens[idx+1].start < lineEnd && sqlPlusSetOptions[tokens[idx+1].upper] {
+			return advanceToSemiOrLineEnd(), true
+		}
+	}
+	return idx, false
+}
+
 // Split divides Oracle SQL/PLSQL source into executable statements while preserving
 // multi-statement PL/SQL blocks (DECLARE/BEGIN/CREATE PACKAGE/PROCEDURE/FUNCTION/TRIGGER/TYPE).
 func Split(src string) []Statement {
@@ -253,6 +307,10 @@ func Split(src string) []Statement {
 		}
 		if i >= len(tokens) {
 			break
+		}
+		if nextI, skipped := skipSQLPlusDirective(src, tokens, i); skipped {
+			i = nextI
+			continue
 		}
 
 		startTokIdx := i

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref, watch } from 'vue'
+import { nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
 import { initMonaco, type monaco as MonacoType } from './monacoSetup'
 import { setCodeAssistantContext } from './codeAssistant'
 import { formatOracleSql } from './sqlFormatter'
@@ -199,6 +199,22 @@ function applyMarkers() {
   monacoApi.editor.setModelMarkers(model, 'oracle-compiler', mapped)
 }
 
+let focusRafId: number | null = null
+function scheduleFocusIfActive() {
+  if (props.readOnly || !props.tabId) return
+  if (connStore.activeTabId !== props.tabId) return
+  if (focusRafId !== null) cancelAnimationFrame(focusRafId)
+  void nextTick(() => {
+    focusRafId = requestAnimationFrame(() => {
+      focusRafId = null
+      if (!editor || props.readOnly || connStore.activeTabId !== props.tabId) return
+      if (document.querySelector('[role="dialog"]')) return
+      editor.layout()
+      editor.focus()
+    })
+  })
+}
+
 onMounted(() => {
   monacoApi = initMonaco()
   if (!hostRef.value) return
@@ -393,7 +409,17 @@ onMounted(() => {
   })
 
   applyMarkers()
+  scheduleFocusIfActive()
 })
+
+watch(
+  () => connStore.activeTabId,
+  (activeId) => {
+    if (activeId && activeId === props.tabId) {
+      scheduleFocusIfActive()
+    }
+  }
+)
 
 watch(
   () => props.modelValue,
@@ -475,6 +501,10 @@ function onDrop(e: DragEvent) {
 }
 
 onUnmounted(() => {
+  if (focusRafId !== null) {
+    cancelAnimationFrame(focusRafId)
+    focusRafId = null
+  }
   const model = editor?.getModel()
   if (model && monacoApi) {
     monacoApi.editor.setModelMarkers(model, 'oracle-compiler', [])

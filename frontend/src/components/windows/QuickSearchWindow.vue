@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, nextTick, onMounted, ref, watch } from 'vue'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useToolsStore } from '../../stores/toolsStore'
@@ -19,6 +19,26 @@ const tabObj = computed(() => connStore.tabs.find((t) => t.tabId === props.tabId
 const newPatternInput = ref('')
 const presetNameInput = ref('')
 const activeResTab = ref<'hits' | 'slow'>('hits')
+const searchInputRef = ref<HTMLInputElement | null>(null)
+
+function focusSearchInput() {
+  if (connStore.activeTabId !== props.tabId) return
+  void nextTick(() => {
+    requestAnimationFrame(() => {
+      if (connStore.activeTabId !== props.tabId) return
+      if (document.querySelector('[role="dialog"]')) return
+      searchInputRef.value?.focus()
+    })
+  })
+}
+
+onMounted(focusSearchInput)
+watch(
+  () => connStore.activeTabId,
+  (activeId) => {
+    if (activeId && activeId === props.tabId) focusSearchInput()
+  }
+)
 
 function addCustomPattern() {
   const val = newPatternInput.value.trim().toUpperCase()
@@ -71,6 +91,7 @@ const pct = computed(() => {
         <label class="grow">
           Search Value:
           <input
+            ref="searchInputRef"
             v-model="st.searchValue"
             class="mono"
             placeholder="e.g. P136F"
