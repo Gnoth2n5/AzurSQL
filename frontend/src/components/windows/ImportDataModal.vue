@@ -37,7 +37,7 @@ function onColTypeChange(col: ImportColumnMap, raw: string) {
 
 <template>
   <div v-if="store.open" class="imp-backdrop" @mousedown.self="store.close()">
-    <div v-draggable-modal class="imp-modal" role="dialog" aria-modal="true" :aria-label="store.title">
+    <div v-draggable-modal.resizable class="imp-modal" role="dialog" aria-modal="true" :aria-label="store.title">
       <!-- Header -->
       <div class="modal-hdr">
         <div class="imp-title-wrap">

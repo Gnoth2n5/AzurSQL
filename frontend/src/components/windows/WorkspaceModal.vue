@@ -30,7 +30,7 @@ function tabCountOf(w: WorkspaceRecord): number {
 
 <template>
   <div v-if="tools.workspaceModalOpen" class="modal-bg" @mousedown.self="tools.workspaceModalOpen = false">
-    <div v-draggable-modal class="ws-modal" role="dialog" aria-modal="true" aria-label="Workspaces">
+    <div v-draggable-modal.resizable class="ws-modal" role="dialog" aria-modal="true" aria-label="Workspaces">
       <div class="modal-hdr">
         <span>Workspaces (Save / Load Desktop Tabs)</span>
         <button @click="tools.workspaceModalOpen = false">×</button>
@@ -93,8 +93,9 @@ function tabCountOf(w: WorkspaceRecord): number {
   background: var(--bg-chrome);
 }
 .ws-list {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  max-height: 320px;
 }
 .ws-row {
   display: flex;

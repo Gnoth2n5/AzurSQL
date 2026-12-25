@@ -916,7 +916,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
           <!-- MODAL 1: STEP CONFIG -->
           <div
             v-if="st.drawerMode === 'config' && activeConfigStep"
-            v-draggable-modal
+            v-draggable-modal.resizable
             class="pipe-modal pipe-modal-md"
             role="dialog"
             aria-modal="true"
@@ -1096,7 +1096,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
           <!-- MODAL 2: PARAMETERS & PIPELINE INFO -->
           <div
             v-else-if="st.drawerMode === 'params'"
-            v-draggable-modal
+            v-draggable-modal.resizable
             class="pipe-modal pipe-modal-sm"
             role="dialog"
             aria-modal="true"
@@ -1146,7 +1146,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
           <!-- MODAL 3: ALL STATEMENTS -->
           <div
             v-else
-            v-draggable-modal
+            v-draggable-modal.resizable
             class="pipe-modal pipe-modal-lg"
             role="dialog"
             aria-modal="true"

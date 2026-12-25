@@ -753,7 +753,7 @@ async function ctxDrop(item: ObjectItem) {
 
     <!-- Package Member Picker Modal for Test Window -->
     <div v-if="pkgMemberModal.open" class="pkg-modal-bg" @mousedown.self="pkgMemberModal.open = false">
-      <div v-draggable-modal class="pkg-modal" role="dialog" aria-modal="true" aria-label="Select Package Member">
+      <div v-draggable-modal.resizable class="pkg-modal" role="dialog" aria-modal="true" aria-label="Select Package Member">
         <div class="pkg-modal-hdr">
           <span>Select {{ pkgMemberModal.pkgName }} Member to Test</span>
           <button @click="pkgMemberModal.open = false">×</button>
@@ -1205,8 +1205,9 @@ async function ctxDrop(item: ObjectItem) {
   font-weight: 600;
 }
 .pkg-modal-list {
+  flex: 1;
+  min-height: 0;
   overflow-y: auto;
-  max-height: 300px;
 }
 .pkg-member-row {
   padding: 5px 8px;

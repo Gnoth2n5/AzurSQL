@@ -27,7 +27,7 @@ async function editInvalid(owner: string, objType: string, objName: string) {
 
 <template>
   <div v-if="prog.invalidModalOpen" class="modal-backdrop" @mousedown.self="!prog.invalidCompiling && (prog.invalidModalOpen = false)">
-    <div v-draggable-modal class="inv-modal" role="dialog" aria-modal="true" aria-label="Compile Invalid Objects">
+    <div v-draggable-modal.resizable class="inv-modal" role="dialog" aria-modal="true" aria-label="Compile Invalid Objects">
       <header class="inv-hdr">
         <span>Compile Invalid Objects</span>
         <button @click="prog.invalidModalOpen = false">×</button>
@@ -186,6 +186,7 @@ async function editInvalid(owner: string, objType: string, objName: string) {
 }
 .inv-table-wrap {
   flex: 1;
+  min-height: 0;
   overflow: auto;
 }
 .inv-empty {
