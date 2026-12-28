@@ -470,14 +470,22 @@ function closeStripMenus() {
 }
 
 onMounted(async () => {
+  window.addEventListener('keydown', onKeyDown, true)
+  window.addEventListener('click', closeStripMenus)
   const t0 = performance.now()
   await store.init()
   const tInit = performance.now()
   await tools.restoreRecoveryIfAvailable()
   if (isWailsRuntime()) {
-    const startupFiles = await azurApi.takeStartupFiles().catch(() => [])
-    for (const p of startupFiles) {
-      await openFileByPath(p)
+    try {
+      const startupFiles = await azurApi.takeStartupFiles()
+      if (Array.isArray(startupFiles)) {
+        for (const p of startupFiles) {
+          await openFileByPath(p)
+        }
+      }
+    } catch {
+      // Ignore startup file handoff errors so shell initialization continues.
     }
     azurApi
       .logClientEvent(
@@ -494,8 +502,6 @@ onMounted(async () => {
       }
     })
   }
-  window.addEventListener('keydown', onKeyDown, true)
-  window.addEventListener('click', closeStripMenus)
   resetRecoveryTimer()
   void refreshMemoryStats()
   memTimer = window.setInterval(() => {

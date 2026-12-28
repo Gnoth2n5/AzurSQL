@@ -84,6 +84,9 @@ func (a *ProgramAPI) SetStartupFiles(paths []string) {
 func (a *ProgramAPI) TakeStartupFiles() []string {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if len(a.startupFiles) == 0 {
+		return []string{}
+	}
 	out := a.startupFiles
 	a.startupFiles = nil
 	return out

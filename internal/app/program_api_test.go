@@ -2,6 +2,7 @@ package app
 
 import (
 	"encoding/binary"
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -162,7 +163,11 @@ func TestStartupFilesQueue(t *testing.T) {
 		t.Fatalf("unexpected first TakeStartupFiles: %#v", first)
 	}
 	second := api.TakeStartupFiles()
-	if len(second) != 0 {
-		t.Fatalf("expected empty second TakeStartupFiles, got %#v", second)
+	if second == nil || len(second) != 0 {
+		t.Fatalf("expected non-nil empty second TakeStartupFiles, got %#v", second)
+	}
+	b, err := json.Marshal(second)
+	if err != nil || string(b) != "[]" {
+		t.Fatalf("expected JSON \"[]\" for empty TakeStartupFiles, got %q (err=%v)", string(b), err)
 	}
 }
