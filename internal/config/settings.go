@@ -30,7 +30,8 @@ type AppSettings struct {
 	GridFontSize         int    `json:"gridFontSize"`
 
 	// Editor, AutoReplace & Formatter
-	Theme                     string            `json:"theme"` // classic | night
+	Theme                     string            `json:"theme"`       // system | classic | pure-light | warm-paper | night | obsidian | nord | tokyo-night | custom:<slug>
+	AccentColor               string            `json:"accentColor"` // optional #RRGGBB override ("" = theme default)
 	EditorFontFamily          string            `json:"editorFontFamily"`
 	EditorFontSize            int               `json:"editorFontSize"`
 	EditorTabSize             int               `json:"editorTabSize"`

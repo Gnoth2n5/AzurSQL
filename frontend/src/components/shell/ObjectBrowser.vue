@@ -540,7 +540,7 @@ async function ctxDrop(item: ObjectItem) {
                   <rect x="2" y="2.5" width="12" height="11" rx="1" :stroke="iconColorForType(it.objectType)" stroke-width="1.3" />
                   <path d="M2 6h12M6.5 6v7.5" :stroke="iconColorForType(it.objectType)" stroke-width="1.1" />
                 </svg>
-                <span v-else class="type-dot" :style="{ background: isInvalidStatus(it.status) ? '#F47A7A' : iconColorForType(it.objectType) }"></span>
+                <span v-else class="type-dot" :style="{ background: isInvalidStatus(it.status) ? 'var(--sb-danger)' : iconColorForType(it.objectType) }"></span>
 
                 <span v-if="isInvalidStatus(it.status) && isRelationObject(it.objectType)" class="inv-dot" title="INVALID"></span>
 
@@ -1021,7 +1021,7 @@ async function ctxDrop(item: ObjectItem) {
   color: var(--accent-text);
 }
 .obj-row.invalid .obj-name {
-  color: #F47A7A;
+  color: var(--sb-danger);
 }
 .exp-btn {
   width: 11px;
@@ -1047,7 +1047,7 @@ async function ctxDrop(item: ObjectItem) {
   width: 5px;
   height: 5px;
   border-radius: 50%;
-  background: #F47A7A;
+  background: var(--sb-danger);
   flex-shrink: 0;
 }
 .obj-name {

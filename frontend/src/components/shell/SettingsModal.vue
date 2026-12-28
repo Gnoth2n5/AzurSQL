@@ -16,6 +16,17 @@ import {
 } from '../../utils/shortcuts'
 import appIcon from '../../assets/app-icon.png'
 import AppIcon from './AppIcon.vue'
+import {
+  ACCENT_PRESETS,
+  THEME_PRESETS,
+  resolveTheme,
+  serializeThemeToJson
+} from '../../styles/themes'
+import { useToastStore } from '../../stores/toastStore'
+
+const toast = useToastStore()
+const lightThemes = THEME_PRESETS.filter((t) => t.mode === 'light')
+const darkThemes = THEME_PRESETS.filter((t) => t.mode === 'dark')
 
 type PrefCategory =
   | 'oracle'
@@ -67,9 +78,37 @@ watch(
       capturingAction.value = null
       newArKey.value = ''
       newArVal.value = ''
+    } else {
+      // Restore persisted appearance if modal closed without saving.
+      connStore.applyAppearancePrefs()
     }
   }
 )
+
+watch(
+  () => [form.value.theme, form.value.accentColor] as const,
+  ([th, acc]) => {
+    if (connStore.settingsOpen) {
+      connStore.previewAppearance(th, acc)
+    }
+  }
+)
+
+async function handleExportTheme() {
+  if (!isWailsRuntime()) return
+  try {
+    const sysDark = window.matchMedia?.('(prefers-color-scheme: dark)').matches ?? false
+    const def = resolveTheme(form.value.theme, sysDark, connStore.customThemes, form.value.accentColor)
+    const slug = def.id.replace(/^custom:/, '') + '-custom.json'
+    const saved = await azurApi.exportCustomTheme(slug, serializeThemeToJson(def))
+    if (saved) {
+      await connStore.loadCustomThemes(false)
+      toast.success(`Exported theme to ${saved}`)
+    }
+  } catch (e) {
+    toast.error('Export theme failed: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
 
 async function save() {
   busy.value = true
@@ -407,9 +446,57 @@ function envColorReset() {
             <div class="fld">
               <label>Theme:</label>
               <select v-model="form.theme">
-                <option value="classic">Azur Teal Light (Default)</option>
-                <option value="night">Azur Deep Night (Dark Shift)</option>
+                <optgroup label="Auto">
+                  <option value="system">System (Windows)</option>
+                </optgroup>
+                <optgroup label="Light">
+                  <option v-for="t in lightThemes" :key="t.id" :value="t.id">{{ t.name }}</option>
+                </optgroup>
+                <optgroup label="Dark">
+                  <option v-for="t in darkThemes" :key="t.id" :value="t.id">{{ t.name }}</option>
+                </optgroup>
+                <optgroup v-if="connStore.customThemes.length" label="Custom">
+                  <option v-for="t in connStore.customThemes" :key="t.id" :value="t.id">{{ t.name }}</option>
+                </optgroup>
               </select>
+            </div>
+
+            <div class="fld">
+              <label>Accent Override:</label>
+              <div class="accent-row">
+                <button
+                  type="button"
+                  class="accent-def-btn"
+                  :class="{ active: !form.accentColor }"
+                  @click="form.accentColor = ''"
+                >Default</button>
+                <button
+                  v-for="ap in ACCENT_PRESETS"
+                  :key="ap.hex"
+                  type="button"
+                  class="accent-dot"
+                  :class="{ active: form.accentColor.toUpperCase() === ap.hex }"
+                  :style="{ background: ap.hex }"
+                  :title="`${ap.label} (${ap.hex})`"
+                  @click="form.accentColor = ap.hex"
+                ></button>
+                <input
+                  type="color"
+                  class="accent-picker"
+                  :value="form.accentColor || connStore.activeTheme.vars['--accent']"
+                  title="Custom accent color"
+                  @input="form.accentColor = ($event.target as HTMLInputElement).value.toUpperCase()"
+                />
+              </div>
+            </div>
+
+            <div class="fld">
+              <label>Custom Themes:</label>
+              <div class="inline-row">
+                <button type="button" @click="connStore.loadCustomThemes(true)">Reload Themes</button>
+                <button type="button" @click="handleExportTheme">Export Current...</button>
+                <button type="button" @click="azurApi.openThemesFolder()">Open Folder</button>
+              </div>
             </div>
 
             <div class="fld">
@@ -933,5 +1020,41 @@ function envColorReset() {
 }
 .spacer {
   flex: 1;
+}
+.accent-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.accent-def-btn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 10px;
+}
+.accent-def-btn.active {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+  color: var(--accent);
+  font-weight: 600;
+}
+.accent-dot {
+  width: 18px;
+  height: 18px;
+  min-width: 18px;
+  padding: 0;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.5);
+  cursor: pointer;
+}
+.accent-dot.active {
+  outline: 2px solid var(--text-primary);
+  outline-offset: 1px;
+}
+.accent-picker {
+  width: 26px;
+  height: 22px;
+  padding: 1px;
+  cursor: pointer;
 }
 </style>

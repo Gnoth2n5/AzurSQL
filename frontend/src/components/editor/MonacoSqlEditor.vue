@@ -4,7 +4,7 @@ import { initMonaco, type monaco as MonacoType } from './monacoSetup'
 import { setCodeAssistantContext } from './codeAssistant'
 import { formatOracleSql } from './sqlFormatter'
 import { parseClipboardValues, formatValuesAsInSQL } from './sqlInHelper'
-import { PLSQL_KEYWORDS } from './plsqlLanguage'
+import { MONACO_ACTIVE_THEME, PLSQL_KEYWORDS } from './plsqlLanguage'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useToastStore } from '../../stores/toastStore'
 
@@ -18,7 +18,7 @@ export interface EditorMarker {
 
 const props = defineProps<{
   modelValue: string
-  theme: 'classic' | 'night'
+  theme?: string
   readOnly?: boolean
   markers?: EditorMarker[]
   tabId?: string
@@ -243,7 +243,7 @@ onMounted(() => {
   editor = monacoApi.editor.create(hostRef.value, {
     value: props.modelValue,
     language: 'plsql',
-    theme: props.theme === 'night' ? 'azursql-night' : 'azursql-classic',
+    theme: MONACO_ACTIVE_THEME,
     readOnly: Boolean(props.readOnly),
     automaticLayout: true,
     fixedOverflowWidgets: true,
@@ -430,13 +430,6 @@ watch(
       editor.setValue(val)
       syncingFromModel = false
     }
-  }
-)
-
-watch(
-  () => props.theme,
-  (t) => {
-    monacoApi?.editor.setTheme(t === 'night' ? 'azursql-night' : 'azursql-classic')
   }
 )
 

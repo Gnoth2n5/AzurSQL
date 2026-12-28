@@ -1,3 +1,5 @@
+import type { CustomThemeFile, ThemeId } from '../styles/themes'
+
 export interface AppInfo {
   name: string
   version: string
@@ -37,7 +39,8 @@ export interface AppSettings {
   gridFontSize: number
 
   // Editor, AutoReplace & Formatter
-  theme: 'classic' | 'night'
+  theme: ThemeId
+  accentColor: string
   editorFontFamily: string
   editorFontSize: number
   editorTabSize: number
@@ -936,6 +939,10 @@ export const azurApi = {
   getSettings: (): Promise<AppSettings> => callAPI('ConnectionAPI', 'GetSettings'),
   saveSettings: (s: AppSettings): Promise<AppSettings> => callAPI('ConnectionAPI', 'SaveSettings', s),
   resetSettings: (): Promise<AppSettings> => callAPI('ConnectionAPI', 'ResetSettings'),
+  listCustomThemes: (): Promise<CustomThemeFile[]> => callAPI('ConnectionAPI', 'ListCustomThemes'),
+  openThemesFolder: (): Promise<void> => callAPI('ConnectionAPI', 'OpenThemesFolder'),
+  exportCustomTheme: (defaultName: string, content: string): Promise<string> =>
+    callAPI('ConnectionAPI', 'ExportCustomTheme', defaultName, content),
   chooseDirectory: (title: string): Promise<string> => callAPI('ConnectionAPI', 'ChooseDirectory', title),
   discoverTNS: (customPath = ''): Promise<TNSDiscovery> => callAPI('ConnectionAPI', 'DiscoverTNS', customPath),
   listTNSEntries: (filePath: string): Promise<TNSEntry[]> => callAPI('ConnectionAPI', 'ListTNSEntries', filePath),

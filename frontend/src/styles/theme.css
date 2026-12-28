@@ -29,6 +29,7 @@
   --sb-selected: #11769C;
   --sb-border: #2E4549;
   --sb-text: #DAE5E8;
+  --sb-text-strong: #FFFFFF;
   --sb-muted: #8CA3A8;
   --sb-warn: #F0C674;
   --sb-danger: #F28B82;
@@ -88,6 +89,7 @@
   --sb-selected: #196683;
   --sb-border: #26393E;
   --sb-text: #D7E1E4;
+  --sb-text-strong: #FFFFFF;
   --sb-muted: #7F969C;
   --sb-warn: #F0C674;
   --sb-danger: #F28B82;

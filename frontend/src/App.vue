@@ -1030,7 +1030,7 @@ const activeGridRowCount = computed(() => {
 }
 .sb-switcher button.active {
   background: var(--sb-bg);
-  color: var(--accent-text);
+  color: var(--sb-text-strong);
   font-weight: 600;
   border-bottom: 2px solid var(--accent-lime);
 }
@@ -1293,7 +1293,7 @@ const activeGridRowCount = computed(() => {
 }
 .sb-mem:hover {
   background: var(--sb-hover);
-  color: var(--accent-text);
+  color: var(--sb-text-strong);
 }
 .sb-mem.mem-warn {
   color: var(--sb-warn);
@@ -1322,7 +1322,7 @@ const activeGridRowCount = computed(() => {
 }
 .sb-ver:hover {
   background: var(--sb-hover);
-  color: var(--accent-text);
+  color: var(--sb-text-strong);
 }
 .drop-overlay {
   position: fixed;

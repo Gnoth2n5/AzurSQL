@@ -378,6 +378,25 @@ func isValidHexColor(s string) bool {
 	return true
 }
 
+func isValidCustomThemeID(id string) bool {
+	if !strings.HasPrefix(id, "custom:") {
+		return false
+	}
+	slug := id[len("custom:"):]
+	if len(slug) == 0 || len(slug) > 64 {
+		return false
+	}
+	for i := 0; i < len(slug); i++ {
+		c := slug[i]
+		isLower := c >= 'a' && c <= 'z'
+		isDigit := c >= '0' && c <= '9'
+		if !isLower && !isDigit && c != '-' && c != '_' {
+			return false
+		}
+	}
+	return true
+}
+
 func normalizeAppSettings(s config.AppSettings) config.AppSettings {
 	def := config.DefaultSettings()
 	switch s.SessionMode {
@@ -386,9 +405,15 @@ func normalizeAppSettings(s config.AppSettings) config.AppSettings {
 		s.SessionMode = def.SessionMode
 	}
 	switch s.Theme {
-	case "classic", "night":
+	case "system", "classic", "pure-light", "warm-paper", "night", "obsidian", "nord", "tokyo-night":
 	default:
-		s.Theme = def.Theme
+		if !isValidCustomThemeID(s.Theme) {
+			s.Theme = def.Theme
+		}
+	}
+	s.AccentColor = strings.TrimSpace(s.AccentColor)
+	if s.AccentColor != "" && !isValidHexColor(s.AccentColor) {
+		s.AccentColor = ""
 	}
 	switch s.ForUpdateLockMode {
 	case "optimistic", "eager":

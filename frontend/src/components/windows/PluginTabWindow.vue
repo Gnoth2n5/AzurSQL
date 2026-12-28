@@ -3,6 +3,7 @@ import { computed, onMounted, onUnmounted, ref, watch } from 'vue'
 import { azurApi } from '../../api/azursql'
 import { useConnectionStore } from '../../stores/connectionStore'
 import { useToastStore } from '../../stores/toastStore'
+import { buildPluginThemePayload } from '../../styles/themes'
 
 const props = defineProps<{
   tabId: string
@@ -18,7 +19,7 @@ const tabObj = computed(() => connStore.tabs.find((t) => t.tabId === props.tabId
 function syncThemeToFrame() {
   try {
     frameRef.value?.contentWindow?.postMessage(
-      { type: 'azur:theme', theme: connStore.settings.theme },
+      buildPluginThemePayload(connStore.activeTheme),
       '*'
     )
   } catch {
@@ -116,7 +117,7 @@ watch(
 )
 
 watch(
-  () => connStore.settings.theme,
+  () => connStore.activeTheme,
   () => {
     syncThemeToFrame()
   }

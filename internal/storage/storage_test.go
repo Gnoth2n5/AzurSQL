@@ -141,6 +141,46 @@ func TestSettingsPersistence(t *testing.T) {
 		t.Fatalf("unexpected normalized settings: %+v", norm)
 	}
 
+	// Phase 1 theme presets must round-trip cleanly; unknown theme IDs fall back to classic.
+	for _, th := range []string{"system", "pure-light", "warm-paper", "nord", "obsidian", "tokyo-night"} {
+		saved, sErr := repo.SaveSettings(config.AppSettings{Theme: th})
+		if sErr != nil {
+			t.Fatalf("SaveSettings theme=%q: %v", th, sErr)
+		}
+		if saved.Theme != th {
+			t.Fatalf("saved theme=%q, want %q", saved.Theme, th)
+		}
+	}
+	fallback, fErr := repo.SaveSettings(config.AppSettings{Theme: "invalid-xyz"})
+	if fErr != nil {
+		t.Fatalf("SaveSettings invalid theme: %v", fErr)
+	}
+	if fallback.Theme != "classic" {
+		t.Fatalf("invalid theme=%q, want classic fallback", fallback.Theme)
+	}
+
+	// Phase 2 custom theme namespace & accentColor override validation.
+	customSaved, cErr := repo.SaveSettings(config.AppSettings{
+		Theme:       "custom:catppuccin-mocha",
+		AccentColor: "#58A6FF",
+	})
+	if cErr != nil {
+		t.Fatalf("SaveSettings custom theme: %v", cErr)
+	}
+	if customSaved.Theme != "custom:catppuccin-mocha" || customSaved.AccentColor != "#58A6FF" {
+		t.Fatalf("unexpected custom theme save: %+v", customSaved)
+	}
+	badCustom, bErr := repo.SaveSettings(config.AppSettings{
+		Theme:       "custom:../bad",
+		AccentColor: "not-hex",
+	})
+	if bErr != nil {
+		t.Fatalf("SaveSettings bad custom theme: %v", bErr)
+	}
+	if badCustom.Theme != "classic" || badCustom.AccentColor != "" {
+		t.Fatalf("expected bad custom theme fallback, got %+v", badCustom)
+	}
+
 	// Backward compatibility: an old v1.3.5 JSON blob lacking G10 keys preserves all true defaults.
 	legacyJSON := `{"sessionMode":"multi","keepAliveSeconds":60,"forUpdateLockMode":"eager","theme":"classic"}`
 	if _, err := repo.db.Exec(`INSERT INTO app_settings(key, value) VALUES(?, ?) ON CONFLICT(key) DO UPDATE SET value=excluded.value`, settingsKey, legacyJSON); err != nil {

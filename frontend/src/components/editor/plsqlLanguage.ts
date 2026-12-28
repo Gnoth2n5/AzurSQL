@@ -1,4 +1,35 @@
 import * as monaco from 'monaco-editor/editor/editor.api.js'
+import { THEME_PRESETS, type ThemeDefinition } from '../../styles/themes'
+
+export const MONACO_ACTIVE_THEME = 'azursql-active'
+let currentThemeDef: ThemeDefinition = THEME_PRESETS[0]
+
+export function syncMonacoTheme(def: ThemeDefinition) {
+  currentThemeDef = def
+  if (!registered) return
+  monaco.editor.defineTheme(MONACO_ACTIVE_THEME, {
+    base: def.mode === 'dark' ? 'vs-dark' : 'vs',
+    inherit: true,
+    rules: [
+      { token: 'keyword', foreground: def.monaco.keyword, fontStyle: 'bold' },
+      { token: 'predefined', foreground: def.monaco.predefined },
+      { token: 'string', foreground: def.monaco.string },
+      { token: 'comment', foreground: def.monaco.comment, fontStyle: 'italic' },
+      { token: 'number', foreground: def.monaco.number },
+      { token: 'variable', foreground: def.monaco.variable }
+    ],
+    colors: {
+      'editor.background': def.vars['--bg-surface'],
+      'editor.foreground': def.vars['--text-primary'],
+      'editorLineNumber.foreground': def.monaco.lineNumber,
+      'editorLineNumber.activeForeground': def.monaco.lineNumberActive,
+      'editorGutter.background': def.vars['--bg-chrome'],
+      'editor.lineHighlightBackground': def.monaco.lineHighlight,
+      'editor.selectionBackground': def.monaco.selection
+    }
+  })
+  monaco.editor.setTheme(MONACO_ACTIVE_THEME)
+}
 
 export const PLSQL_KEYWORDS = [
   'SELECT', 'FROM', 'WHERE', 'AND', 'OR', 'NOT', 'IN', 'EXISTS', 'BETWEEN', 'LIKE', 'IS', 'NULL',
@@ -87,45 +118,5 @@ export function ensurePlsqlLanguageAndThemes() {
     }
   })
 
-  monaco.editor.defineTheme('azursql-classic', {
-    base: 'vs',
-    inherit: true,
-    rules: [
-      { token: 'keyword', foreground: '11769C', fontStyle: 'bold' },
-      { token: 'predefined', foreground: '0D5F7F' },
-      { token: 'string', foreground: '4D7C17' },
-      { token: 'comment', foreground: '5C7177', fontStyle: 'italic' },
-      { token: 'number', foreground: '0E7A6D' },
-      { token: 'variable', foreground: 'B86B00' }
-    ],
-    colors: {
-      'editor.background': '#FFFFFF',
-      'editorLineNumber.foreground': '#7C9096',
-      'editorLineNumber.activeForeground': '#11769C',
-      'editorGutter.background': '#F0F2F5',
-      'editor.lineHighlightBackground': '#EEF5F8',
-      'editor.selectionBackground': '#CBE4EE'
-    }
-  })
-
-  monaco.editor.defineTheme('azursql-night', {
-    base: 'vs-dark',
-    inherit: true,
-    rules: [
-      { token: 'keyword', foreground: '4FB3D9', fontStyle: 'bold' },
-      { token: 'predefined', foreground: '86C8DF' },
-      { token: 'string', foreground: '9ED359' },
-      { token: 'comment', foreground: '7A959C', fontStyle: 'italic' },
-      { token: 'number', foreground: '72CFC0' },
-      { token: 'variable', foreground: 'E6A23C' }
-    ],
-    colors: {
-      'editor.background': '#152023',
-      'editorLineNumber.foreground': '#5F777E',
-      'editorLineNumber.activeForeground': '#8CC63E',
-      'editorGutter.background': '#1B282B',
-      'editor.lineHighlightBackground': '#1F3033',
-      'editor.selectionBackground': '#1E4452'
-    }
-  })
+  syncMonacoTheme(currentThemeDef)
 }

@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, ref, watch } from 'vue'
 import { initMonaco, type monaco as MonacoType } from './monacoSetup'
+import { MONACO_ACTIVE_THEME } from './plsqlLanguage'
 
 const props = defineProps<{
   originalText: string
   modifiedText: string
   originalEditable?: boolean
   modifiedEditable?: boolean
-  theme: 'classic' | 'night'
+  theme?: string
   ignoreWhitespace: boolean
   ignoreCase: boolean
   sideBySide: boolean
@@ -75,7 +76,7 @@ onMounted(() => {
   modModel = monacoApi.editor.createModel(effectiveText(props.modifiedText), 'plsql')
 
   diffEditor = monacoApi.editor.createDiffEditor(hostRef.value, {
-    theme: props.theme === 'night' ? 'azursql-night' : 'azursql-classic',
+    theme: MONACO_ACTIVE_THEME,
     automaticLayout: true,
     fixedOverflowWidgets: true,
     originalEditable: Boolean(props.originalEditable) && !props.ignoreCase,
@@ -124,13 +125,6 @@ watch(
       ignoreTrimWhitespace: props.ignoreWhitespace,
       renderSideBySide: props.sideBySide
     })
-  }
-)
-
-watch(
-  () => props.theme,
-  (t) => {
-    monacoApi?.editor.setTheme(t === 'night' ? 'azursql-night' : 'azursql-classic')
   }
 )
 

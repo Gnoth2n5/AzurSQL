@@ -443,7 +443,23 @@
   window.addEventListener('message', function (ev) {
     var d = ev.data || {};
     if (d.type === 'azur:theme') {
-      document.documentElement.setAttribute('data-ide-theme', d.theme === 'night' ? 'night' : 'classic');
+      document.documentElement.setAttribute('data-ide-theme', d.mode === 'dark' || d.theme === 'night' ? 'night' : 'classic');
+      if (d.vars && typeof d.vars === 'object') {
+        var rs = document.documentElement.style;
+        var map = {
+          bgChrome: '--bg',
+          bgSubtle: '--chrome',
+          bgSurface: '--surface',
+          border: '--border',
+          text: '--text',
+          muted: '--muted',
+          accent: '--accent',
+          bgSelected: '--accent-bg'
+        };
+        Object.keys(map).forEach(function (k) {
+          if (d.vars[k]) rs.setProperty(map[k], d.vars[k]);
+        });
+      }
     } else if (d.type === 'azur:boss-key') {
       window.parent.postMessage({ type: 'azur:boss-key' }, '*');
     } else if (d.type === 'miniweb:zen') {

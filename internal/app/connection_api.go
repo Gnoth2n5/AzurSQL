@@ -2,11 +2,14 @@ package app
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"os"
 	"os/exec"
 	"path/filepath"
 	stdruntime "runtime"
+	"sort"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -519,4 +522,154 @@ func (a *ConnectionAPI) RollbackTab(tabID string) (oracle.TabSessionInfo, error)
 
 func (a *ConnectionAPI) ListTabSessions() []oracle.TabSessionInfo {
 	return a.sessions.ListTabSessions()
+}
+
+// CustomThemeFile represents a user-supplied JSON theme loaded from <dataDir>/themes.
+type CustomThemeFile struct {
+	ID       string `json:"id"`
+	FileName string `json:"fileName"`
+	FilePath string `json:"filePath"`
+	RawJSON  string `json:"rawJson"`
+}
+
+func (a *ConnectionAPI) themesDir() string {
+	return filepath.Join(a.paths.DataDir, "themes")
+}
+
+func sanitizeThemeSlug(stem string) string {
+	lower := strings.ToLower(strings.TrimSpace(stem))
+	var b strings.Builder
+	for i := 0; i < len(lower); i++ {
+		c := lower[i]
+		if (c >= 'a' && c <= 'z') || (c >= '0' && c <= '9') || c == '-' || c == '_' {
+			b.WriteByte(c)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	slug := strings.Trim(b.String(), "-_")
+	if len(slug) > 64 {
+		slug = strings.Trim(slug[:64], "-_")
+	}
+	return slug
+}
+
+// ListCustomThemes loads valid *.json custom theme files (<= 128 KB) from <dataDir>/themes.
+func (a *ConnectionAPI) ListCustomThemes() ([]CustomThemeFile, error) {
+	out := []CustomThemeFile{}
+	dir := a.themesDir()
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		if os.IsNotExist(err) {
+			return out, nil
+		}
+		return out, err
+	}
+
+	seen := make(map[string]bool)
+	for _, ent := range entries {
+		if ent.IsDir() {
+			continue
+		}
+		name := ent.Name()
+		lower := strings.ToLower(name)
+		if !strings.HasSuffix(lower, ".json") {
+			continue
+		}
+		fullPath := filepath.Join(dir, name)
+		info, iErr := ent.Info()
+		if iErr != nil {
+			continue
+		}
+		if info.Size() == 0 || info.Size() > 128*1024 {
+			applog.Warn("THEME", "Skipping custom theme %s: invalid size %d bytes", name, info.Size())
+			continue
+		}
+		raw, rErr := os.ReadFile(fullPath)
+		if rErr != nil {
+			applog.Warn("THEME", "Skipping custom theme %s: read error %v", name, rErr)
+			continue
+		}
+		if !json.Valid(raw) {
+			applog.Warn("THEME", "Skipping custom theme %s: invalid JSON", name)
+			continue
+		}
+		stem := strings.TrimSuffix(name, filepath.Ext(name))
+		slug := sanitizeThemeSlug(stem)
+		if slug == "" {
+			continue
+		}
+		id := "custom:" + slug
+		if seen[id] {
+			continue
+		}
+		seen[id] = true
+		out = append(out, CustomThemeFile{
+			ID:       id,
+			FileName: name,
+			FilePath: fullPath,
+			RawJSON:  string(raw),
+		})
+	}
+	sort.Slice(out, func(i, j int) bool {
+		return out[i].FileName < out[j].FileName
+	})
+	return out, nil
+}
+
+// OpenThemesFolder ensures <dataDir>/themes exists, seeds an example if empty, and opens it in Explorer.
+func (a *ConnectionAPI) OpenThemesFolder() error {
+	dir := a.themesDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return err
+	}
+	entries, err := os.ReadDir(dir)
+	if err == nil && len(entries) == 0 {
+		example := `{
+  "name": "Catppuccin Mocha",
+  "mode": "dark",
+  "colors": {
+    "surface": "#1E1E2E",
+    "chrome": "#181825",
+    "sidebar": "#11111B",
+    "text": "#CDD6F4",
+    "accent": "#CBA6F7"
+  }
+}
+`
+		readme := "AzurSQL Custom Themes\r\n=====================\r\nDrop any *.json theme file into this folder and click 'Reload Custom Themes' in the Theme Switcher.\r\nRename _example-catppuccin.json.example -> catppuccin.json to try it out.\r\n"
+		_ = os.WriteFile(filepath.Join(dir, "_example-catppuccin.json.example"), []byte(example), 0o644)
+		_ = os.WriteFile(filepath.Join(dir, "README.txt"), []byte(readme), 0o644)
+	}
+	return openWithOS(dir)
+}
+
+// ExportCustomTheme prompts the user to save a JSON theme template into <dataDir>/themes.
+func (a *ConnectionAPI) ExportCustomTheme(defaultName, content string) (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("wails context unavailable")
+	}
+	dir := a.themesDir()
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		return "", err
+	}
+	chosen, err := runtime.SaveFileDialog(a.ctx, runtime.SaveDialogOptions{
+		Title:            "Export Custom Theme JSON",
+		DefaultDirectory: dir,
+		DefaultFilename:  sanitizeDefaultFilename(defaultName, ".json"),
+		Filters: []runtime.FileFilter{
+			{DisplayName: "Theme JSON (*.json)", Pattern: "*.json"},
+		},
+	})
+	if err != nil {
+		return "", err
+	}
+	chosen = strings.TrimSpace(chosen)
+	if chosen == "" {
+		return "", nil
+	}
+	if err := os.WriteFile(chosen, []byte(content), 0o644); err != nil {
+		return "", err
+	}
+	return chosen, nil
 }

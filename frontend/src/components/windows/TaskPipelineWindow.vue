@@ -1781,7 +1781,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
 .ty-import_file { background: var(--env-qas-bg); color: var(--env-qas-fg); }
 .ty-export { background: var(--env-dev-bg); color: var(--env-dev-fg); }
 .ty-batch_export { background: #e6f4ea; color: #137333; }
-[data-theme='night'] .ty-batch_export { background: #1d3525; color: #81c995; }
+[data-color-scheme='dark'] .ty-batch_export { background: #1d3525; color: #81c995; }
 .ty-dml { background: var(--env-prd-bg); color: var(--env-prd-fg); }
 .ty-plsql { background: var(--bg-subtle); color: var(--text-primary); }
 .ty-condition { background: var(--bg-selected); color: var(--env-dev-fg); }

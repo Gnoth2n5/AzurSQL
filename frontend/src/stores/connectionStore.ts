@@ -17,6 +17,14 @@ import { useToastStore } from './toastStore'
 import { useDialogStore } from './dialogStore'
 import { DEFAULT_KEY_BINDINGS } from '../utils/shortcuts'
 import { setCodeAssistantPrefs } from '../components/editor/codeAssistant'
+import { syncMonacoTheme } from '../components/editor/plsqlLanguage'
+import {
+  applyThemeToDocument,
+  compileCustomTheme,
+  resolveTheme,
+  type ThemeDefinition,
+  type ThemeId
+} from '../styles/themes'
 
 export interface WorkspaceTab {
   tabId: string
@@ -81,6 +89,7 @@ export function createDefaultSettings(): AppSettings {
     numberFormat: 'plain',
     gridFontSize: 12,
     theme: 'classic',
+    accentColor: '',
     editorFontFamily: 'Consolas, "Cascadia Mono", "Courier New", monospace',
     editorFontSize: 12,
     editorTabSize: 2,
@@ -196,23 +205,75 @@ export const useConnectionStore = defineStore('connection', () => {
     entry.deletedCount += payload.deletedCount ?? 0
   }
 
-  function applyTheme(theme: 'classic' | 'night') {
-    document.documentElement.setAttribute('data-theme', theme)
+  const systemDark = ref(
+    typeof window !== 'undefined' &&
+      typeof window.matchMedia === 'function' &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches
+  )
+  if (typeof window !== 'undefined' && typeof window.matchMedia === 'function') {
+    const mq = window.matchMedia('(prefers-color-scheme: dark)')
+    const onSchemeChange = (ev: MediaQueryListEvent) => {
+      systemDark.value = ev.matches
+      if (settings.value.theme === 'system') {
+        applyAppearancePrefs()
+      }
+    }
+    mq.addEventListener?.('change', onSchemeChange)
+  }
+
+  const customThemes = ref<ThemeDefinition[]>([])
+  const activeTheme = computed(() =>
+    resolveTheme(settings.value.theme, systemDark.value, customThemes.value, settings.value.accentColor)
+  )
+
+  function applyThemeObject(themeDef: ThemeDefinition) {
+    applyThemeToDocument(themeDef)
+    syncMonacoTheme(themeDef)
+    const root = document.documentElement.style
+    if (settings.value.envColorDev) root.setProperty('--env-dev-fg', settings.value.envColorDev)
+    if (settings.value.envColorQas) root.setProperty('--env-qas-fg', settings.value.envColorQas)
+    if (settings.value.envColorPrd) root.setProperty('--env-prd-fg', settings.value.envColorPrd)
   }
 
   function applyAppearancePrefs() {
-    applyTheme(settings.value.theme)
+    applyThemeObject(activeTheme.value)
     const root = document.documentElement.style
     root.setProperty('--editor-font', settings.value.editorFontFamily || 'Consolas, "Cascadia Mono", "Courier New", monospace')
     root.setProperty('--editor-font-size', `${settings.value.editorFontSize || 12}px`)
     root.setProperty('--grid-font-size', `${settings.value.gridFontSize || 12}px`)
-    if (settings.value.envColorDev) root.setProperty('--env-dev-fg', settings.value.envColorDev)
-    if (settings.value.envColorQas) root.setProperty('--env-qas-fg', settings.value.envColorQas)
-    if (settings.value.envColorPrd) root.setProperty('--env-prd-fg', settings.value.envColorPrd)
     setCodeAssistantPrefs({
       insertCase: settings.value.codeAssistInsertCase,
       aliasAware: settings.value.codeAssistAliasAware
     })
+  }
+
+  function previewAppearance(themeId: string, accentColor: string) {
+    applyThemeObject(resolveTheme(themeId, systemDark.value, customThemes.value, accentColor))
+  }
+
+  async function loadCustomThemes(showToast = false) {
+    if (!isWailsRuntime()) return
+    try {
+      const files = await azurApi.listCustomThemes()
+      const compiled: ThemeDefinition[] = []
+      for (const f of Array.isArray(files) ? files : []) {
+        const def = compileCustomTheme(f)
+        if (def) compiled.push(def)
+      }
+      customThemes.value = compiled
+      applyAppearancePrefs()
+      if (showToast) {
+        if (compiled.length > 0) {
+          toast.success(`Loaded ${compiled.length} custom theme(s).`)
+        } else {
+          toast.info('No custom themes found in .\\data\\themes\\')
+        }
+      }
+    } catch (e) {
+      if (showToast) {
+        toast.error('Failed to load custom themes: ' + (e instanceof Error ? e.message : String(e)))
+      }
+    }
   }
 
   async function init() {
@@ -221,13 +282,20 @@ export const useConnectionStore = defineStore('connection', () => {
       return
     }
     try {
-      const [info, st, flds, conns, plgs] = await Promise.all([
+      const [info, st, flds, conns, plgs, themeFiles] = await Promise.all([
         azurApi.getAppInfo(),
         azurApi.getSettings(),
         azurApi.listFolders(),
         azurApi.listConnections(),
-        azurApi.listPlugins().catch(() => [])
+        azurApi.listPlugins().catch(() => []),
+        azurApi.listCustomThemes().catch(() => [])
       ])
+      const compiledThemes: ThemeDefinition[] = []
+      for (const f of Array.isArray(themeFiles) ? themeFiles : []) {
+        const def = compileCustomTheme(f)
+        if (def) compiledThemes.push(def)
+      }
+      customThemes.value = compiledThemes
       appInfo.value = info
       settings.value = st
       applyAppearancePrefs()
@@ -654,12 +722,17 @@ export const useConnectionStore = defineStore('connection', () => {
     toast.info(`Session mode switched to ${mode.toUpperCase()}`)
   }
 
-  async function toggleTheme() {
-    settings.value.theme = settings.value.theme === 'classic' ? 'night' : 'classic'
+  async function setTheme(themeId: ThemeId) {
+    settings.value.theme = themeId
     applyAppearancePrefs()
     if (isWailsRuntime()) {
       settings.value = await azurApi.saveSettings(settings.value)
+      applyAppearancePrefs()
     }
+  }
+
+  async function toggleTheme() {
+    await setTheme(activeTheme.value.mode === 'dark' ? 'classic' : 'night')
   }
 
   async function savePreferences(next: AppSettings) {
@@ -861,6 +934,12 @@ export const useConnectionStore = defineStore('connection', () => {
     commitActiveTab,
     rollbackActiveTab,
     setSessionMode,
+    customThemes,
+    activeTheme,
+    loadCustomThemes,
+    previewAppearance,
+    applyAppearancePrefs,
+    setTheme,
     toggleTheme,
     savePreferences,
     resetPreferences,

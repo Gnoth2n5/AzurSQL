@@ -12,6 +12,10 @@ import { azurApi } from '../../api/azursql'
 import { formatShortcutBadge } from '../../utils/shortcuts'
 import appIcon from '../../assets/app-icon.png'
 import AppIcon from './AppIcon.vue'
+import { THEME_PRESETS } from '../../styles/themes'
+
+const lightThemes = THEME_PRESETS.filter((t) => t.mode === 'light')
+const darkThemes = THEME_PRESETS.filter((t) => t.mode === 'dark')
 
 defineProps<{
   isConnected: boolean
@@ -48,7 +52,7 @@ function keyHint(action: string, fallback: string): string {
   return formatShortcutBadge(store.settings.keyBindings?.[action], fallback)
 }
 
-type MenuName = 'file' | 'session' | 'tools' | 'configure' | 'plugins' | 'reloadCols' | null
+type MenuName = 'file' | 'session' | 'tools' | 'configure' | 'plugins' | 'theme' | 'reloadCols' | null
 const openMenu = ref<MenuName>(null)
 const reloadSplitRef = ref<HTMLElement | null>(null)
 const reloadDropPos = ref<{ top: number; left: number }>({ top: 62, left: 8 })
@@ -445,7 +449,7 @@ async function openPluginsFolder() {
             <span>Preferences & Fonts...</span><span class="m-key"></span>
           </div>
           <div class="m-item" @click="runAndClose(() => store.toggleTheme())">
-            <span>Switch Theme ({{ store.settings.theme === 'classic' ? 'Night' : 'Azur Teal Light' }})</span>
+            <span>Switch Light / Dark Mode ({{ store.activeTheme.mode === 'dark' ? 'Light' : 'Dark' }})</span>
           </div>
           <div class="m-item" @click="runAndClose(() => void store.checkForUpdate(false))">
             <span>{{ store.updateChecking ? 'Checking for Updates...' : 'Check for Updates...' }}</span>
@@ -500,10 +504,103 @@ async function openPluginsFolder() {
           <AppIcon name="sidebar" :size="13" />
         </button>
 
-        <button class="dk-btn" title="Switch Theme" aria-label="Switch theme" @click="store.toggleTheme">
-          <AppIcon :name="store.settings.theme === 'classic' ? 'moon' : 'sun'" :size="13" />
-          <span class="dk-txt">{{ store.settings.theme === 'classic' ? 'Night' : 'Light' }}</span>
-        </button>
+        <div class="menu-wrap">
+          <button
+            class="dk-btn"
+            :class="{ open: openMenu === 'theme' }"
+            title="Quick Theme Switcher"
+            aria-label="Switch theme"
+            @click="toggleMenu('theme')"
+          >
+            <AppIcon :name="store.activeTheme.mode === 'dark' ? 'moon' : 'sun'" :size="13" />
+            <span class="dk-txt">{{ store.settings.theme === 'system' ? 'System' : store.activeTheme.shortName }}</span>
+          </button>
+          <div v-if="openMenu === 'theme'" class="menu-drop theme-drop">
+            <div class="m-hdr">Auto</div>
+            <div
+              class="m-item"
+              :class="{ active: store.settings.theme === 'system' }"
+              @click="runAndClose(() => void store.setTheme('system'))"
+            >
+              <span class="th-row">
+                <span class="th-swatches" aria-hidden="true">
+                  <span class="th-dot" style="background: #FFFFFF"></span>
+                  <span class="th-dot" style="background: #1F3033"></span>
+                  <span class="th-dot" style="background: #11769C"></span>
+                </span>
+                <span>System (Windows)</span>
+              </span>
+              <span class="th-chk">{{ store.settings.theme === 'system' ? '✓' : '' }}</span>
+            </div>
+            <div class="m-sep"></div>
+            <div class="m-hdr">Light</div>
+            <div
+              v-for="t in lightThemes"
+              :key="t.id"
+              class="m-item"
+              :class="{ active: store.settings.theme === t.id }"
+              @click="runAndClose(() => void store.setTheme(t.id))"
+            >
+              <span class="th-row">
+                <span class="th-swatches" aria-hidden="true">
+                  <span class="th-dot" :style="{ background: t.swatches[0] }"></span>
+                  <span class="th-dot" :style="{ background: t.swatches[1] }"></span>
+                  <span class="th-dot" :style="{ background: t.swatches[2] }"></span>
+                </span>
+                <span>{{ t.name }}</span>
+              </span>
+              <span class="th-chk">{{ store.settings.theme === t.id ? '✓' : '' }}</span>
+            </div>
+            <div class="m-sep"></div>
+            <div class="m-hdr">Dark</div>
+            <div
+              v-for="t in darkThemes"
+              :key="t.id"
+              class="m-item"
+              :class="{ active: store.settings.theme === t.id }"
+              @click="runAndClose(() => void store.setTheme(t.id))"
+            >
+              <span class="th-row">
+                <span class="th-swatches" aria-hidden="true">
+                  <span class="th-dot" :style="{ background: t.swatches[0] }"></span>
+                  <span class="th-dot" :style="{ background: t.swatches[1] }"></span>
+                  <span class="th-dot" :style="{ background: t.swatches[2] }"></span>
+                </span>
+                <span>{{ t.name }}</span>
+              </span>
+              <span class="th-chk">{{ store.settings.theme === t.id ? '✓' : '' }}</span>
+            </div>
+            <template v-if="store.customThemes.length > 0">
+              <div class="m-sep"></div>
+              <div class="m-hdr">Custom</div>
+              <div
+                v-for="t in store.customThemes"
+                :key="t.id"
+                class="m-item"
+                :class="{ active: store.settings.theme === t.id }"
+                :title="t.fileName || t.name"
+                @click="runAndClose(() => void store.setTheme(t.id))"
+              >
+                <span class="th-row">
+                  <span class="th-swatches" aria-hidden="true">
+                    <span class="th-dot" :style="{ background: t.swatches[0] }"></span>
+                    <span class="th-dot" :style="{ background: t.swatches[1] }"></span>
+                    <span class="th-dot" :style="{ background: t.swatches[2] }"></span>
+                  </span>
+                  <span>{{ t.name }}</span>
+                </span>
+                <span class="th-chk">{{ store.settings.theme === t.id ? '✓' : '' }}</span>
+              </div>
+            </template>
+            <div class="m-sep"></div>
+            <div class="m-item" @click="runAndClose(() => void store.loadCustomThemes(true))">
+              <span>Reload Custom Themes</span>
+            </div>
+            <div class="m-item" @click="runAndClose(() => void azurApi.openThemesFolder())">
+              <span>Open Themes Folder...</span>
+            </div>
+          </div>
+        </div>
 
         <button class="dk-btn" title="Preferences & Fonts" aria-label="Settings" @click="store.settingsOpen = true">
           <AppIcon name="settings" :size="13" />
@@ -715,7 +812,7 @@ async function openPluginsFolder() {
   gap: 6px;
   font-weight: 700;
   font-size: 12px;
-  color: var(--accent-text);
+  color: var(--sb-text-strong);
   margin-right: 10px;
   white-space: nowrap;
   --wails-draggable: drag;
@@ -745,7 +842,7 @@ async function openPluginsFolder() {
 .menu-btn.open {
   background: var(--sb-hover);
   border-color: var(--sb-border);
-  color: var(--accent-text);
+  color: var(--sb-text-strong);
 }
 .menu-drop {
   position: absolute;
@@ -852,11 +949,11 @@ async function openPluginsFolder() {
 }
 .win-btn:hover {
   background: var(--sb-hover);
-  color: var(--accent-text);
+  color: var(--sb-text-strong);
 }
 .win-btn-close:hover {
   background: #C42B1C;
-  color: var(--accent-text);
+  color: #FFFFFF;
 }
 .dk-lbl {
   font-size: 11px;
@@ -880,10 +977,44 @@ async function openPluginsFolder() {
   border: 1px solid transparent;
   --wails-draggable: no-drag;
 }
-.dk-btn:hover {
+.dk-btn:hover,
+.dk-btn.open {
   background: var(--sb-hover);
   border-color: var(--sb-border);
-  color: var(--accent-text);
+  color: var(--sb-text-strong);
+}
+.theme-drop {
+  left: auto;
+  right: 0;
+  min-width: 210px;
+}
+.theme-drop .m-item.active {
+  background: var(--bg-selected);
+  font-weight: 600;
+}
+.th-row {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+.th-swatches {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.th-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: 50%;
+  border: 1px solid rgba(128, 128, 128, 0.45);
+  display: inline-block;
+}
+.th-chk {
+  font-size: 11px;
+  color: var(--accent);
+  font-weight: 700;
+  min-width: 12px;
+  text-align: right;
 }
 
 .action-bar {

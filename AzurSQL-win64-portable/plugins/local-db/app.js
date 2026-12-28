@@ -94,7 +94,38 @@
   window.addEventListener('message', function (ev) {
     var d = ev.data || {};
     if (d.type === 'azur:theme') {
-      document.documentElement.setAttribute('data-ide-theme', d.theme === 'night' ? 'night' : 'classic');
+      document.documentElement.setAttribute('data-ide-theme', d.mode === 'dark' || d.theme === 'night' ? 'night' : 'classic');
+      if (d.vars && typeof d.vars === 'object') {
+        var rs = document.documentElement.style;
+        var map = {
+          bgChrome: '--bg-chrome',
+          bgSurface: '--bg-surface',
+          bgSubtle: '--bg-subtle',
+          bgHover: '--bg-hover',
+          bgSelected: ['--bg-selected', '--accent-soft'],
+          border: ['--border', '--border-strong'],
+          text: '--text',
+          muted: '--muted',
+          accent: '--accent',
+          accentHover: '--accent-hover',
+          accentBtn: '--accent-btn',
+          accentBtnHover: '--accent-btn-hover',
+          accentLime: '--accent-lime',
+          danger: '--danger',
+          dangerBg: '--danger-bg',
+          ok: '--ok'
+        };
+        Object.keys(map).forEach(function (k) {
+          var v = d.vars[k];
+          if (!v) return;
+          var target = map[k];
+          if (Array.isArray(target)) {
+            target.forEach(function (cssVar) { rs.setProperty(cssVar, v); });
+          } else {
+            rs.setProperty(target, v);
+          }
+        });
+      }
     } else if (d.type === 'azur:localdb-open' && d.db) {
       if (state.sqlMode === 'docked') setSqlMode('closed');
       void loadDBs(String(d.db)).then(function () {
