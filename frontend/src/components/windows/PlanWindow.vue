@@ -334,12 +334,12 @@ const costDelta = computed(() => {
 }
 .fts-badge {
   margin-left: 6px;
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   padding: 0 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: var(--danger);
-  color: #fff;
+  color: var(--accent-text);
 }
 .pred-cell {
   max-width: 320px;

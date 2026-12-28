@@ -551,7 +551,7 @@ async function openPluginsFolder() {
 
     <!-- Tier 2: Compact PL/SQL Dev Action Toolbar (#F0F2F5) -->
     <div v-show="!actionBarCollapsed" class="action-bar">
-      <button class="primary" title="Connect / Logon to Oracle" aria-label="Logon" @click="store.openLogonModal(null)">
+      <button :class="{ primary: !isConnected }" title="Connect / Logon to Oracle" aria-label="Logon" @click="store.openLogonModal(null)">
         <AppIcon name="key" :size="13" />
         <span>Logon</span>
       </button>
@@ -579,7 +579,7 @@ async function openPluginsFolder() {
         :aria-label="isProgramTab ? 'Compile' : 'Execute'"
         @click="emit('execute')"
       >
-        <AppIcon name="play" :size="12" color="var(--env-dev-fg)" fill="var(--accent-lime)" />
+        <AppIcon name="play" :size="12" color="var(--success)" fill="var(--accent-lime)" />
         <span>{{ isProgramTab ? 'Compile' : 'Execute' }}</span>
       </button>
 
@@ -608,7 +608,7 @@ async function openPluginsFolder() {
         aria-label="Commit transaction"
         @click="store.commitActiveTab"
       >
-        <AppIcon name="check" :size="13" color="var(--env-dev-fg)" />
+        <AppIcon name="check" :size="13" color="var(--success)" />
         <span>Commit</span>
       </button>
 
@@ -715,7 +715,7 @@ async function openPluginsFolder() {
   gap: 6px;
   font-weight: 700;
   font-size: 12px;
-  color: #FFFFFF;
+  color: var(--accent-text);
   margin-right: 10px;
   white-space: nowrap;
   --wails-draggable: drag;
@@ -745,7 +745,7 @@ async function openPluginsFolder() {
 .menu-btn.open {
   background: var(--sb-hover);
   border-color: var(--sb-border);
-  color: #FFFFFF;
+  color: var(--accent-text);
 }
 .menu-drop {
   position: absolute;
@@ -852,11 +852,11 @@ async function openPluginsFolder() {
 }
 .win-btn:hover {
   background: var(--sb-hover);
-  color: #FFFFFF;
+  color: var(--accent-text);
 }
 .win-btn-close:hover {
   background: #C42B1C;
-  color: #FFFFFF;
+  color: var(--accent-text);
 }
 .dk-lbl {
   font-size: 11px;
@@ -883,13 +883,13 @@ async function openPluginsFolder() {
 .dk-btn:hover {
   background: var(--sb-hover);
   border-color: var(--sb-border);
-  color: #FFFFFF;
+  color: var(--accent-text);
 }
 
 .action-bar {
   height: 32px;
   padding: 0 8px;
-  background: var(--bg-chrome);
+  background: var(--bg-subbar);
   border-bottom: 1px solid var(--border-color);
   display: flex;
   align-items: center;
@@ -908,13 +908,13 @@ async function openPluginsFolder() {
   flex-shrink: 0;
 }
 .tb-commit-dirty {
-  background: var(--env-dev-bg);
-  border-color: var(--env-dev-fg);
-  color: var(--env-dev-fg);
+  background: var(--success-bg);
+  border-color: var(--success);
+  color: var(--success);
   font-weight: 600;
 }
 .tb-rollback-dirty {
-  background: var(--env-prd-bg);
+  background: var(--danger-bg);
   border-color: var(--danger);
   color: var(--danger);
   font-weight: 600;

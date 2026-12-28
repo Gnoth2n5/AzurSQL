@@ -1,5 +1,6 @@
 :root,
 [data-theme='classic'] {
+  color-scheme: light;
   --bg-chrome: #F0F2F5;
   --bg-surface: #FFFFFF;
   --bg-subtle: #E4E8EE;
@@ -10,9 +11,16 @@
   --text-muted: #5F7075;
   --accent: #11769C;
   --accent-hover: #0D5F7F;
+  --accent-btn: #11769C;
+  --accent-btn-hover: #0D5F7F;
   --accent-text: #FFFFFF;
   --accent-lime: #8CC63E;
-  --danger: #C93B3B;
+  --success: #3E6B12;
+  --success-bg: #EEF7E2;
+  --warning: #945200;
+  --warning-bg: #FFF4E0;
+  --danger: #B52B2B;
+  --danger-bg: #FDECEC;
 
   /* Dark Slate Teal Chrome (Menu Bar, Left Sidebar, Status Bar) */
   --sb-bg: #1F3033;
@@ -22,14 +30,21 @@
   --sb-border: #2E4549;
   --sb-text: #DAE5E8;
   --sb-muted: #8CA3A8;
+  --sb-warn: #F0C674;
+  --sb-danger: #F28B82;
 
-  /* Environment Safety Stripes */
-  --env-dev-fg: #5E8F22;
+  /* Environment Safety Stripes (WCAG AA >= 4.5:1 on 10px badges) */
+  --env-dev-fg: #3E6B12;
   --env-dev-bg: #EEF7E2;
-  --env-qas-fg: #B86B00;
+  --env-qas-fg: #945200;
   --env-qas-bg: #FFF4E0;
-  --env-prd-fg: #C93B3B;
+  --env-prd-fg: #B52B2B;
   --env-prd-bg: #FDECEC;
+
+  /* Border Radius Scale */
+  --radius-xs: 2px;
+  --radius-sm: 3px;
+  --radius-md: 6px;
 
   /* Layering Scale (above Monaco's 2575 overlay ceiling) */
   --z-dropdown: 2600;
@@ -45,6 +60,7 @@
 }
 
 [data-theme='night'] {
+  color-scheme: dark;
   --bg-chrome: #1B282B;
   --bg-surface: #152023;
   --bg-subtle: #233337;
@@ -55,17 +71,26 @@
   --text-muted: #899EA4;
   --accent: #2B9AC4;
   --accent-hover: #1E7CA0;
+  --accent-btn: #197699;
+  --accent-btn-hover: #145F7D;
   --accent-text: #FFFFFF;
   --accent-lime: #8CC63E;
+  --success: #8CC63E;
+  --success-bg: #1D2E16;
+  --warning: #E6A23C;
+  --warning-bg: #312615;
   --danger: #E05A5A;
+  --danger-bg: #341A1A;
 
   --sb-bg: #141F22;
   --sb-deep: #0F1719;
   --sb-hover: #213236;
-  --sb-selected: #1A5C75;
+  --sb-selected: #196683;
   --sb-border: #26393E;
   --sb-text: #D7E1E4;
   --sb-muted: #7F969C;
+  --sb-warn: #F0C674;
+  --sb-danger: #F28B82;
 
   --env-dev-fg: #8CC63E;
   --env-dev-bg: #1D2E16;
@@ -117,7 +142,7 @@ input,
 select {
   font-family: "Segoe UI", Tahoma, Arial, sans-serif;
   font-size: 11px;
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   border: 1px solid var(--border-color);
   background: var(--bg-surface);
   color: var(--text-primary);
@@ -148,14 +173,14 @@ button:disabled {
 }
 
 button.primary {
-  background: var(--accent);
+  background: var(--accent-btn);
   color: var(--accent-text);
-  border-color: var(--accent);
+  border-color: var(--accent-btn);
 }
 
 button.primary:hover:not(:disabled) {
-  background: var(--accent-hover);
-  border-color: var(--accent-hover);
+  background: var(--accent-btn-hover);
+  border-color: var(--accent-btn-hover);
 }
 
 button.danger {
@@ -197,7 +222,7 @@ textarea:focus-visible {
   padding: 0 5px;
   height: 16px;
   line-height: 1;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   border: 1px solid currentColor;
   white-space: nowrap;
   flex-shrink: 0;
@@ -225,7 +250,7 @@ input[type='radio'] {
 
 /* Shared desktop-IDE modal shell (6px outer, 5px concentric header/footer) */
 [role='dialog'] {
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   border: 1px solid var(--border-color);
   box-shadow: 0 12px 32px rgba(0, 0, 0, 0.32);
 }

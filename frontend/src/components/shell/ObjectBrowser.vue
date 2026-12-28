@@ -1018,7 +1018,7 @@ async function ctxDrop(item: ObjectItem) {
 }
 .obj-row.selected {
   background: var(--sb-selected);
-  color: #FFFFFF;
+  color: var(--accent-text);
 }
 .obj-row.invalid .obj-name {
   color: #F47A7A;
@@ -1144,11 +1144,11 @@ async function ctxDrop(item: ObjectItem) {
 .pk-mark {
   color: var(--accent-lime);
   font-weight: 700;
-  font-size: 9.5px;
+  font-size: 10px;
   flex-shrink: 0;
 }
 .type-tag {
-  font-size: 9px;
+  font-size: 10px;
   color: var(--sb-muted);
   margin-right: 4px;
 }

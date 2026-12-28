@@ -1846,7 +1846,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
   animation: pipe-indet 1.1s linear infinite;
 }
 .sc-progress-fill.done { width: 100%; background: var(--accent-lime); }
-.sc-progress-fill.paused { width: 100%; background: var(--env-qas-fg); }
+.sc-progress-fill.paused { width: 100%; background: var(--warning); }
 .sc-progress-fill.stopped, .sc-progress-fill.error, .sc-progress-fill.rolled_back {
   width: 100%;
   background: var(--danger);
@@ -1866,7 +1866,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
   padding: 10px 12px;
   font-size: 11px;
   color: var(--danger);
-  background: var(--env-prd-bg);
+  background: var(--danger-bg);
   white-space: pre-wrap;
 }
 .sc-import-head {
@@ -1891,9 +1891,9 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
 }
 .sc-pill-group { display: flex; gap: 4px; }
 .sc-pill-group button.active {
-  background: var(--accent);
+  background: var(--accent-btn);
   color: var(--accent-text);
-  border-color: var(--accent);
+  border-color: var(--accent-btn);
 }
 .sc-filter { width: 170px; height: 24px; padding: 2px 8px; }
 .sc-table-wrap { max-height: 250px; overflow: auto; }

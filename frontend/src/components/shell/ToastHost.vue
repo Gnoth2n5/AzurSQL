@@ -64,16 +64,16 @@ const toast = useToastStore()
   color: var(--text-primary);
   border: 1px solid var(--border-color);
   border-left-width: 3px;
-  border-radius: 2px;
+  border-radius: var(--radius-sm);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.2);
   font-size: 11px;
   line-height: 1.35;
 }
 .toast-card.t-success {
-  border-left-color: var(--env-dev-fg);
+  border-left-color: var(--success);
 }
 .toast-card.t-success .t-ico {
-  color: var(--env-dev-fg);
+  color: var(--success);
 }
 .toast-card.t-info {
   border-left-color: var(--accent);
@@ -82,10 +82,10 @@ const toast = useToastStore()
   color: var(--accent);
 }
 .toast-card.t-warn {
-  border-left-color: var(--env-qas-fg);
+  border-left-color: var(--warning);
 }
 .toast-card.t-warn .t-ico {
-  color: var(--env-qas-fg);
+  color: var(--warning);
 }
 .toast-card.t-error {
   border-left-color: var(--danger);

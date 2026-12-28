@@ -15,16 +15,16 @@
   --border-strong: #B6C2CC;
   --text: #1F3033;
   --muted: #5F7075;
-  --danger: #C93B3B;
+  --danger: #B52B2B;
   --danger-bg: #FDECEC;
-  --ok: #5E8F22;
+  --ok: #3E6B12;
 }
 
 html[data-ide-theme="night"] {
   color-scheme: dark;
   --accent: #2B9AC4;
-  --accent-btn: #1B7A9E;
-  --accent-btn-hover: #156584;
+  --accent-btn: #197699;
+  --accent-btn-hover: #145F7D;
   --accent-hover: #1E7CA0;
   --accent-soft: #1E4452;
   --accent-lime: #8CC63E;

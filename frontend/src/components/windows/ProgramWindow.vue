@@ -382,10 +382,10 @@ function onBottomDragStart(e: MouseEvent) {
 }
 .err-pill {
   background: var(--danger);
-  color: #fff;
-  font-size: 9px;
+  color: var(--accent-text);
+  font-size: 10px;
   padding: 0 4px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 .prog-meta {
   display: flex;
@@ -402,12 +402,12 @@ function onBottomDragStart(e: MouseEvent) {
   border-radius: 2px;
 }
 .st-val {
-  background: var(--env-dev-bg);
-  color: var(--env-dev-fg);
+  background: var(--success-bg);
+  color: var(--success);
 }
 .st-inv {
-  background: var(--env-prd-bg);
-  color: var(--env-prd-fg);
+  background: var(--danger-bg);
+  color: var(--danger);
 }
 .muted {
   color: var(--text-muted);
@@ -461,15 +461,15 @@ function onBottomDragStart(e: MouseEvent) {
   background: var(--bg-selected);
 }
 .k-tag {
-  font-size: 9px;
+  font-size: 10px;
   font-weight: 700;
   padding: 0 3px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   background: var(--bg-subtle);
   color: var(--accent);
 }
 .k-body {
-  color: var(--env-dev-fg);
+  color: var(--success);
 }
 .n-name {
   flex: 1;

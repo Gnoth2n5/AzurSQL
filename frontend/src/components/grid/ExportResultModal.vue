@@ -432,13 +432,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown, true))
   background: var(--bg-subtle);
 }
 .exp-btn.primary {
-  background: var(--accent);
-  border-color: var(--accent);
+  background: var(--accent-btn);
+  border-color: var(--accent-btn);
   color: var(--accent-text);
   font-weight: 600;
 }
 .exp-btn.primary:hover:not(:disabled) {
-  opacity: 0.92;
+  background: var(--accent-btn-hover);
+  border-color: var(--accent-btn-hover);
+  opacity: 1;
 }
 .exp-btn:disabled {
   opacity: 0.55;

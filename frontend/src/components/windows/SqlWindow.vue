@@ -285,7 +285,7 @@ const activeResult = computed(() => {
   color: var(--danger);
 }
 .res-tab.has-warn {
-  color: var(--env-qas-fg);
+  color: var(--warning);
 }
 .run-ind {
   font-size: 11px;
@@ -318,7 +318,7 @@ const activeResult = computed(() => {
 }
 .out-line.warn,
 .out-log.warn {
-  color: var(--env-qas-fg);
+  color: var(--warning);
   white-space: pre-wrap;
   padding: 8px;
   margin: 0;

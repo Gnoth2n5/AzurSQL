@@ -3489,13 +3489,13 @@ function onGridKeyDown(e: KeyboardEvent) {
   gap: 1px;
 }
 .mini-chev {
-  font-size: 9px;
+  font-size: 10px;
   color: var(--text-muted);
 }
 .post-btn.pending {
-  background: var(--env-dev-bg);
-  border-color: var(--env-dev-fg);
-  color: var(--env-dev-fg);
+  background: var(--success-bg);
+  border-color: var(--success);
+  color: var(--success);
 }
 .post-badge {
   font-size: 10px;
@@ -3503,12 +3503,12 @@ function onGridKeyDown(e: KeyboardEvent) {
 }
 .edit-mode-badge {
   padding: 1px 5px;
-  font-size: 9.5px;
+  font-size: 10px;
   font-weight: 700;
-  border-radius: 2px;
-  background: var(--env-dev-bg);
-  color: var(--env-dev-fg);
-  border: 1px solid var(--env-dev-fg);
+  border-radius: var(--radius-xs);
+  background: var(--success-bg);
+  color: var(--success);
+  border: 1px solid var(--success);
   letter-spacing: 0.4px;
 }
 .tb-stat {
@@ -3699,7 +3699,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   color: var(--accent);
 }
 .data-tbl thead th.col-selected {
-  background: var(--accent);
+  background: var(--accent-btn);
   color: var(--accent-text);
 }
 .data-tbl thead th.col-dragging {
@@ -3801,7 +3801,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   color: var(--accent-text);
 }
 .sort-ord {
-  font-size: 8.5px;
+  font-size: 10px;
   font-weight: 700;
   line-height: 1;
 }
@@ -3884,7 +3884,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   box-shadow: inset 0 0 0 1px var(--accent);
 }
 .data-tbl td.row-full-sel.selected {
-  background: var(--accent);
+  background: var(--accent-btn);
   color: var(--accent-text);
   box-shadow: none;
 }
@@ -3972,32 +3972,32 @@ function onGridKeyDown(e: KeyboardEvent) {
   bottom: -3px;
 }
 .data-tbl td.modified {
-  background: var(--env-qas-bg);
+  background: var(--warning-bg);
 }
 .row-new td:not(.rn-col):not(.selected):not(.modified) {
-  background: var(--env-dev-bg);
+  background: var(--success-bg);
 }
 .row-new td.rn-col {
-  color: var(--env-dev-fg);
+  color: var(--success);
   font-weight: 700;
 }
 .row-uncommitted-ins td.rn-col,
 .row-uncommitted-upd td.rn-col {
-  box-shadow: inset 3px 0 0 0 var(--env-qas-fg);
+  box-shadow: inset 3px 0 0 0 var(--warning);
 }
 .row-uncommitted-ins td:not(.rn-col):not(.selected):not(.modified),
 .row-uncommitted-upd td:not(.rn-col):not(.selected):not(.modified) {
-  background: var(--env-qas-bg);
-  background: color-mix(in srgb, var(--env-qas-bg) 55%, transparent);
+  background: var(--warning-bg);
+  background: color-mix(in srgb, var(--warning-bg) 55%, transparent);
 }
 .uncom-dot {
-  color: var(--env-qas-fg);
-  font-size: 9px;
+  color: var(--warning);
+  font-size: 10px;
   margin-right: 2px;
 }
 .row-deleted td {
   text-decoration: line-through;
-  background: var(--env-prd-bg);
+  background: var(--danger-bg);
   opacity: 0.7;
 }
 .null-tag {
@@ -4016,7 +4016,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   padding: 0 3px;
 }
 .grid-col-bar {
-  height: 21px;
+  height: 23px;
   flex-shrink: 0;
   display: flex;
   align-items: center;
@@ -4044,8 +4044,8 @@ function onGridKeyDown(e: KeyboardEvent) {
 }
 .gcb-reload-btn {
   flex-shrink: 0;
-  width: 19px;
-  height: 17px;
+  width: 20px;
+  height: 19px;
   padding: 0;
   display: inline-flex;
   align-items: center;
@@ -4053,7 +4053,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   background: var(--bg-surface);
   color: var(--accent);
   border: 1px solid var(--border-color);
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 .gcb-reload-btn:hover:not(:disabled) {
   border-color: var(--accent);
@@ -4064,13 +4064,13 @@ function onGridKeyDown(e: KeyboardEvent) {
 }
 .gcb-tbl-link {
   flex-shrink: 0;
-  height: 17px;
+  height: 19px;
   padding: 0 6px;
-  font-size: 10.5px;
+  font-size: 10px;
   background: var(--bg-surface);
   color: var(--accent);
   border: 1px solid var(--border-color);
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 .gcb-tbl-link:hover {
   border-color: var(--accent);
@@ -4082,9 +4082,9 @@ function onGridKeyDown(e: KeyboardEvent) {
   pointer-events: none;
   padding: 2px 8px;
   background: var(--sb-bg);
-  color: #FFFFFF;
+  color: var(--accent-text);
   border: 1px solid var(--accent-lime);
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
   font-size: 11px;
   font-weight: 600;
@@ -4236,11 +4236,13 @@ function onGridKeyDown(e: KeyboardEvent) {
   background: var(--bg-subtle);
 }
 .cfp-btn.primary {
-  background: var(--accent);
+  background: var(--accent-btn);
   color: var(--accent-text);
-  border-color: var(--accent);
+  border-color: var(--accent-btn);
 }
 .cfp-btn.primary:hover {
-  opacity: 0.92;
+  background: var(--accent-btn-hover);
+  border-color: var(--accent-btn-hover);
+  opacity: 1;
 }
 </style>

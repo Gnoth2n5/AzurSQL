@@ -1030,7 +1030,7 @@ const activeGridRowCount = computed(() => {
 }
 .sb-switcher button.active {
   background: var(--sb-bg);
-  color: #FFFFFF;
+  color: var(--accent-text);
   font-weight: 600;
   border-bottom: 2px solid var(--accent-lime);
 }
@@ -1040,11 +1040,14 @@ const activeGridRowCount = computed(() => {
   overflow: hidden;
 }
 .v-splitter {
-  width: 4px;
-  background: var(--bg-chrome);
-  border-left: 1px solid var(--sb-border);
-  border-right: 1px solid var(--border-color);
+  width: 3px;
+  background: var(--border-color);
+  border: none;
   cursor: col-resize;
+  transition: background 0.12s ease;
+}
+.v-splitter:hover {
+  background: var(--accent);
 }
 .center-pane {
   flex: 1;
@@ -1123,7 +1126,7 @@ const activeGridRowCount = computed(() => {
   position: relative;
 }
 .conn-pill {
-  height: 21px;
+  height: 22px;
   padding: 0 7px;
   font-size: 11px;
   background: var(--bg-surface);
@@ -1140,14 +1143,14 @@ const activeGridRowCount = computed(() => {
   border-color: var(--env-prd-fg);
 }
 .win-drop-btn {
-  height: 21px;
+  height: 22px;
   padding: 0 6px;
   font-size: 10px;
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
 }
 .chev {
-  font-size: 9px;
+  font-size: 10px;
   color: var(--text-muted);
 }
 .strip-drop {
@@ -1161,7 +1164,7 @@ const activeGridRowCount = computed(() => {
   overflow-y: auto;
   background: var(--bg-surface);
   border: 1px solid var(--border-color);
-  border-radius: 3px;
+  border-radius: var(--radius-sm);
   box-shadow: 0 6px 18px rgba(0, 0, 0, 0.22);
   padding: 3px 0;
 }
@@ -1219,10 +1222,10 @@ const activeGridRowCount = computed(() => {
   background: var(--danger);
 }
 .st-reconnecting {
-  background: var(--env-qas-fg);
+  background: var(--warning);
 }
 .st-none {
-  background: #8CA3A8;
+  background: var(--sb-muted);
 }
 .unsaved-mark {
   color: var(--accent);
@@ -1236,8 +1239,9 @@ const activeGridRowCount = computed(() => {
 .tab-close {
   border: none;
   background: transparent;
-  height: 16px;
-  padding: 0 3px;
+  width: 18px;
+  height: 18px;
+  padding: 0;
   font-size: 12px;
 }
 .disconnect-banner,
@@ -1246,7 +1250,7 @@ const activeGridRowCount = computed(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: var(--env-prd-bg);
+  background: var(--danger-bg);
   color: var(--danger);
   border-bottom: 1px solid var(--danger);
 }
@@ -1255,9 +1259,9 @@ const activeGridRowCount = computed(() => {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  background: var(--env-dev-bg);
-  color: var(--env-dev-fg);
-  border-bottom: 1px solid var(--env-dev-fg);
+  background: var(--success-bg);
+  color: var(--success);
+  border-bottom: 1px solid var(--success);
 }
 .tab-content {
   position: relative;
@@ -1289,21 +1293,21 @@ const activeGridRowCount = computed(() => {
 }
 .sb-mem:hover {
   background: var(--sb-hover);
-  color: #FFFFFF;
+  color: var(--accent-text);
 }
 .sb-mem.mem-warn {
-  color: #F0C674;
+  color: var(--sb-warn);
 }
 .sb-mem.mem-high {
-  color: #F28B82;
+  color: var(--sb-danger);
 }
 .sb-update-pill {
   height: 17px;
   padding: 0 6px;
-  border-radius: 3px;
-  border: 1px solid var(--env-dev-fg);
-  background: var(--env-dev-bg);
-  color: var(--env-dev-fg);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--success);
+  background: var(--success-bg);
+  color: var(--success);
   font-size: 10px;
   font-weight: 600;
   cursor: pointer;
@@ -1314,11 +1318,11 @@ const activeGridRowCount = computed(() => {
 .sb-ver {
   cursor: pointer;
   padding: 0 3px;
-  border-radius: 2px;
+  border-radius: var(--radius-xs);
 }
 .sb-ver:hover {
   background: var(--sb-hover);
-  color: #FFFFFF;
+  color: var(--accent-text);
 }
 .drop-overlay {
   position: fixed;

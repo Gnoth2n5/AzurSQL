@@ -827,7 +827,7 @@ onUnmounted(() => {
 }
 .conn-row.connected {
   background: var(--sb-selected);
-  color: #FFFFFF;
+  color: var(--accent-text);
 }
 .conn-row.connected .conn-label {
   font-weight: 700;

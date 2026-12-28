@@ -528,13 +528,13 @@ function openDDLInSql() {
   border-radius: 2px;
 }
 .b-tbl {
-  background: var(--accent);
-  color: #ffffff;
+  background: var(--accent-btn);
+  color: var(--accent-text);
 }
 .b-vw {
-  background: var(--env-qas-bg);
-  color: var(--env-qas-fg);
-  border: 1px solid var(--env-qas-fg);
+  background: var(--warning-bg);
+  color: var(--warning);
+  border: 1px solid var(--warning);
 }
 .obj-title {
   font-weight: 700;

@@ -94,7 +94,7 @@ export function ensurePlsqlLanguageAndThemes() {
       { token: 'keyword', foreground: '11769C', fontStyle: 'bold' },
       { token: 'predefined', foreground: '0D5F7F' },
       { token: 'string', foreground: '4D7C17' },
-      { token: 'comment', foreground: '74898F', fontStyle: 'italic' },
+      { token: 'comment', foreground: '5C7177', fontStyle: 'italic' },
       { token: 'number', foreground: '0E7A6D' },
       { token: 'variable', foreground: 'B86B00' }
     ],
@@ -115,7 +115,7 @@ export function ensurePlsqlLanguageAndThemes() {
       { token: 'keyword', foreground: '4FB3D9', fontStyle: 'bold' },
       { token: 'predefined', foreground: '86C8DF' },
       { token: 'string', foreground: '9ED359' },
-      { token: 'comment', foreground: '6D878E', fontStyle: 'italic' },
+      { token: 'comment', foreground: '7A959C', fontStyle: 'italic' },
       { token: 'number', foreground: '72CFC0' },
       { token: 'variable', foreground: 'E6A23C' }
     ],
