@@ -475,6 +475,10 @@ onMounted(async () => {
   const tInit = performance.now()
   await tools.restoreRecoveryIfAvailable()
   if (isWailsRuntime()) {
+    const startupFiles = await azurApi.takeStartupFiles().catch(() => [])
+    for (const p of startupFiles) {
+      await openFileByPath(p)
+    }
     azurApi
       .logClientEvent(
         'INFO',

@@ -61,7 +61,10 @@ func (a *QueryAPI) ExecuteSQL(req services.ExecuteRequest) (services.ExecuteBatc
 		return resp, err
 	}
 	for idx, r := range resp.Results {
-		if r.Error != "" {
+		if r.Cancelled {
+			applog.Warn("QUERY", "Statement cancelled tab=%s idx=%d elapsedMs=%d sql=%s",
+				req.TabID, idx, r.ElapsedMs, applog.TruncateSQL(r.Statement, 240))
+		} else if r.Error != "" {
 			applog.Error("QUERY", "Statement error tab=%s idx=%d elapsedMs=%d err=%s sql=%s",
 				req.TabID, idx, r.ElapsedMs, r.Error, applog.TruncateSQL(r.Statement, 240))
 		}
@@ -84,7 +87,11 @@ func (a *QueryAPI) FetchAll(resultID string, maxRows int) (services.FetchPageRes
 	}
 	resp, err := a.query.FetchAll(ctx, resultID, maxRows)
 	if err != nil {
-		applog.Error("QUERY", "FetchAll failed resultId=%s err=%v", resultID, err)
+		if errors.Is(err, context.Canceled) || strings.Contains(err.Error(), "ORA-01013") || strings.Contains(strings.ToLower(err.Error()), "context canceled") {
+			applog.Warn("QUERY", "FetchAll cancelled resultId=%s err=%v", resultID, err)
+		} else {
+			applog.Error("QUERY", "FetchAll failed resultId=%s err=%v", resultID, err)
+		}
 	}
 	return resp, err
 }

@@ -3,10 +3,12 @@ package services
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -289,5 +291,34 @@ func TestFormatOracleTimeAndEditPlaceholder(t *testing.T) {
 		if !strings.Contains(sqlText, want) {
 			t.Fatalf("expected SQL export to contain %q, got:\n%s", want, sqlText)
 		}
+	}
+}
+
+func TestApplyExecErrorCancelVsTimeout(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	var timedOut atomic.Bool
+	var rs QueryResultSet
+	rawCancelErr := errors.New("ORA-01013: user requested cancel of current operation\n error occur at position: 140")
+	applyExecError(ctx, &timedOut, 30, &rs, rawCancelErr)
+	if !rs.Cancelled {
+		t.Fatalf("expected rs.Cancelled=true on user cancel, got false")
+	}
+	if rs.Error != "ORA-01013: query cancelled by user" {
+		t.Fatalf("unexpected cancel error message: %q", rs.Error)
+	}
+	if strings.Contains(rs.Error, "error occur at position") {
+		t.Fatalf("cancel error should strip go-ora position suffix, got %q", rs.Error)
+	}
+
+	var rsTimeout QueryResultSet
+	timedOut.Store(true)
+	applyExecError(ctx, &timedOut, 15, &rsTimeout, rawCancelErr)
+	if rsTimeout.Cancelled {
+		t.Fatalf("expected rsTimeout.Cancelled=false on query timeout")
+	}
+	if !strings.Contains(rsTimeout.Error, "timed out after 15s") {
+		t.Fatalf("unexpected timeout error message: %q", rsTimeout.Error)
 	}
 }

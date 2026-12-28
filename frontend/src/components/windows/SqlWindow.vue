@@ -131,7 +131,7 @@ const activeResult = computed(() => {
             v-for="(res, idx) in st.results"
             :key="res.resultId"
             class="res-tab"
-            :class="{ active: st.activeResultIdx === idx, 'has-err': Boolean(res.error) }"
+            :class="{ active: st.activeResultIdx === idx, 'has-err': Boolean(res.error) && !res.cancelled, 'has-warn': Boolean(res.cancelled) }"
             @click="st.activeResultIdx = idx"
           >
             Result {{ idx + 1 }}
@@ -186,7 +186,7 @@ const activeResult = computed(() => {
             />
           </template>
           <template v-else-if="activeResult && activeResult.error">
-            <pre class="out-log err mono">{{ activeResult.error }}</pre>
+            <pre class="out-log mono" :class="activeResult.cancelled ? 'warn' : 'err'">{{ activeResult.error }}</pre>
           </template>
           <template v-else-if="st.activeResultIdx === -2">
             <DbmsOutputPanel
@@ -199,7 +199,7 @@ const activeResult = computed(() => {
           <template v-else>
             <div class="out-wrap mono">
               <div v-if="st.errorText" class="out-line err">{{ st.errorText }}</div>
-              <div v-for="res in st.results" :key="res.resultId" class="out-line" :class="{ err: Boolean(res.error) }">
+              <div v-for="res in st.results" :key="res.resultId" class="out-line" :class="{ err: Boolean(res.error) && !res.cancelled, warn: Boolean(res.cancelled) }">
                 [{{ res.elapsedMs }} ms] {{ res.error || res.message || 'Done' }} — {{ res.statement.slice(0, 120) }}
               </div>
               <div v-if="st.results.length === 0 && !st.errorText" class="out-empty">
@@ -284,6 +284,9 @@ const activeResult = computed(() => {
 .res-tab.has-err {
   color: var(--danger);
 }
+.res-tab.has-warn {
+  color: var(--env-qas-fg);
+}
 .run-ind {
   font-size: 11px;
   color: var(--accent);
@@ -309,6 +312,13 @@ const activeResult = computed(() => {
 .out-line.err,
 .out-log.err {
   color: var(--danger);
+  white-space: pre-wrap;
+  padding: 8px;
+  margin: 0;
+}
+.out-line.warn,
+.out-log.warn {
+  color: var(--env-qas-fg);
   white-space: pre-wrap;
   padding: 8px;
   margin: 0;

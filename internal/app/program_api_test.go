@@ -1,9 +1,11 @@
 package app
 
 import (
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
+	"unicode/utf16"
 
 	"azursql/internal/config"
 )
@@ -100,5 +102,67 @@ func TestSaveDialogDir(t *testing.T) {
 	missing := filepath.Join(dir, "gone", "x.sql")
 	if got := api.saveDialogDir(missing); got != "" {
 		t.Fatalf("saveDialogDir(%q) = %q, want empty fallback", missing, got)
+	}
+}
+
+func encodeUTF16(s string, le bool) []byte {
+	u16 := utf16.Encode([]rune(s))
+	var bom [2]byte
+	if le {
+		bom = [2]byte{0xFF, 0xFE}
+	} else {
+		bom = [2]byte{0xFE, 0xFF}
+	}
+	out := make([]byte, 2+len(u16)*2)
+	copy(out, bom[:])
+	for i, code := range u16 {
+		if le {
+			binary.LittleEndian.PutUint16(out[2+i*2:], code)
+		} else {
+			binary.BigEndian.PutUint16(out[2+i*2:], code)
+		}
+	}
+	return out
+}
+
+func TestOpenFileByPathBOMDecoding(t *testing.T) {
+	api := NewProgramAPI(config.Paths{}, nil, nil, nil, nil)
+	dir := t.TempDir()
+	want := "SELECT 'héllo' FROM DUAL;\n"
+
+	cases := []struct {
+		name string
+		raw  []byte
+	}{
+		{"utf8_bom.sql", append([]byte{0xEF, 0xBB, 0xBF}, []byte(want)...)},
+		{"utf16_le.sql", encodeUTF16(want, true)},
+		{"utf16_be.sql", encodeUTF16(want, false)},
+	}
+	for _, tc := range cases {
+		p := filepath.Join(dir, tc.name)
+		if err := os.WriteFile(p, tc.raw, 0o644); err != nil {
+			t.Fatalf("write %s: %v", tc.name, err)
+		}
+		res, err := api.OpenFileByPath(p)
+		if err != nil {
+			t.Fatalf("OpenFileByPath(%s) error: %v", tc.name, err)
+		}
+		if res.Text != want {
+			t.Fatalf("OpenFileByPath(%s) text=%q, want %q", tc.name, res.Text, want)
+		}
+	}
+}
+
+func TestStartupFilesQueue(t *testing.T) {
+	api := NewProgramAPI(config.Paths{}, nil, nil, nil, nil)
+	api.SetStartupFiles([]string{"  ", `D:\scripts\a.sql`, `D:\scripts\b.sql`})
+
+	first := api.TakeStartupFiles()
+	if len(first) != 2 || first[0] != `D:\scripts\a.sql` || first[1] != `D:\scripts\b.sql` {
+		t.Fatalf("unexpected first TakeStartupFiles: %#v", first)
+	}
+	second := api.TakeStartupFiles()
+	if len(second) != 0 {
+		t.Fatalf("expected empty second TakeStartupFiles, got %#v", second)
 	}
 }

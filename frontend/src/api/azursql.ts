@@ -208,6 +208,7 @@ export interface QueryResultSet {
   elapsedMs: number
   message: string
   error: string
+  cancelled?: boolean
   editable?: EditableTarget
   rowIdColIndex: number
   sourceOwner?: string
@@ -1029,6 +1030,7 @@ export const azurApi = {
   openTextFile: (): Promise<LocalTextFile> => callAPI('ProgramAPI', 'OpenTextFile'),
   openFile: (): Promise<OpenedFileResult> => callAPI('ProgramAPI', 'OpenFile'),
   openFileByPath: (filePath: string): Promise<OpenedFileResult> => callAPI('ProgramAPI', 'OpenFileByPath', filePath),
+  takeStartupFiles: (): Promise<string[]> => callAPI('ProgramAPI', 'TakeStartupFiles'),
   saveProgramFile: (src: ProgramSource, saveAs: boolean): Promise<string> =>
     callAPI('ProgramAPI', 'SaveProgramFile', src, saveAs),
   saveTextFile: (filePath: string, defaultName: string, content: string, saveAs: boolean): Promise<string> =>

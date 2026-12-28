@@ -1,12 +1,16 @@
 package app
 
 import (
+	"bytes"
 	"context"
+	"encoding/binary"
 	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"time"
+	"unicode/utf16"
 
 	"azursql/internal/applog"
 	"azursql/internal/config"
@@ -34,12 +38,14 @@ type OpenedFileResult struct {
 // ProgramAPI exposes PL/SQL Program Editor, ALL_ERRORS compiler, Invalid Objects batch tool,
 // cross-environment Diff loading, local .pck/.prc/.fnc file I/O, and Code Assistant metadata.
 type ProgramAPI struct {
-	ctx      context.Context
-	paths    config.Paths
-	repo     *storage.ConnectionRepo
-	driver   oracle.Driver
-	program  *services.ProgramService
-	metadata *services.MetadataService
+	ctx          context.Context
+	paths        config.Paths
+	repo         *storage.ConnectionRepo
+	driver       oracle.Driver
+	program      *services.ProgramService
+	metadata     *services.MetadataService
+	mu           sync.Mutex
+	startupFiles []string
 }
 
 func NewProgramAPI(
@@ -60,6 +66,55 @@ func NewProgramAPI(
 
 func (a *ProgramAPI) SetContext(ctx context.Context) {
 	a.ctx = ctx
+}
+
+// SetStartupFiles stores validated file paths passed via CLI arguments on launch.
+func (a *ProgramAPI) SetStartupFiles(paths []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.startupFiles = nil
+	for _, p := range paths {
+		if trimmed := strings.TrimSpace(p); trimmed != "" {
+			a.startupFiles = append(a.startupFiles, trimmed)
+		}
+	}
+}
+
+// TakeStartupFiles atomically returns and clears queued CLI startup file paths.
+func (a *ProgramAPI) TakeStartupFiles() []string {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	out := a.startupFiles
+	a.startupFiles = nil
+	return out
+}
+
+func decodeTextFileBytes(raw []byte) string {
+	// UTF-8 BOM
+	if len(raw) >= 3 && bytes.Equal(raw[:3], []byte{0xEF, 0xBB, 0xBF}) {
+		return string(raw[3:])
+	}
+	// UTF-16 LE BOM
+	if len(raw) >= 2 && raw[0] == 0xFF && raw[1] == 0xFE {
+		data := raw[2:]
+		n := len(data) / 2
+		u16 := make([]uint16, n)
+		for i := 0; i < n; i++ {
+			u16[i] = binary.LittleEndian.Uint16(data[i*2:])
+		}
+		return strings.TrimPrefix(string(utf16.Decode(u16)), "\uFEFF")
+	}
+	// UTF-16 BE BOM
+	if len(raw) >= 2 && raw[0] == 0xFE && raw[1] == 0xFF {
+		data := raw[2:]
+		n := len(data) / 2
+		u16 := make([]uint16, n)
+		for i := 0; i < n; i++ {
+			u16[i] = binary.BigEndian.Uint16(data[i*2:])
+		}
+		return strings.TrimPrefix(string(utf16.Decode(u16)), "\uFEFF")
+	}
+	return string(raw)
 }
 
 func (a *ProgramAPI) bgCtx() context.Context {
@@ -193,10 +248,11 @@ func (a *ProgramAPI) OpenFileByPath(filePath string) (OpenedFileResult, error) {
 	if err != nil {
 		return OpenedFileResult{}, err
 	}
+	content := decodeTextFileBytes(raw)
 	ext := strings.ToLower(filepath.Ext(p))
 	switch ext {
 	case ".pck", ".spc", ".bdy", ".prc", ".fnc", ".trg", ".vw":
-		ps := services.ParseProgramFile(p, string(raw))
+		ps := services.ParseProgramFile(p, content)
 		return OpenedFileResult{
 			Kind:     "program",
 			FilePath: p,
@@ -208,14 +264,14 @@ func (a *ProgramAPI) OpenFileByPath(filePath string) (OpenedFileResult, error) {
 			Kind:     "test",
 			FilePath: p,
 			Name:     filepath.Base(p),
-			Text:     string(raw),
+			Text:     content,
 		}, nil
 	default:
 		return OpenedFileResult{
 			Kind:     "sql",
 			FilePath: p,
 			Name:     filepath.Base(p),
-			Text:     string(raw),
+			Text:     content,
 		}, nil
 	}
 }
@@ -245,7 +301,7 @@ func (a *ProgramAPI) OpenTextFile() (LocalTextFile, error) {
 	return LocalTextFile{
 		FilePath: path,
 		Name:     filepath.Base(path),
-		Content:  string(raw),
+		Content:  decodeTextFileBytes(raw),
 	}, nil
 }
 

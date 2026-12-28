@@ -338,7 +338,7 @@ export const useImportStore = defineStore('importer', () => {
         : targetTable.value.trim().toUpperCase()
       const header = `-- Imported ${built.totalRows} row(s) into ${fullTarget} (mode=${duplicateMode.value}) from ${filePath.value}\n\n`
       const script = header + (built.batches || []).map((b) => b + ';').join('\n\n')
-      workspace.openSqlInNewTab(`Import_${targetTable.value || 'script'}.sql`, script, false)
+      workspace.openSqlInNewTab(`Import_${targetTable.value || 'script'}.sql`, script, false, '', false)
       logClient('INFO', 'Generated SQL import script', `target=${fullTarget} dupMode=${duplicateMode.value} rows=${built.totalRows} batches=${built.batches?.length || 0}`)
       toast.success(`Generated SQL script for ${built.totalRows} row(s).`)
       open.value = false

@@ -69,6 +69,7 @@ type QueryResultSet struct {
 	ElapsedMs     int64                    `json:"elapsedMs"`
 	Message       string                   `json:"message"`
 	Error         string                   `json:"error"`
+	Cancelled     bool                     `json:"cancelled,omitempty"`
 	Editable      *sqlparse.EditableTarget `json:"editable,omitempty"`
 	RowIDColIndex int                      `json:"rowIdColIndex"` // -1 if none
 	SourceOwner   string                   `json:"sourceOwner,omitempty"`
@@ -220,19 +221,29 @@ func (q *QueryService) clearTabCancel(tabID string) {
 	q.mu.Unlock()
 }
 
-// CancelTab cancels any active query or streaming fetch on tabID.
+// CancelTab cancels any active query or streaming fetch on tabID without blocking on cursor close.
 func (q *QueryService) CancelTab(tabID string) {
 	q.mu.Lock()
 	cancel := q.cancels[tabID]
-	ids := append([]string(nil), q.tabCur[tabID]...)
+	ids := q.tabCur[tabID]
+	delete(q.tabCur, tabID)
+	toClose := make([]*activeCursor, 0, len(ids))
+	for _, id := range ids {
+		if ac, ok := q.cursors[id]; ok {
+			delete(q.cursors, id)
+			toClose = append(toClose, ac)
+		}
+	}
 	q.mu.Unlock()
 	if cancel != nil {
 		cancel()
 	}
-	for _, id := range ids {
-		if ac, err := q.getCursor(id); err == nil {
-			ac.close()
-		}
+	if len(toClose) > 0 {
+		go func() {
+			for _, ac := range toClose {
+				ac.close()
+			}
+		}()
 	}
 }
 
@@ -351,9 +362,14 @@ func (q *QueryService) Execute(ctx context.Context, req ExecuteRequest) (Execute
 
 	runCtx, cancel := context.WithCancel(ctx)
 	q.setTabCancel(req.TabID, cancel)
+	var timedOut atomic.Bool
+	tSec := q.queryTimeout.Load()
 	var timeoutTimer *time.Timer
-	if tSec := q.queryTimeout.Load(); tSec > 0 {
-		timeoutTimer = time.AfterFunc(time.Duration(tSec)*time.Second, cancel)
+	if tSec > 0 {
+		timeoutTimer = time.AfterFunc(time.Duration(tSec)*time.Second, func() {
+			timedOut.Store(true)
+			cancel()
+		})
 	}
 	defer func() {
 		if timeoutTimer != nil {
@@ -381,7 +397,7 @@ func (q *QueryService) Execute(ctx context.Context, req ExecuteRequest) (Execute
 			break
 		}
 		resID := fmt.Sprintf("res-%d", q.nextID.Add(1))
-		rs := q.execSingle(runCtx, cancel, req.TabID, sess, resID, st, pageSize)
+		rs := q.execSingle(runCtx, cancel, &timedOut, tSec, req.TabID, sess, resID, st, pageSize)
 		results = append(results, rs)
 		if rs.Error != "" && oracle.IsDisconnectError(errors.New(rs.Error)) {
 			break
@@ -426,7 +442,9 @@ func (q *QueryService) recordExecutionHistory(tabID string, results []QueryResul
 			continue
 		}
 		status := "OK"
-		if r.Error != "" {
+		if r.Cancelled {
+			status = "CANCELLED"
+		} else if r.Error != "" {
 			status = "ERROR"
 		}
 		rowsInfo := r.Message
@@ -437,9 +455,41 @@ func (q *QueryService) recordExecutionHistory(tabID string, results []QueryResul
 	}
 }
 
+func isQueryCancelErr(ctx context.Context, err error) bool {
+	if err == nil {
+		return false
+	}
+	if errors.Is(err, context.Canceled) {
+		return true
+	}
+	if ctx != nil && errors.Is(ctx.Err(), context.Canceled) {
+		return true
+	}
+	msg := err.Error()
+	return strings.Contains(msg, "ORA-01013") || strings.Contains(strings.ToLower(msg), "context canceled")
+}
+
+func applyExecError(ctx context.Context, timedOut *atomic.Bool, timeoutSec int64, rs *QueryResultSet, err error) {
+	if err == nil {
+		return
+	}
+	if isQueryCancelErr(ctx, err) {
+		if timedOut != nil && timedOut.Load() {
+			rs.Error = fmt.Sprintf("Query timed out after %ds (ORA-01013)", timeoutSec)
+			return
+		}
+		rs.Cancelled = true
+		rs.Error = "ORA-01013: query cancelled by user"
+		return
+	}
+	rs.Error = err.Error()
+}
+
 func (q *QueryService) execSingle(
 	ctx context.Context,
 	cursorCancel context.CancelFunc,
+	timedOut *atomic.Bool,
+	timeoutSec int64,
 	tabID string,
 	sess oracle.RawSession,
 	resID string,
@@ -490,7 +540,7 @@ func (q *QueryService) execSingle(
 		if err != nil {
 			q.sessions.HandleError(tabID, err)
 			rollbackIfFreshTx()
-			rs.Error = err.Error()
+			applyExecError(ctx, timedOut, timeoutSec, &rs, err)
 			rs.ElapsedMs = time.Since(t0).Milliseconds()
 			return rs
 		}
@@ -532,7 +582,7 @@ func (q *QueryService) execSingle(
 			_ = rows.Close()
 			ac.rows = nil
 			rollbackIfFreshTx()
-			rs.Error = scanErr.Error()
+			applyExecError(ctx, timedOut, timeoutSec, &rs, scanErr)
 			rs.ElapsedMs = time.Since(t0).Milliseconds()
 			return rs
 		}
@@ -574,7 +624,7 @@ func (q *QueryService) execSingle(
 	case sqlparse.KindDDL:
 		if _, err := sess.ExecContext(ctx, st.Trimmed); err != nil {
 			q.sessions.HandleError(tabID, err)
-			rs.Error = err.Error()
+			applyExecError(ctx, timedOut, timeoutSec, &rs, err)
 		} else {
 			// Oracle DDL implicitly commits any open transaction.
 			_, _ = q.sessions.CommitTab(tabID)
@@ -595,7 +645,7 @@ func (q *QueryService) execSingle(
 		execRes, err := sess.ExecContext(ctx, st.Trimmed)
 		if err != nil {
 			q.sessions.HandleError(tabID, err)
-			rs.Error = err.Error()
+			applyExecError(ctx, timedOut, timeoutSec, &rs, err)
 			rs.ElapsedMs = time.Since(t0).Milliseconds()
 			return rs
 		}

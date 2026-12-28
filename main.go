@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	stdruntime "runtime"
+	"strings"
 	"sync/atomic"
 	"time"
 
@@ -39,6 +40,22 @@ func main() {
 	bootStart := time.Now()
 	pprofAddr := flag.String("pprof", "", "Optional loopback address for net/http/pprof diagnostics (e.g. 127.0.0.1:6060)")
 	flag.Parse()
+
+	var startupFiles []string
+	for _, arg := range flag.Args() {
+		p := strings.TrimSpace(arg)
+		if p == "" {
+			continue
+		}
+		info, statErr := os.Stat(p)
+		if statErr != nil || info.IsDir() {
+			continue
+		}
+		if abs, absErr := filepath.Abs(p); absErr == nil {
+			p = abs
+		}
+		startupFiles = append(startupFiles, p)
+	}
 
 	if *pprofAddr != "" {
 		go func(addr string) {
@@ -171,6 +188,9 @@ func main() {
 	queryAPI := app.NewQueryAPI(querySvc, repo, paths.DataDir)
 	browserAPI := app.NewBrowserAPI(browserSvc, browserRepo)
 	programAPI := app.NewProgramAPI(paths, repo, drv, programSvc, metadataSvc)
+	if len(startupFiles) > 0 {
+		programAPI.SetStartupFiles(startupFiles)
+	}
 	testAPI := app.NewTestAPI(testSvc, planSvc)
 	toolsAPI := app.NewToolsAPI(searchSvc, monitorSvc, toolsRepo)
 	pluginMgr := pluginhost.NewManager(paths.PluginsDir, paths.DataDir)

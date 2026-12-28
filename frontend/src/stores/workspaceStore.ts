@@ -302,9 +302,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
         activeTabObj.session.dirtyTx = resp.dirtyTx
       }
 
-      const firstErr = results.find((r) => Boolean(r.error))
+      const firstErr = results.find((r) => Boolean(r.error) && !r.cancelled)
+      const cancelledRes = results.find((r) => Boolean(r.cancelled))
       if (firstErr?.error) {
         toast.error(firstErr.error.slice(0, 140))
+      } else if (cancelledRes) {
+        toast.warn('Query cancelled by user.')
       } else if (results.length > 0) {
         const nonQuery = results.filter((r) => r.columns.length === 0)
         if (nonQuery.length === results.length) {
@@ -368,13 +371,24 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       rs.elapsedMs += page.elapsedMs
       toast.success(`Fetched all loaded rows (+${page.rows.length}, total ${rs.rows.length})`)
     } catch (e) {
-      toast.error('Fetch All failed: ' + (e instanceof Error ? e.message : String(e)))
+      const msg = e instanceof Error ? e.message : String(e)
+      if (msg.includes('ORA-01013') || msg.toLowerCase().includes('context canceled')) {
+        toast.warn('Fetch All cancelled.')
+      } else {
+        toast.error('Fetch All failed: ' + msg)
+      }
     } finally {
       st.running = false
     }
   }
 
-  function openSqlInNewTab(title: string, sqlText: string, autoExec = false, filePath = '') {
+  function openSqlInNewTab(
+    title: string,
+    sqlText: string,
+    autoExec = false,
+    filePath = '',
+    autoSelectOverride?: boolean
+  ) {
     const prevTab = connStore.tabs.find((t) => t.tabId === connStore.activeTabId)
     const created = connStore.createSqlTab(false)
     created.title = title
@@ -382,7 +396,9 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     st.sqlText = sqlText
     st.savedSqlText = sqlText
     st.filePath = filePath
-    st.autoSelect = false
+    if (autoSelectOverride !== undefined) {
+      st.autoSelect = autoSelectOverride
+    }
 
     const pinAndRun = async () => {
       if (prevTab?.session?.profileId) {
