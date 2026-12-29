@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <deque>
 #include <io.h>
 #include <fcntl.h>
@@ -291,6 +292,23 @@ void EmitError(const std::string& msg) {
     EmitJsonLine("{\"event\":\"error\",\"message\":" + JsonEsc(msg) + "}");
 }
 
+std::string FormatHr(HRESULT hr) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "0x%08lX", static_cast<unsigned long>(hr));
+    return buf;
+}
+
+LPWSTR AllocCoTaskMemStr(const wchar_t* s) {
+    if (!s) s = L"";
+    size_t len = std::wcslen(s) + 1;
+    size_t bytes = len * sizeof(wchar_t);
+    auto* ptr = static_cast<LPWSTR>(CoTaskMemAlloc(bytes));
+    if (ptr) {
+        std::memcpy(ptr, s, bytes);
+    }
+    return ptr;
+}
+
 // ===== COM Callback Template =====
 template <typename Sig>
 struct ComCallbackTraits;
@@ -301,7 +319,7 @@ struct ComCallbackTraits<HRESULT (STDMETHODCALLTYPE C::*)(Args...)> {
     class Impl : public Interface {
     public:
         Impl(const IID& iid, Func f) : refCount_(1), iid_(iid), func_(std::move(f)) {}
-        virtual ~Impl() = default;
+        ~Impl() = default;
 
         ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(++refCount_); }
         ULONG STDMETHODCALLTYPE Release() override {
@@ -340,7 +358,7 @@ Interface* MakeCallback(const IID& iid, Func&& f) {
 class WebViewEnvOptions : public ICoreWebView2EnvironmentOptions, public ICoreWebView2EnvironmentOptions6 {
 public:
     WebViewEnvOptions() = default;
-    virtual ~WebViewEnvOptions() = default;
+    ~WebViewEnvOptions() = default;
 
     ULONG STDMETHODCALLTYPE AddRef() override { return static_cast<ULONG>(++refCount_); }
     ULONG STDMETHODCALLTYPE Release() override {
@@ -367,20 +385,20 @@ public:
     // ICoreWebView2EnvironmentOptions
     HRESULT STDMETHODCALLTYPE get_AdditionalBrowserArguments(LPWSTR* value) override {
         if (!value) return E_POINTER;
-        *value = nullptr;
-        return S_OK;
+        *value = AllocCoTaskMemStr(L"");
+        return *value ? S_OK : E_OUTOFMEMORY;
     }
     HRESULT STDMETHODCALLTYPE put_AdditionalBrowserArguments(LPCWSTR) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE get_Language(LPWSTR* value) override {
         if (!value) return E_POINTER;
-        *value = nullptr;
-        return S_OK;
+        *value = AllocCoTaskMemStr(L"");
+        return *value ? S_OK : E_OUTOFMEMORY;
     }
     HRESULT STDMETHODCALLTYPE put_Language(LPCWSTR) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE get_TargetCompatibleBrowserVersion(LPWSTR* value) override {
         if (!value) return E_POINTER;
-        *value = nullptr;
-        return S_OK;
+        *value = AllocCoTaskMemStr(L"86.0.616.0");
+        return *value ? S_OK : E_OUTOFMEMORY;
     }
     HRESULT STDMETHODCALLTYPE put_TargetCompatibleBrowserVersion(LPCWSTR) override { return S_OK; }
     HRESULT STDMETHODCALLTYPE get_AllowSingleSignOnUsingOSPrimaryAccount(BOOL* allow) override {
@@ -535,14 +553,38 @@ bool TryLoadEmbeddedBrowserFromDir(const std::wstring& appDir, std::wstring& out
 }
 
 bool FindEdgeWebViewRuntimeDll(std::wstring& outDllPath) {
+    HKEY roots[] = { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
+
+    // Preferred: match Wails go-webview2 lookup via EdgeUpdate\ClientState\...\EBWebView
+    const wchar_t* clientStateKey =
+        L"SOFTWARE\\Microsoft\\EdgeUpdate\\ClientState\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}";
+    for (HKEY root : roots) {
+        HKEY hk = nullptr;
+        if (RegOpenKeyExW(root, clientStateKey, 0, KEY_READ | KEY_WOW64_32KEY, &hk) == ERROR_SUCCESS) {
+            wchar_t ebDir[MAX_PATH]{};
+            DWORD cb = sizeof(ebDir);
+            DWORD type = 0;
+            if (RegQueryValueExW(hk, L"EBWebView", nullptr, &type, reinterpret_cast<LPBYTE>(ebDir), &cb) == ERROR_SUCCESS &&
+                (type == REG_SZ || type == REG_EXPAND_SZ) && ebDir[0]) {
+                std::wstring dll = std::wstring(ebDir) + L"\\EBWebView\\x64\\EmbeddedBrowserWebView.dll";
+                if (GetFileAttributesW(dll.c_str()) != INVALID_FILE_ATTRIBUTES) {
+                    RegCloseKey(hk);
+                    outDllPath = dll;
+                    return true;
+                }
+            }
+            RegCloseKey(hk);
+        }
+    }
+
     const wchar_t* regKeys[] = {
         L"SOFTWARE\\WOW6432Node\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
         L"SOFTWARE\\Microsoft\\EdgeUpdate\\Clients\\{F3017226-FE2A-4295-8BDF-00C3A9A7E4C5}",
     };
-    HKEY roots[] = { HKEY_LOCAL_MACHINE, HKEY_CURRENT_USER };
-    wchar_t pf86[MAX_PATH]{}, pf64[MAX_PATH]{};
+    wchar_t pf86[MAX_PATH]{}, pf64[MAX_PATH]{}, localApp[MAX_PATH]{};
     GetEnvironmentVariableW(L"ProgramFiles(x86)", pf86, MAX_PATH);
     GetEnvironmentVariableW(L"ProgramFiles", pf64, MAX_PATH);
+    GetEnvironmentVariableW(L"LOCALAPPDATA", localApp, MAX_PATH);
 
     for (HKEY root : roots) {
         for (const wchar_t* sub : regKeys) {
@@ -554,6 +596,7 @@ bool FindEdgeWebViewRuntimeDll(std::wstring& outDllPath) {
                     std::wstring bases[] = {
                         pf86[0] ? (std::wstring(pf86) + L"\\Microsoft\\EdgeWebView\\Application\\") : L"",
                         pf64[0] ? (std::wstring(pf64) + L"\\Microsoft\\EdgeWebView\\Application\\") : L"",
+                        localApp[0] ? (std::wstring(localApp) + L"\\Microsoft\\EdgeWebView\\Application\\") : L"",
                     };
                     for (const auto& base : bases) {
                         if (base.empty()) continue;
@@ -571,6 +614,7 @@ bool FindEdgeWebViewRuntimeDll(std::wstring& outDllPath) {
     }
     if (pf86[0] && TryLoadEmbeddedBrowserFromDir(std::wstring(pf86) + L"\\Microsoft\\EdgeWebView\\Application", outDllPath)) return true;
     if (pf64[0] && TryLoadEmbeddedBrowserFromDir(std::wstring(pf64) + L"\\Microsoft\\EdgeWebView\\Application", outDllPath)) return true;
+    if (localApp[0] && TryLoadEmbeddedBrowserFromDir(std::wstring(localApp) + L"\\Microsoft\\EdgeWebView\\Application", outDllPath)) return true;
     return false;
 }
 
@@ -1164,7 +1208,8 @@ void InitWebView(const std::wstring& userDataDir) {
         MAKE_CB(ICoreWebView2CreateCoreWebView2EnvironmentCompletedHandler,
             [](HRESULT envHr, ICoreWebView2Environment* env) -> HRESULT {
                 if (FAILED(envHr) || !env) {
-                    EmitError("CreateCoreWebView2Environment failed (hr=" + std::to_string(static_cast<long>(envHr)) + ")");
+                    EmitError("CreateCoreWebView2Environment failed (hr=" + FormatHr(envHr) + ")");
+                    PostQuitMessage(1);
                     return S_OK;
                 }
                 g_wvEnv = env;
@@ -1173,7 +1218,8 @@ void InitWebView(const std::wstring& userDataDir) {
                     MAKE_CB(ICoreWebView2CreateCoreWebView2ControllerCompletedHandler,
                         [](HRESULT ctrlHr, ICoreWebView2Controller* ctrl) -> HRESULT {
                             if (FAILED(ctrlHr) || !ctrl) {
-                                EmitError("CreateCoreWebView2Controller failed (hr=" + std::to_string(static_cast<long>(ctrlHr)) + ")");
+                                EmitError("CreateCoreWebView2Controller failed (hr=" + FormatHr(ctrlHr) + ")");
+                                PostQuitMessage(1);
                                 return S_OK;
                             }
                             g_wvCtrl = ctrl;
@@ -1187,7 +1233,8 @@ void InitWebView(const std::wstring& userDataDir) {
             }));
     opts->Release();
     if (FAILED(hr)) {
-        EmitError("Edge WebView2 Runtime unavailable (hr=" + std::to_string(static_cast<long>(hr)) + ")");
+        EmitError("Edge WebView2 Runtime unavailable (hr=" + FormatHr(hr) + ")");
+        PostQuitMessage(1);
     }
 }
 
@@ -1374,12 +1421,14 @@ int WINAPI wWinMain(HINSTANCE hInst, HINSTANCE, LPWSTR, int) {
     SetTimer(g_hwnd, TIMER_WATCH, 250, nullptr);
 
     std::thread reader([hwnd = g_hwnd]() {
+        HANDLE hIn = GetStdHandle(STD_INPUT_HANDLE);
         std::string buf;
         char chunk[4096];
-        while (true) {
-            size_t n = std::fread(chunk, 1, sizeof(chunk), stdin);
-            if (n == 0) break;
-            buf.append(chunk, n);
+        while (hIn && hIn != INVALID_HANDLE_VALUE) {
+            DWORD bytesRead = 0;
+            BOOL ok = ReadFile(hIn, chunk, sizeof(chunk), &bytesRead, nullptr);
+            if (!ok || bytesRead == 0) break;
+            buf.append(chunk, static_cast<size_t>(bytesRead));
             size_t nl;
             while ((nl = buf.find('\n')) != std::string::npos) {
                 std::string line = buf.substr(0, nl);

@@ -160,7 +160,8 @@ func (b *nativeWebBridge) ensureStarted() error {
 	b.ready = false
 	b.mu.Unlock()
 
-	applog.Info("MINIWEB", "Started native webview-host pid=%d plugin=%s", cmd.Process.Pid, b.pluginID)
+	ownerHwnd := findCurrentProcessMainHWND()
+	applog.Info("MINIWEB", "Started native webview-host pid=%d plugin=%s ownerHwnd=0x%x", cmd.Process.Pid, b.pluginID, ownerHwnd)
 
 	// Stdout reader -> SSE broadcast + log events
 	go func() {
@@ -220,7 +221,7 @@ func (b *nativeWebBridge) ensureStarted() error {
 	profileDir := filepath.Join(b.manager.dataDir, "plugins", b.pluginID, "wv2-profile")
 	initCmd := map[string]any{
 		"cmd":         "init",
-		"ownerHwnd":   findCurrentProcessMainHWND(),
+		"ownerHwnd":   ownerHwnd,
 		"ownerPid":    os.Getpid(),
 		"userDataDir": profileDir,
 		"extensions":  b.buildExtPayload(),
