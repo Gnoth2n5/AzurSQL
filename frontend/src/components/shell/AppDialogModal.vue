@@ -130,7 +130,7 @@ onUnmounted(() => {
   height: 28px;
   padding: 0 8px 0 10px;
   background: var(--sb-bg);
-  color: #FFFFFF;
+  color: var(--sb-text-strong);
   border-bottom: 1px solid var(--sb-border);
   display: flex;
   align-items: center;
@@ -165,7 +165,7 @@ onUnmounted(() => {
 }
 .dlg-x:hover {
   background: var(--sb-hover);
-  color: #FFFFFF;
+  color: var(--sb-text-strong);
 }
 .dlg-body {
   padding: 12px 14px;

@@ -930,7 +930,7 @@ async function ctxDrop(item: ObjectItem) {
   font-size: 11px;
 }
 .ob-flt-x:hover {
-  color: #FFFFFF;
+  color: var(--sb-text-strong);
 }
 .ob-err {
   display: flex;
@@ -939,9 +939,9 @@ async function ctxDrop(item: ObjectItem) {
   gap: 4px;
   padding: 3px 6px;
   font-size: 11px;
-  background: rgba(201, 59, 59, 0.2);
+  background: var(--danger-bg);
   border-bottom: 1px solid var(--sb-border);
-  color: #FFAAAA;
+  color: var(--danger);
 }
 .ob-err-x {
   border: none;
@@ -1081,8 +1081,8 @@ async function ctxDrop(item: ObjectItem) {
   justify-content: center;
 }
 .row-act-btn:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #FFFFFF;
+  background: var(--sb-hover);
+  color: var(--sb-text-strong);
 }
 .sub-block {
   margin-left: 11px;

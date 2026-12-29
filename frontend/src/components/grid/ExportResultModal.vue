@@ -393,7 +393,8 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown, true))
   justify-content: space-between;
   padding: 7px 12px;
   background: var(--sb-bg);
-  color: #ffffff;
+  color: var(--sb-text-strong);
+  border-bottom: 1px solid var(--sb-border);
   border-radius: 5px 5px 0 0;
   font-weight: 600;
   font-size: 12px;
@@ -404,15 +405,15 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown, true))
   padding: 0;
   border: none;
   background: transparent;
-  color: rgba(255, 255, 255, 0.85);
+  color: var(--sb-muted);
   font-size: 16px;
   line-height: 1;
   border-radius: 3px;
   cursor: pointer;
 }
 .exp-close:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #ffffff;
+  background: var(--sb-hover);
+  color: var(--sb-text-strong);
 }
 .exp-body {
   padding: 12px;

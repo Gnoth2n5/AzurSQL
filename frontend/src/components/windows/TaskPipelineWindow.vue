@@ -2046,7 +2046,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
   gap: 10px;
   padding: 9px 12px;
   background: var(--sb-bg);
-  color: var(--sb-text);
+  color: var(--sb-text-strong);
   border-bottom: 1px solid var(--sb-border);
   font-size: 12px;
   font-weight: 600;

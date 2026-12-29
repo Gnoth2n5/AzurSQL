@@ -829,7 +829,7 @@ function envColorReset() {
   align-items: center;
   padding: 6px 10px;
   background: var(--sb-bg);
-  color: var(--sb-text);
+  color: var(--sb-text-strong);
   border-bottom: 1px solid var(--sb-border);
   font-weight: 700;
 }
@@ -881,7 +881,7 @@ function envColorReset() {
 }
 .pref-nav-btn.active {
   background: var(--sb-selected);
-  color: #ffffff;
+  color: var(--accent-text);
   font-weight: 600;
   border-left-color: var(--accent-lime);
 }

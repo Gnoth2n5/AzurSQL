@@ -727,7 +727,7 @@ onUnmounted(() => {
   font-size: 11px;
 }
 .sb-flt-x:hover {
-  color: #FFFFFF;
+  color: var(--sb-text-strong);
 }
 .sb-tree {
   flex: 1;
@@ -875,11 +875,11 @@ onUnmounted(() => {
   line-height: 1;
 }
 .row-acts button:hover {
-  background: rgba(255, 255, 255, 0.14);
-  color: #FFFFFF;
+  background: var(--sb-hover);
+  color: var(--sb-text-strong);
 }
 .row-acts button.act-del:hover {
-  color: #F06C6C;
+  color: var(--sb-danger);
 }
 .empty-note {
   padding: 14px 10px;
@@ -894,7 +894,7 @@ onUnmounted(() => {
   pointer-events: none;
   padding: 3px 8px;
   background: var(--sb-bg);
-  color: #FFFFFF;
+  color: var(--sb-text-strong);
   border: 1px solid var(--accent-lime);
   border-radius: 2px;
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);

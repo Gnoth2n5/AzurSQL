@@ -4099,7 +4099,7 @@ function onGridKeyDown(e: KeyboardEvent) {
   pointer-events: none;
   padding: 2px 8px;
   background: var(--sb-bg);
-  color: var(--accent-text);
+  color: var(--sb-text-strong);
   border: 1px solid var(--accent-lime);
   border-radius: var(--radius-xs);
   box-shadow: 0 4px 12px rgba(0, 0, 0, 0.3);
