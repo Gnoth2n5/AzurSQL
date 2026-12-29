@@ -7,6 +7,16 @@ let currentThemeDef: ThemeDefinition = THEME_PRESETS[0]
 export function syncMonacoTheme(def: ThemeDefinition) {
   currentThemeDef = def
   if (!registered) return
+  const surface = def.vars['--bg-surface']
+  const popupBg = def.mode === 'dark' ? def.vars['--bg-chrome'] : surface
+  const border = def.vars['--border-color']
+  const fg = def.vars['--text-primary']
+  const muted = def.vars['--text-muted']
+  const selected = def.vars['--bg-selected']
+  const accent = def.vars['--accent']
+  const accentBtn = def.vars['--accent-btn']
+  const accentText = def.vars['--accent-text']
+  const shadow = def.mode === 'dark' ? '#00000088' : '#00000033'
   monaco.editor.defineTheme(MONACO_ACTIVE_THEME, {
     base: def.mode === 'dark' ? 'vs-dark' : 'vs',
     inherit: true,
@@ -19,13 +29,42 @@ export function syncMonacoTheme(def: ThemeDefinition) {
       { token: 'variable', foreground: def.monaco.variable }
     ],
     colors: {
-      'editor.background': def.vars['--bg-surface'],
-      'editor.foreground': def.vars['--text-primary'],
+      'editor.background': surface,
+      'editor.foreground': fg,
       'editorLineNumber.foreground': def.monaco.lineNumber,
       'editorLineNumber.activeForeground': def.monaco.lineNumberActive,
       'editorGutter.background': def.vars['--bg-chrome'],
       'editor.lineHighlightBackground': def.monaco.lineHighlight,
-      'editor.selectionBackground': def.monaco.selection
+      'editor.selectionBackground': def.monaco.selection,
+      'focusBorder': accent,
+      'disabledForeground': muted,
+      'descriptionForeground': muted,
+      'widget.shadow': shadow,
+      'menu.background': popupBg,
+      'menu.foreground': fg,
+      'menu.border': border,
+      'menu.selectionBackground': selected,
+      'menu.selectionForeground': fg,
+      'menu.separatorBackground': border,
+      'list.hoverBackground': selected,
+      'list.hoverForeground': fg,
+      'list.activeSelectionBackground': accentBtn,
+      'list.activeSelectionForeground': accentText,
+      'editorWidget.background': popupBg,
+      'editorWidget.foreground': fg,
+      'editorWidget.border': border,
+      'editorSuggestWidget.background': popupBg,
+      'editorSuggestWidget.border': border,
+      'editorSuggestWidget.foreground': fg,
+      'editorSuggestWidget.selectedBackground': selected,
+      'editorSuggestWidget.selectedForeground': fg,
+      'editorSuggestWidget.highlightForeground': accent,
+      'editorHoverWidget.background': popupBg,
+      'editorHoverWidget.border': border,
+      'editorHoverWidget.foreground': fg,
+      'input.background': surface,
+      'input.foreground': fg,
+      'input.border': border
     }
   })
   monaco.editor.setTheme(MONACO_ACTIVE_THEME)

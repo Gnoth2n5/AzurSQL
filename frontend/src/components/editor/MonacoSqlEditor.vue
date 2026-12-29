@@ -508,7 +508,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="hostRef" class="monaco-host" @dragover.prevent @drop="onDrop"></div>
+  <div ref="hostRef" class="monaco-host monaco-component" @dragover.prevent @drop="onDrop"></div>
 </template>
 
 <style scoped>

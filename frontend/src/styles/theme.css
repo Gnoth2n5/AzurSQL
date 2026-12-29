@@ -55,6 +55,13 @@
   --z-context: 3500;
   --z-drag: 3600;
 
+  /* Monaco 0.58 standalone omits VS Code workbench design tokens used by context menu/widgets */
+  --vscode-strokeThickness: 1px;
+  --vscode-cornerRadius-small: 3px;
+  --vscode-cornerRadius-medium: 4px;
+  --vscode-cornerRadius-large: 6px;
+  --vscode-shadow-lg: 0 8px 24px rgba(0, 0, 0, 0.25);
+
   --editor-font: Consolas, "Cascadia Mono", "Courier New", monospace;
   --editor-font-size: 12px;
   --grid-font-size: 12px;
@@ -100,6 +107,10 @@
   --env-qas-bg: #312615;
   --env-prd-fg: #F06C6C;
   --env-prd-bg: #341A1A;
+}
+
+[data-color-scheme='dark'] {
+  --vscode-shadow-lg: 0 10px 28px rgba(0, 0, 0, 0.55);
 }
 
 ::-webkit-scrollbar {

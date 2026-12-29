@@ -143,7 +143,7 @@ onUnmounted(() => {
 </script>
 
 <template>
-  <div ref="hostRef" class="diff-host"></div>
+  <div ref="hostRef" class="diff-host monaco-component"></div>
 </template>
 
 <style scoped>
