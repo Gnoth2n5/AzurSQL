@@ -337,12 +337,48 @@ func (s *localDBService) handleImportExecute(w http.ResponseWriter, r *http.Requ
 			picColCount[cIdx] += len(cellList)
 		}
 	}
+	type importColSpec struct {
+		LocalDBColumn
+		Skip        bool `json:"skip"`
+		SourceIndex *int `json:"sourceIndex"`
+	}
 	var cols []LocalDBColumn
+	var srcIdxByOutCol []int
 	if cj := strings.TrimSpace(r.FormValue("columnsJson")); cj != "" {
-		_ = json.Unmarshal([]byte(cj), &cols)
+		var specs []importColSpec
+		if err := json.Unmarshal([]byte(cj), &specs); err == nil && len(specs) > 0 {
+			selectedCols := make([]LocalDBColumn, 0, len(specs))
+			srcIdxByOutCol = make([]int, 0, len(specs))
+			for i, sp := range specs {
+				if sp.Skip {
+					continue
+				}
+				srcIdx := i
+				if sp.SourceIndex != nil && *sp.SourceIndex >= 0 {
+					srcIdx = *sp.SourceIndex
+				}
+				c := sp.LocalDBColumn
+				c.Type = normalizeColType(c.Type)
+				if c.Options == nil {
+					c.Options = []SelectOption{}
+				}
+				c.SortOrder = len(selectedCols)
+				selectedCols = append(selectedCols, c)
+				srcIdxByOutCol = append(srcIdxByOutCol, srcIdx)
+			}
+			if len(selectedCols) == 0 {
+				writeJSONError(w, http.StatusBadRequest, "select at least one column to import")
+				return
+			}
+			cols = selectedCols
+		}
 	}
 	if len(cols) == 0 {
 		cols = inferColumnDefs(headers, dataRows, picColCount)
+		srcIdxByOutCol = make([]int, len(cols))
+		for i := range cols {
+			srcIdxByOutCol[i] = i
+		}
 	}
 	for i := range cols {
 		cols[i].Type = normalizeColType(cols[i].Type)
@@ -370,6 +406,10 @@ func (s *localDBService) handleImportExecute(w http.ResponseWriter, r *http.Requ
 		existingCols, _ := loadTableColumnsTx(tx, tableName)
 		if len(existingCols) > 0 {
 			cols = existingCols
+			srcIdxByOutCol = make([]int, len(cols))
+			for i := range cols {
+				srcIdxByOutCol[i] = i
+			}
 		}
 		if err := ensureTableRowOrderTx(tx, tableName); err != nil {
 			_ = tx.Rollback()
@@ -423,6 +463,11 @@ func (s *localDBService) handleImportExecute(w http.ResponseWriter, r *http.Requ
 	}
 	defer insStmt.Close()
 
+	srcToOut := make(map[int]int, len(srcIdxByOutCol))
+	for outIdx, srcIdx := range srcIdxByOutCol {
+		srcToOut[srcIdx] = outIdx
+	}
+
 	now := time.Now().Format("2006-01-02 15:04:05")
 	rowsImported := 0
 	imagesImported := 0
@@ -444,9 +489,13 @@ func (s *localDBService) handleImportExecute(w http.ResponseWriter, r *http.Requ
 				args = append(args, "[]")
 				continue
 			}
+			srcIdx := cIdx
+			if cIdx < len(srcIdxByOutCol) {
+				srcIdx = srcIdxByOutCol[cIdx]
+			}
 			rawVal := ""
-			if cIdx < len(rowSlice) {
-				rawVal = rowSlice[cIdx]
+			if srcIdx >= 0 && srcIdx < len(rowSlice) {
+				rawVal = rowSlice[srcIdx]
 			}
 			args = append(args, coerceCellValue(c.Type, rawVal))
 		}
@@ -460,8 +509,9 @@ func (s *localDBService) handleImportExecute(w http.ResponseWriter, r *http.Requ
 		rowsImported++
 
 		if xl != nil && importImages && picByRowCol[rIdx] != nil {
-			for cIdx, cells := range picByRowCol[rIdx] {
-				if cIdx >= len(cols) || cols[cIdx].Type != "image" {
+			for srcColIdx, cells := range picByRowCol[rIdx] {
+				outIdx, ok := srcToOut[srcColIdx]
+				if !ok || outIdx >= len(cols) || cols[outIdx].Type != "image" {
 					continue
 				}
 				attIDs := make([]string, 0)
@@ -487,7 +537,7 @@ func (s *localDBService) handleImportExecute(w http.ResponseWriter, r *http.Requ
 						if _, err := tx.Exec(`
 							INSERT INTO _ldb_attachments(id, table_name, row_id, col_name, filename, mime, width, height, size_bytes, thumb_blob, data_blob, created_at)
 							VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-						`, attID, tableName, rowID, cols[cIdx].Name, fname, mimeType, wImg, hImg, len(pic.File), thumb, pic.File, now); err == nil {
+						`, attID, tableName, rowID, cols[outIdx].Name, fname, mimeType, wImg, hImg, len(pic.File), thumb, pic.File, now); err == nil {
 							attIDs = append(attIDs, attID)
 							imagesImported++
 						}
@@ -495,7 +545,7 @@ func (s *localDBService) handleImportExecute(w http.ResponseWriter, r *http.Requ
 				}
 				if len(attIDs) > 0 {
 					idsJSON, _ := json.Marshal(attIDs)
-					_, _ = tx.Exec(fmt.Sprintf("UPDATE %s SET %s = ? WHERE _id = ?", qt, quoteIdent(cols[cIdx].Name)), string(idsJSON), rowID)
+					_, _ = tx.Exec(fmt.Sprintf("UPDATE %s SET %s = ? WHERE _id = ?", qt, quoteIdent(cols[outIdx].Name)), string(idsJSON), rowID)
 				}
 			}
 		}

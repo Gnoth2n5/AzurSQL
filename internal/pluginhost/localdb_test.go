@@ -537,3 +537,141 @@ func TestLocalDB_PluginGatedExternalImport(t *testing.T) {
 		t.Fatalf("expected 3 total rows after append, got %+v (err=%v)", tables, err)
 	}
 }
+
+func TestLocalDB_BulkPatchAndImportSkip(t *testing.T) {
+	tmp := t.TempDir()
+	m := NewManager(filepath.Join(tmp, "plugins"), filepath.Join(tmp, "data"))
+	defer m.Close()
+
+	// Create DB and a table with text + image + number columns
+	rr := doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs", map[string]any{"name": "paste_db", "template": "blank"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("create db failed: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/paste_db/tables", map[string]any{
+		"displayName": "Cases",
+		"columns": []map[string]any{
+			{"name": "code", "displayName": "Code", "type": "text"},
+			{"name": "shot", "displayName": "Shot", "type": "image"},
+			{"name": "note", "displayName": "Note", "type": "text"},
+			{"name": "qty", "displayName": "Qty", "type": "number"},
+		},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("create table failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var tblResp struct {
+		Name string `json:"name"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &tblResp)
+	tbl := tblResp.Name
+
+	// Seed 2 rows
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/paste_db/tables/"+tbl+"/rows/bulk", map[string]any{
+		"rows": []map[string]any{
+			{"code": "TC01", "note": "old1", "qty": 1},
+			{"code": "TC02", "note": "old2", "qty": 2},
+		},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("seed rows failed: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/paste_db/tables/"+tbl+"/query", map[string]any{})
+	var q1 struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &q1)
+	if len(q1.Rows) != 2 {
+		t.Fatalf("expected 2 seeded rows, got %d", len(q1.Rows))
+	}
+	id1 := int64(q1.Rows[0]["_id"].(float64))
+	id2 := int64(q1.Rows[1]["_id"].(float64))
+
+	// Atomic PATCH /rows/bulk: update note (including multiline), try touching image col (must be ignored), preserve code/qty, and insert TC03
+	rr = doLDBReq(t, m, http.MethodPatch, "/api/localdb/dbs/paste_db/tables/"+tbl+"/rows/bulk", map[string]any{
+		"updates": []map[string]any{
+			{"id": id1, "values": map[string]any{"note": "Warning", "shot": "should_ignore"}},
+			{"id": id2, "values": map[string]any{"note": "Không\nwarning"}},
+		},
+		"inserts": []map[string]any{
+			{"code": "TC03", "note": "new3", "qty": 9},
+		},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bulk patch failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var patchRes struct {
+		Updated  int `json:"updated"`
+		Inserted int `json:"inserted"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &patchRes)
+	if patchRes.Updated != 2 || patchRes.Inserted != 1 {
+		t.Fatalf("expected updated=2 inserted=1, got %+v", patchRes)
+	}
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/paste_db/tables/"+tbl+"/query", map[string]any{})
+	var q2 struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &q2)
+	if len(q2.Rows) != 3 {
+		t.Fatalf("expected 3 rows after bulk patch, got %d", len(q2.Rows))
+	}
+	if q2.Rows[0]["code"] != "TC01" || q2.Rows[0]["note"] != "Warning" || q2.Rows[0]["shot"] != nil {
+		t.Fatalf("row 0 mismatch: %+v", q2.Rows[0])
+	}
+	if q2.Rows[1]["code"] != "TC02" || q2.Rows[1]["note"] != "Không\nwarning" || q2.Rows[1]["qty"] != float64(2) {
+		t.Fatalf("row 1 mismatch: %+v", q2.Rows[1])
+	}
+	if q2.Rows[2]["code"] != "TC03" || q2.Rows[2]["note"] != "new3" || q2.Rows[2]["qty"] != float64(9) {
+		t.Fatalf("row 2 mismatch: %+v", q2.Rows[2])
+	}
+
+	// Import CSV skipping middle column
+	csvData := []byte("Code,SkipMe,Note\nA1,DROP1,Hello\nA2,DROP2,World\n")
+	colsSpec, _ := json.Marshal([]map[string]any{
+		{"name": "code", "displayName": "Code", "type": "text", "sourceIndex": 0, "skip": false},
+		{"name": "skipme", "displayName": "SkipMe", "type": "text", "sourceIndex": 1, "skip": true},
+		{"name": "note", "displayName": "Note", "type": "text", "sourceIndex": 2, "skip": false},
+	})
+	rr = doLDBMultipart(t, m, "/api/localdb/dbs/paste_db/import", map[string]string{
+		"mode":        "create",
+		"displayName": "SkippedImport",
+		"columnsJson": string(colsSpec),
+	}, "file", "sample.csv", csvData)
+	if rr.Code != http.StatusOK {
+		t.Fatalf("import skip failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var impRes struct {
+		TableName    string `json:"tableName"`
+		RowsImported int    `json:"rowsImported"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &impRes)
+	if impRes.RowsImported != 2 {
+		t.Fatalf("expected 2 imported rows, got %d", impRes.RowsImported)
+	}
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/paste_db/tables/"+impRes.TableName+"/query", map[string]any{})
+	var impQ struct {
+		Columns []LocalDBColumn  `json:"columns"`
+		Rows    []map[string]any `json:"rows"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &impQ)
+	if len(impQ.Columns) != 2 || impQ.Columns[0].Name != "code" || impQ.Columns[1].Name != "note" {
+		t.Fatalf("expected only [code, note] columns, got %+v", impQ.Columns)
+	}
+	if len(impQ.Rows) != 2 || impQ.Rows[0]["code"] != "A1" || impQ.Rows[0]["note"] != "Hello" || impQ.Rows[1]["note"] != "World" {
+		t.Fatalf("imported rows misaligned: %+v", impQ.Rows)
+	}
+
+	// Skipping all columns must return 400
+	allSkip, _ := json.Marshal([]map[string]any{
+		{"name": "code", "displayName": "Code", "type": "text", "sourceIndex": 0, "skip": true},
+	})
+	rr = doLDBMultipart(t, m, "/api/localdb/dbs/paste_db/import", map[string]string{
+		"mode":        "create",
+		"displayName": "EmptySkip",
+		"columnsJson": string(allSkip),
+	}, "file", "one.csv", []byte("Code\nX\n"))
+	if rr.Code != http.StatusBadRequest {
+		t.Fatalf("expected 400 when all columns skipped, got %d %s", rr.Code, rr.Body.String())
+	}
+}

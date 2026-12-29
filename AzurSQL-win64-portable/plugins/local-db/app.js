@@ -33,6 +33,7 @@
     search: '',
     colFilters: {},     // { [colName]: { op, value, values } }
     selectedRowIds: new Set(),
+    selectedColName: '',
     activeCell: null,   // { rowId, colName }
     editingCell: null,  // { rowId, colName }
     drawerRowId: null,
@@ -597,6 +598,7 @@
         attachmentCount: res.attachmentCount || 0
       };
       renderStats();
+      var prevTable = state.activeTable;
       var wanted = selectTable || state.activeTable || '';
       var found = state.tables.some(function (t) { return t.name === wanted; });
       if (found) {
@@ -605,6 +607,9 @@
         state.activeTable = state.tables[0].name;
       } else {
         state.activeTable = '';
+      }
+      if (state.activeTable !== prevTable) {
+        state.selectedColName = '';
       }
       renderTableList();
       if (state.activeTable) {
@@ -765,6 +770,7 @@
         if (ev.target.closest('.sb-tbl-del')) return;
         if (state.activeTable === t.name) return;
         state.activeTable = t.name;
+        state.selectedColName = '';
         state.colFilters = {};
         state.search = '';
         $('search-input').value = '';
@@ -1125,25 +1131,21 @@
     state.columns.forEach(function (col, colIdx) {
       var th = document.createElement('th');
       th.style.width = (col.width || 160) + 'px';
-      var sortMark = '';
-      if (state.sortCol === col.name) {
-        sortMark = state.sortDir === 'asc' ? '▲' : '▼';
-      }
+      th.setAttribute('data-col-name', col.name);
+      if (state.selectedColName === col.name) th.classList.add('col-selected');
+      var sortActive = state.sortCol === col.name;
+      var sortGlyph = sortActive ? (state.sortDir === 'asc' ? '▲' : '▼') : '↕';
       var hasColFilter = !!state.colFilters[col.name];
       th.innerHTML =
         '<div class="th-inner">' +
-        '<span class="th-title" title="' + escHtml(col.displayName + ' (' + col.name + ')') + '">' + escHtml(col.displayName) + '</span>' +
+        '<span class="th-title" title="' + escHtml(col.displayName + ' (' + col.name + ') — Click header to select column') + '">' + escHtml(col.displayName) + '</span>' +
         '<span class="th-type">' + escHtml(col.type === 'checkbox' ? 'chk' : col.type) + '</span>' +
-        (sortMark ? '<span class="th-sort">' + sortMark + '</span>' : '') +
+        '<button class="th-sort-btn' + (sortActive ? ' active' : '') + '" title="Sort column" aria-label="Sort column">' + sortGlyph + '</button>' +
         '<button class="th-filter-btn' + (hasColFilter ? ' active' : '') + '" title="Filter column" aria-label="Filter column">' + FILTER_SVG + '</button>' +
         '</div>' +
         '<div class="col-resizer" title="Drag to resize column"></div>';
-      th.querySelector('.th-filter-btn').addEventListener('click', function (ev) {
+      th.querySelector('.th-sort-btn').addEventListener('click', function (ev) {
         ev.stopPropagation();
-        void openColFilterPopup(col, ev.currentTarget);
-      });
-      th.addEventListener('click', function (ev) {
-        if (ev.target.classList.contains('col-resizer') || ev.target.closest('.th-filter-btn')) return;
         if (state.sortCol === col.name) {
           if (state.sortDir === 'asc') state.sortDir = 'desc';
           else { state.sortCol = ''; state.sortDir = 'asc'; }
@@ -1152,6 +1154,14 @@
           state.sortDir = 'asc';
         }
         void queryRows(false);
+      });
+      th.querySelector('.th-filter-btn').addEventListener('click', function (ev) {
+        ev.stopPropagation();
+        void openColFilterPopup(col, ev.currentTarget);
+      });
+      th.addEventListener('click', function (ev) {
+        if (ev.target.classList.contains('col-resizer') || ev.target.closest('.th-filter-btn') || ev.target.closest('.th-sort-btn')) return;
+        selectGridColumn(col.name, true);
       });
       th.addEventListener('contextmenu', function (ev) {
         ev.preventDefault();
@@ -1284,9 +1294,11 @@
         td.setAttribute('data-col-name', col.name);
         var isActive = state.activeCell && state.activeCell.rowId === row._id && state.activeCell.colName === col.name;
         if (isActive) td.classList.add('cell-active');
+        if (state.selectedColName === col.name) td.classList.add('col-selected');
         var val = row[col.name];
 
         td.addEventListener('mousedown', function () {
+          if (state.selectedColName) clearColSelectedDOM();
           state.activeCell = { rowId: row._id, colName: col.name };
           state.drawerFocusCol = '';
           var prev = tbody.querySelector('.cell-active');
@@ -1300,6 +1312,7 @@
         });
         td.addEventListener('contextmenu', function (ev) {
           ev.preventDefault();
+          if (state.selectedColName) clearColSelectedDOM();
           state.activeCell = { rowId: row._id, colName: col.name };
           state.drawerFocusCol = '';
           var prev = tbody.querySelector('.cell-active');
@@ -1610,8 +1623,156 @@
     setTimeout(function () { inp.focus(); }, 20);
   }
 
+  function clearColSelectedDOM() {
+    state.selectedColName = '';
+    var headSel = $('grid-head').querySelectorAll('th.col-selected');
+    for (var i = 0; i < headSel.length; i++) headSel[i].classList.remove('col-selected');
+    var bodySel = $('grid-body').querySelectorAll('td.col-selected');
+    for (var j = 0; j < bodySel.length; j++) bodySel[j].classList.remove('col-selected');
+  }
+
+  function selectGridColumn(colName, toggle) {
+    if (toggle && state.selectedColName === colName) {
+      clearColSelectedDOM();
+      updateToolbarButtons();
+      return;
+    }
+    state.selectedColName = colName;
+    state.selectedRowIds.clear();
+    var chks = $('grid-body').querySelectorAll('tr.selected');
+    for (var i = 0; i < chks.length; i++) {
+      chks[i].classList.remove('selected');
+      var cb = chks[i].querySelector('td.chk-col input[type="checkbox"]');
+      if (cb) cb.checked = false;
+    }
+    var hdrChk = $('grid-head').querySelector('th.chk-col input[type="checkbox"]');
+    if (hdrChk) hdrChk.checked = false;
+    if (state.rows.length > 0) {
+      state.activeCell = { rowId: state.rows[0]._id, colName: colName };
+    }
+    state.drawerFocusCol = '';
+    renderGridHead();
+    renderGridBody(true);
+    var gw = $('grid-wrap');
+    if (gw && typeof gw.focus === 'function') gw.focus({ preventScroll: true });
+    updateToolbarButtons();
+  }
+
+  function formatTSVCell(v) {
+    if (v == null) return '';
+    var s = String(v);
+    if (s.indexOf('\t') >= 0 || s.indexOf('\n') >= 0 || s.indexOf('\r') >= 0 || s.indexOf('"') >= 0) {
+      return '"' + s.replace(/"/g, '""') + '"';
+    }
+    return s;
+  }
+
+  function parseExcelTSV(text) {
+    if (!text) return [];
+    var rows = [];
+    var row = [];
+    var cell = '';
+    var inQuotes = false;
+    for (var i = 0; i < text.length; i++) {
+      var ch = text[i];
+      if (inQuotes) {
+        if (ch === '"') {
+          if (text[i + 1] === '"') {
+            cell += '"';
+            i++;
+          } else {
+            inQuotes = false;
+          }
+        } else {
+          cell += ch;
+        }
+      } else {
+        if (ch === '"' && cell.length === 0) {
+          inQuotes = true;
+        } else if (ch === '\t') {
+          row.push(cell);
+          cell = '';
+        } else if (ch === '\r') {
+          if (text[i + 1] === '\n') i++;
+          row.push(cell);
+          rows.push(row);
+          row = [];
+          cell = '';
+        } else if (ch === '\n') {
+          row.push(cell);
+          rows.push(row);
+          row = [];
+          cell = '';
+        } else {
+          cell += ch;
+        }
+      }
+    }
+    if (cell.length > 0 || row.length > 0 || rows.length === 0) {
+      row.push(cell);
+      rows.push(row);
+    }
+    // Trim a single trailing empty row added by Excel copy
+    if (rows.length > 1 && rows[rows.length - 1].length === 1 && rows[rows.length - 1][0] === '') {
+      rows.pop();
+    }
+    return rows;
+  }
+
+  async function copyColumnValues(col) {
+    var lines = state.rows.map(function (r) {
+      var v = r[col.name];
+      if (col.type === 'image') {
+        var n = parseIDs(v).length;
+        return n > 0 ? '[' + n + ' image(s)]' : '';
+      }
+      return formatTSVCell(v);
+    });
+    try {
+      await copyTextSafe(lines.join('\n'));
+      toast('Copied ' + lines.length + ' value(s) from "' + col.displayName + '"', 'success', 1800);
+    } catch (e) {
+      toast('Copy failed: ' + e.message, 'error');
+    }
+  }
+
   function openColumnContextMenu(x, y, col, colIdx, filterBtn) {
     openCtxMenu(x, y, [
+      { label: 'Select Column', onClick: function () { selectGridColumn(col.name, false); } },
+      { label: 'Copy Column', onClick: function () { void copyColumnValues(col); } },
+      {
+        label: 'Clear Column Values...',
+        danger: true,
+        disabled: col.type === 'image' || state.rows.length === 0,
+        onClick: function () {
+          confirmModal(
+            'Clear Column Values',
+            'Clear all ' + state.rows.length + ' loaded value(s) in column "' + col.displayName + '"?',
+            'Clear',
+            true,
+            async function () {
+              var clearVal = col.type === 'number' ? null : (col.type === 'checkbox' ? 0 : '');
+              var updates = state.rows.map(function (r) {
+                var obj = {};
+                obj[col.name] = clearVal;
+                return { id: r._id, values: obj };
+              });
+              try {
+                var res = await apiJSON(
+                  '/api/localdb/dbs/' + encodeURIComponent(state.activeDb) +
+                  '/tables/' + encodeURIComponent(state.activeTable) + '/rows/bulk',
+                  { method: 'PATCH', body: { updates: updates } }
+                );
+                toast('Cleared ' + (res.updated || 0) + ' row(s)', 'success', 2000);
+                await queryRows(false);
+              } catch (e) {
+                toast('Clear column failed: ' + e.message, 'error');
+              }
+            }
+          );
+        }
+      },
+      { sep: true },
       { label: 'Insert Column Left...', onClick: function () { openInsertColumnModal(colIdx, 'Insert Column Left of "' + col.displayName + '"'); } },
       { label: 'Insert Column Right...', onClick: function () { openInsertColumnModal(colIdx + 1, 'Insert Column Right of "' + col.displayName + '"'); } },
       { sep: true },
@@ -1634,6 +1795,7 @@
                 { method: 'DELETE' }
               );
               delete state.colFilters[col.name];
+              if (state.selectedColName === col.name) state.selectedColName = '';
               toast('Deleted column ' + col.displayName, 'success');
               await loadTables(state.activeTable);
             } catch (e) {
@@ -2344,29 +2506,89 @@
       imgRow.innerHTML = '<input id="imp-images" type="checkbox" ' + (preview.embeddedImageCount > 0 ? 'checked' : '') + ' /> Import embedded Excel images';
       if (preview.fileType === 'xlsx') wrap.appendChild(imgRow);
 
+      (preview.columns || []).forEach(function (c, idx) {
+        c.include = true;
+        c.sourceIndex = idx;
+      });
+
+      var colBar = document.createElement('div');
+      colBar.className = 'pv-col-bar';
+      colBar.innerHTML =
+        '<span id="pv-col-count"></span>' +
+        '<div class="pv-col-actions">' +
+        '<button type="button" id="pv-sel-all" class="ldb-mini-btn">Select All</button>' +
+        '<button type="button" id="pv-sel-none" class="ldb-mini-btn">Select None</button>' +
+        '</div>';
+      wrap.appendChild(colBar);
+
       var pWrap = document.createElement('div');
       pWrap.className = 'preview-wrap';
       var tbl = document.createElement('table');
       tbl.className = 'preview-tbl';
       var hRow = '<tr>' + preview.columns.map(function (c, idx) {
-        return '<th><div class="pv-th-wrap"><span class="pv-th-name" title="' + escHtml(c.displayName) + '">' + escHtml(c.displayName) + '</span>' +
+        return '<th data-col-idx="' + idx + '"><div class="pv-th-wrap">' +
+          '<div class="pv-th-top">' +
+          '<input type="checkbox" class="pv-col-chk" data-col-idx="' + idx + '" checked title="Include column in import" />' +
+          '<span class="pv-th-name" title="' + escHtml(c.displayName) + '">' + escHtml(c.displayName) + '</span>' +
+          '</div>' +
           '<select class="preview-type-sel" data-col-idx="' + idx + '">' +
           ['text', 'number', 'date', 'select', 'image', 'checkbox'].map(function (t) {
             return '<option value="' + t + '"' + (c.type === t ? ' selected' : '') + '>' + t + '</option>';
           }).join('') + '</select></div></th>';
       }).join('') + '</tr>';
       var bRows = (preview.previewRows || []).map(function (r) {
-        return '<tr>' + r.map(function (v) { return '<td title="' + escHtml(v) + '">' + escHtml(v) + '</td>'; }).join('') + '</tr>';
+        return '<tr>' + r.map(function (v, idx) {
+          return '<td data-col-idx="' + idx + '" title="' + escHtml(v) + '">' + escHtml(v) + '</td>';
+        }).join('') + '</tr>';
       }).join('');
       tbl.innerHTML = '<thead>' + hRow + '</thead><tbody>' + bRows + '</tbody>';
+
+      function syncImportColUI() {
+        var total = preview.columns.length;
+        var kept = 0;
+        preview.columns.forEach(function (c, idx) {
+          var skipped = !c.include;
+          if (!skipped) kept++;
+          var th = tbl.querySelector('th[data-col-idx="' + idx + '"]');
+          if (th) th.classList.toggle('pv-col-skipped', skipped);
+          var chk = tbl.querySelector('input.pv-col-chk[data-col-idx="' + idx + '"]');
+          if (chk) chk.checked = !skipped;
+          var sel = tbl.querySelector('select[data-col-idx="' + idx + '"]');
+          if (sel) sel.disabled = skipped;
+          var tds = tbl.querySelectorAll('td[data-col-idx="' + idx + '"]');
+          for (var j = 0; j < tds.length; j++) tds[j].classList.toggle('pv-col-skipped', skipped);
+        });
+        var cntEl = colBar.querySelector('#pv-col-count');
+        if (cntEl) cntEl.textContent = 'Columns: ' + kept + ' / ' + total + ' selected';
+        var impBtn = $('modal-footer').querySelector('.ldb-btn.primary');
+        if (impBtn) impBtn.disabled = kept === 0;
+      }
+
+      tbl.querySelectorAll('input.pv-col-chk[data-col-idx]').forEach(function (chk) {
+        chk.addEventListener('change', function () {
+          var ci = parseInt(chk.getAttribute('data-col-idx'), 10);
+          preview.columns[ci].include = chk.checked;
+          syncImportColUI();
+        });
+      });
       tbl.querySelectorAll('select[data-col-idx]').forEach(function (sel) {
         sel.addEventListener('change', function () {
           var ci = parseInt(sel.getAttribute('data-col-idx'), 10);
           preview.columns[ci].type = sel.value;
         });
       });
+      colBar.querySelector('#pv-sel-all').addEventListener('click', function () {
+        preview.columns.forEach(function (c) { c.include = true; });
+        syncImportColUI();
+      });
+      colBar.querySelector('#pv-sel-none').addEventListener('click', function () {
+        preview.columns.forEach(function (c) { c.include = false; });
+        syncImportColUI();
+      });
+
       pWrap.appendChild(tbl);
       wrap.appendChild(pWrap);
+      syncImportColUI();
     }
 
     openModal('Import Excel / CSV', wrap, [
@@ -2390,7 +2612,19 @@
             fd.append('sheet', preview.activeSheet);
             fd.append('mode', 'create');
             fd.append('displayName', ($('imp-tbl-name') && $('imp-tbl-name').value.trim()) || preview.activeSheet);
-            fd.append('columnsJson', JSON.stringify(preview.columns));
+            var colsPayload = preview.columns.map(function (c, idx) {
+              return Object.assign({}, c, {
+                sourceIndex: typeof c.sourceIndex === 'number' ? c.sourceIndex : idx,
+                skip: c.include === false
+              });
+            });
+            if (!colsPayload.some(function (c) { return !c.skip; })) {
+              btn.disabled = false;
+              btn.textContent = 'Import Now';
+              toast('Select at least one column to import', 'error', 3000);
+              return;
+            }
+            fd.append('columnsJson', JSON.stringify(colsPayload));
             fd.append('importImages', ($('imp-images') && $('imp-images').checked) ? 'true' : 'false');
             var res = await apiJSON('/api/localdb/dbs/' + encodeURIComponent(state.activeDb) + '/import', { method: 'POST', body: fd });
             closeModal();
@@ -2863,6 +3097,7 @@
   $('db-select').addEventListener('change', function (ev) {
     state.activeDb = ev.target.value;
     state.activeTable = '';
+    state.selectedColName = '';
     state.colFilters = {};
     state.drawerRowId = null;
     $('detail-drawer').classList.add('hidden');
@@ -3242,16 +3477,40 @@
     });
   });
 
-  // Global Smart Paste (Ctrl+V images or Excel TSV rows)
+  // Global Smart Paste (Excel TSV matrix or images)
   document.addEventListener('paste', async function (ev) {
     lastPasteHandledAt = Date.now();
     if (!state.activeDb || !state.activeTable) return;
     var cd = ev.clipboardData;
     if (!cd) return;
 
-    // 1. Check for image blob/file/HTML data-URI in clipboard
+    var tag = document.activeElement ? document.activeElement.tagName : '';
+    var isTextControl = tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT';
     var imgFiles = extractClipboardImages(cd);
-    if (imgFiles.length > 0) {
+    var drawerImgCol = state.drawerFocusCol
+      ? state.columns.find(function (c) { return c.name === state.drawerFocusCol && c.type === 'image'; })
+      : null;
+
+    if (isTextControl) {
+      // Allow pasting images directly when drawer image slot is focused
+      if (drawerImgCol && imgFiles.length > 0 && state.drawerRowId != null) {
+        ev.preventDefault();
+        for (var di = 0; di < imgFiles.length; di++) {
+          await uploadImageToCell(state.drawerRowId, drawerImgCol.name, imgFiles[di]);
+        }
+      }
+      return;
+    }
+
+    var text = cd.getData('text/plain') || '';
+    var activeColObj = state.activeCell
+      ? state.columns.find(function (c) { return c.name === state.activeCell.colName; })
+      : null;
+    var isExplicitImageTarget = (activeColObj && activeColObj.type === 'image') || !!drawerImgCol;
+
+    // 1. Prioritize image paste ONLY when explicitly on an image column/drawer or when clipboard has no text
+    // (Microsoft Excel puts an auxiliary image/png screenshot on the clipboard alongside text/plain TSV.)
+    if (imgFiles.length > 0 && (isExplicitImageTarget || !text.trim())) {
       var target = resolveImagePasteTarget();
       if (target) {
         ev.preventDefault();
@@ -3264,39 +3523,76 @@
       return;
     }
 
-    // 2. Check for multi-line TSV paste from Excel (when not typing inside an input/textarea)
-    var tag = document.activeElement ? document.activeElement.tagName : '';
-    if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
-    var text = cd.getData('text/plain') || '';
-    if (text.indexOf('\t') >= 0 || text.indexOf('\n') >= 0) {
-      var lines = text.replace(/\r/g, '').split('\n').filter(function (l) { return l.length > 0; });
-      if (lines.length === 0) return;
+    // 2. Smart TSV paste from Excel / clipboard text (supports quoted multiline cells like "Không\nwarning")
+    if (text.length > 0) {
+      var matrix = parseExcelTSV(text);
+      if (matrix.length === 0) return;
       ev.preventDefault();
-      var nonImgCols = state.columns.filter(function (c) { return c.type !== 'image'; });
-      var rowsPayload = lines.map(function (line) {
-        var parts = line.split('\t');
-        var obj = {};
-        nonImgCols.forEach(function (c, i) {
-          if (i < parts.length) obj[c.name] = parts[i];
-        });
-        return obj;
-      });
+
+      var startRowIdx = state.rows.length;
+      var startColIdx = state.columns.findIndex(function (c) { return c.type !== 'image'; });
+      if (state.selectedColName) {
+        var selCi = state.columns.findIndex(function (c) { return c.name === state.selectedColName; });
+        if (selCi >= 0) {
+          startRowIdx = 0;
+          startColIdx = selCi;
+        }
+      } else if (state.activeCell) {
+        var acRi = state.rows.findIndex(function (r) { return r._id === state.activeCell.rowId; });
+        var acCi = state.columns.findIndex(function (c) { return c.name === state.activeCell.colName; });
+        if (acRi >= 0 && acCi >= 0) {
+          startRowIdx = acRi;
+          startColIdx = acCi;
+        }
+      }
+      if (startColIdx < 0) {
+        toast('No editable non-image column available', 'error', 2500);
+        return;
+      }
+
+      var updates = [];
+      var inserts = [];
+      for (var r = 0; r < matrix.length; r++) {
+        var rowVals = {};
+        var hasVal = false;
+        var cells = matrix[r];
+        for (var c = 0; c < cells.length; c++) {
+          var targetCol = state.columns[startColIdx + c];
+          if (!targetCol || targetCol.type === 'image') continue;
+          rowVals[targetCol.name] = cells[c];
+          hasVal = true;
+        }
+        if (!hasVal) continue;
+        var destIdx = startRowIdx + r;
+        if (destIdx < state.rows.length) {
+          updates.push({ id: state.rows[destIdx]._id, values: rowVals });
+        } else {
+          inserts.push(rowVals);
+        }
+      }
+      if (updates.length === 0 && inserts.length === 0) {
+        toast('Nothing pasted (target column is image-only)', 'error', 2500);
+        return;
+      }
       try {
         var res = await apiJSON(
           '/api/localdb/dbs/' + encodeURIComponent(state.activeDb) +
           '/tables/' + encodeURIComponent(state.activeTable) + '/rows/bulk',
-          { method: 'POST', body: { rows: rowsPayload } }
+          { method: 'PATCH', body: { updates: updates, inserts: inserts } }
         );
-        toast('Pasted ' + res.inserted + ' row(s)', 'success', 2200);
-        await loadTables(state.activeTable);
+        var parts = [];
+        if (res.updated > 0) parts.push(res.updated + ' updated');
+        if (res.inserted > 0) parts.push(res.inserted + ' inserted');
+        toast('Pasted: ' + (parts.join(', ') || '0 changes'), 'success', 2400);
+        if (inserts.length > 0) await loadTables(state.activeTable);
+        else await queryRows(false);
       } catch (e) {
-        toast('Paste rows failed: ' + e.message, 'error');
+        toast('Paste failed: ' + e.message, 'error');
       }
       return;
     }
 
-    var acImg = state.activeCell ? state.columns.find(function (c) { return c.name === state.activeCell.colName && c.type === 'image'; }) : null;
-    if (acImg || state.drawerFocusCol) {
+    if (isExplicitImageTarget) {
       toast('No image in clipboard — copy a screenshot/image or drag & drop a file', 'error', 2800);
     }
   });
@@ -3312,7 +3608,7 @@
             var n = parseIDs(v).length;
             return n > 0 ? '[' + n + ' image(s)]' : '';
           }
-          return v == null ? '' : String(v).replace(/[\t\r\n]+/g, ' ');
+          return formatTSVCell(v);
         }).join('\t');
       });
       try {
@@ -3322,6 +3618,13 @@
         toast('Copy failed: ' + e.message, 'error');
       }
       return;
+    }
+    if (state.selectedColName) {
+      var selCol = state.columns.find(function (c) { return c.name === state.selectedColName; });
+      if (selCol) {
+        await copyColumnValues(selCol);
+        return;
+      }
     }
     if (!state.activeCell) return;
     var row = state.rows.find(function (r) { return r._id === state.activeCell.rowId; });
@@ -3359,6 +3662,7 @@
   }
 
   function focusGridCell(rowId, colName) {
+    if (state.selectedColName) clearColSelectedDOM();
     state.activeCell = { rowId: rowId, colName: colName };
     var rIdx = state.rows.findIndex(function (r) { return r._id === rowId; });
     if (rIdx >= 0 && (rIdx < state.vStart || rIdx >= state.vEnd)) {

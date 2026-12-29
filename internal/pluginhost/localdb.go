@@ -1824,6 +1824,107 @@ func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
+	// PATCH /rows/bulk — atomic batch update + optional append inserts (used by Excel smart paste / clear column)
+	if len(rest) == 1 && rest[0] == "bulk" && r.Method == http.MethodPatch {
+		var req struct {
+			Updates []struct {
+				ID     int64          `json:"id"`
+				Values map[string]any `json:"values"`
+			} `json:"updates"`
+			Inserts []map[string]any `json:"inserts"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); err != nil {
+			writeJSONError(w, http.StatusBadRequest, err.Error())
+			return
+		}
+		if len(req.Updates) == 0 && len(req.Inserts) == 0 {
+			writeJSON(w, map[string]any{"updated": 0, "inserted": 0})
+			return
+		}
+		now := time.Now().Format("2006-01-02 15:04:05")
+		tx, err := db.Begin()
+		if err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		updated := 0
+		for _, upd := range req.Updates {
+			if upd.ID <= 0 || len(upd.Values) == 0 {
+				continue
+			}
+			sets := []string{"_updated_at = ?"}
+			args := []any{now}
+			hasCol := false
+			for k, v := range upd.Values {
+				c, ok := colMap[k]
+				if !ok || c.Type == "image" {
+					continue
+				}
+				sets = append(sets, fmt.Sprintf("%s = ?", quoteIdent(c.Name)))
+				args = append(args, coerceCellValue(c.Type, v))
+				hasCol = true
+			}
+			if !hasCol {
+				continue
+			}
+			args = append(args, upd.ID)
+			res, err := tx.Exec(fmt.Sprintf("UPDATE %s SET %s WHERE _id = ?", qt, strings.Join(sets, ", ")), args...)
+			if err != nil {
+				_ = tx.Rollback()
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			if aff, _ := res.RowsAffected(); aff > 0 {
+				updated++
+			}
+		}
+
+		inserted := 0
+		if len(req.Inserts) > 0 {
+			colNames := []string{"_row_order", "_created_at", "_updated_at"}
+			ph := []string{"?", "?", "?"}
+			for _, c := range cols {
+				if c.Type == "image" {
+					continue
+				}
+				colNames = append(colNames, quoteIdent(c.Name))
+				ph = append(ph, "?")
+			}
+			var maxOrd float64
+			_ = tx.QueryRow("SELECT COALESCE(MAX(_row_order), 0) FROM " + qt).Scan(&maxOrd)
+			insSQL := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", qt, strings.Join(colNames, ", "), strings.Join(ph, ", "))
+			stmt, err := tx.Prepare(insSQL)
+			if err != nil {
+				_ = tx.Rollback()
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			defer stmt.Close()
+			for i, rec := range req.Inserts {
+				args := make([]any, 0, len(colNames))
+				args = append(args, maxOrd+float64(i+1)*1000.0, now, now)
+				for _, c := range cols {
+					if c.Type == "image" {
+						continue
+					}
+					args = append(args, coerceCellValue(c.Type, rec[c.Name]))
+				}
+				if _, err := stmt.Exec(args...); err != nil {
+					_ = tx.Rollback()
+					writeJSONError(w, http.StatusInternalServerError, err.Error())
+					return
+				}
+				inserted++
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			writeJSONError(w, http.StatusInternalServerError, err.Error())
+			return
+		}
+		writeJSON(w, map[string]any{"updated": updated, "inserted": inserted})
+		return
+	}
+
 	rowID, err := strconv.ParseInt(rest[0], 10, 64)
 	if err != nil || rowID <= 0 {
 		writeJSONError(w, http.StatusBadRequest, "invalid row id")
