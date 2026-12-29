@@ -44,10 +44,10 @@ type ConnectionProfile struct {
 // ConnectionRepo manages folders, encrypted Oracle connection profiles, and app settings.
 type ConnectionRepo struct {
 	db        *sql.DB
-	protector crypto.Protector
+	protector *crypto.Protector
 }
 
-func NewConnectionRepo(db *sql.DB, protector crypto.Protector) *ConnectionRepo {
+func NewConnectionRepo(db *sql.DB, protector *crypto.Protector) *ConnectionRepo {
 	return &ConnectionRepo{db: db, protector: protector}
 }
 

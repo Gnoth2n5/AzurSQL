@@ -6,12 +6,13 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"azursql/internal/config"
 )
 
 var (
 	reNumberLiteral = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
 	reExportToken   = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_]+)\s*\}\}|\$\{\s*([A-Za-z0-9_]+)\s*\}`)
-	reBadPathChars  = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]+`)
 	reWinDriveAbs   = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 	reDisallowedRO  = regexp.MustCompile(`\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|TRUNCATE|CREATE|COMMIT|ROLLBACK|GRANT|REVOKE|BEGIN|DECLARE|CALL)\b`)
 )
@@ -173,15 +174,7 @@ func RenderSQL(sqlText string, params []ParamDef, values map[string]string) (str
 }
 
 func sanitizeFilenameToken(val string) string {
-	cleaned := strings.TrimSpace(reBadPathChars.ReplaceAllString(val, "_"))
-	cleaned = strings.Trim(cleaned, ". ")
-	if cleaned == "" {
-		return "value"
-	}
-	if len(cleaned) > 80 {
-		cleaned = cleaned[:80]
-	}
-	return cleaned
+	return config.SanitizeFilename(val, "value", 80)
 }
 
 // RenderExportPath substitutes {{KEY}} / ${KEY}, {{timestamp}}, {{date}}, {{time}}, and {{datetime}} tokens,

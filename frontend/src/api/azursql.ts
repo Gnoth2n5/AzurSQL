@@ -947,7 +947,6 @@ export const azurApi = {
   chooseDirectory: (title: string): Promise<string> => callAPI('ConnectionAPI', 'ChooseDirectory', title),
   chooseHTMLFile: (title: string): Promise<string> => callAPI('ConnectionAPI', 'ChooseHTMLFile', title),
   discoverTNS: (customPath = ''): Promise<TNSDiscovery> => callAPI('ConnectionAPI', 'DiscoverTNS', customPath),
-  listTNSEntries: (filePath: string): Promise<TNSEntry[]> => callAPI('ConnectionAPI', 'ListTNSEntries', filePath),
   chooseTNSFile: (): Promise<TNSDiscovery> => callAPI('ConnectionAPI', 'ChooseTNSFile'),
   autoDetectTNS: (): Promise<TNSDiscovery> => callAPI('ConnectionAPI', 'AutoDetectTNS'),
   listFolders: (): Promise<Folder[]> => callAPI('ConnectionAPI', 'ListFolders'),

@@ -1,8 +1,6 @@
 package app
 
 import (
-	"context"
-
 	"azursql/internal/services"
 	"azursql/internal/storage"
 )
@@ -10,7 +8,7 @@ import (
 // ToolsAPI exposes Goal 5 power tools: multi-threaded Quick Data Search, Session Monitor & Locks,
 // crash Auto-Recovery snapshots, FTS5 Query History & Snippets, and Workspaces.
 type ToolsAPI struct {
-	ctx     context.Context
+	baseAPI
 	search  *services.SearchService
 	monitor *services.MonitorService
 	repo    *storage.ToolsRepo
@@ -18,17 +16,6 @@ type ToolsAPI struct {
 
 func NewToolsAPI(search *services.SearchService, monitor *services.MonitorService, repo *storage.ToolsRepo) *ToolsAPI {
 	return &ToolsAPI{search: search, monitor: monitor, repo: repo}
-}
-
-func (a *ToolsAPI) SetContext(ctx context.Context) {
-	a.ctx = ctx
-}
-
-func (a *ToolsAPI) bgCtx() context.Context {
-	if a.ctx != nil {
-		return a.ctx
-	}
-	return context.Background()
 }
 
 // --- Quick Data Search ---

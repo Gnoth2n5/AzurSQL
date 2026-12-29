@@ -38,7 +38,7 @@ type OpenedFileResult struct {
 // ProgramAPI exposes PL/SQL Program Editor, ALL_ERRORS compiler, Invalid Objects batch tool,
 // cross-environment Diff loading, local .pck/.prc/.fnc file I/O, and Code Assistant metadata.
 type ProgramAPI struct {
-	ctx          context.Context
+	baseAPI
 	paths        config.Paths
 	repo         *storage.ConnectionRepo
 	driver       oracle.Driver
@@ -62,10 +62,6 @@ func NewProgramAPI(
 		program:  program,
 		metadata: metadata,
 	}
-}
-
-func (a *ProgramAPI) SetContext(ctx context.Context) {
-	a.ctx = ctx
 }
 
 // SetStartupFiles stores validated file paths passed via CLI arguments on launch.
@@ -118,13 +114,6 @@ func decodeTextFileBytes(raw []byte) string {
 		return strings.TrimPrefix(string(utf16.Decode(u16)), "\uFEFF")
 	}
 	return string(raw)
-}
-
-func (a *ProgramAPI) bgCtx() context.Context {
-	if a.ctx != nil {
-		return a.ctx
-	}
-	return context.Background()
 }
 
 func (a *ProgramAPI) LoadProgramSource(tabID, owner, objectType, objectName string) (services.ProgramSource, error) {
@@ -185,23 +174,7 @@ func (a *ProgramAPI) saveDialogDir(existingPath string) string {
 }
 
 func sanitizeDefaultFilename(name, fallbackExt string) string {
-	var b strings.Builder
-	for _, r := range strings.TrimSpace(name) {
-		switch r {
-		case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
-			b.WriteByte('_')
-		default:
-			if r < 0x20 {
-				b.WriteByte('_')
-			} else {
-				b.WriteRune(r)
-			}
-		}
-	}
-	clean := strings.TrimRight(b.String(), ". ")
-	if clean == "" {
-		clean = "untitled"
-	}
+	clean := config.SanitizeFilename(name, "untitled", 0)
 	ext := strings.TrimSpace(fallbackExt)
 	if ext != "" && !strings.HasPrefix(ext, ".") {
 		ext = "." + ext

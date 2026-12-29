@@ -1,7 +1,6 @@
 package app
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -22,7 +21,7 @@ import (
 // PipelineAPI exposes isolated JSON-backed Task Pipeline management, parameter rendering,
 // safety checks, and native import/export dialogs to the Wails frontend.
 type PipelineAPI struct {
-	ctx     context.Context
+	baseAPI
 	store   *pipeline.Store
 	repo    *storage.ConnectionRepo
 	dataDir string
@@ -30,10 +29,6 @@ type PipelineAPI struct {
 
 func NewPipelineAPI(store *pipeline.Store, repo *storage.ConnectionRepo, dataDir string) *PipelineAPI {
 	return &PipelineAPI{store: store, repo: repo, dataDir: dataDir}
-}
-
-func (a *PipelineAPI) SetContext(ctx context.Context) {
-	a.ctx = ctx
 }
 
 // recoverErr traps panics inside PipelineAPI so a bug in Task Pipeline never crashes AzurSQL.

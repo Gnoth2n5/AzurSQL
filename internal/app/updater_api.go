@@ -20,7 +20,7 @@ import (
 
 // UpdaterAPI exposes local update channel checks and safe atomic self-update to Wails.
 type UpdaterAPI struct {
-	ctx        context.Context
+	baseAPI
 	paths      config.Paths
 	repo       *storage.ConnectionRepo
 	exePath    string
@@ -34,10 +34,6 @@ func NewUpdaterAPI(paths config.Paths, repo *storage.ConnectionRepo) *UpdaterAPI
 		repo:    repo,
 		exePath: exePath,
 	}
-}
-
-func (a *UpdaterAPI) SetContext(ctx context.Context) {
-	a.ctx = ctx
 }
 
 func (a *UpdaterAPI) IsRestarting() bool {

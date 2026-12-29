@@ -719,10 +719,6 @@ export function serializeThemeToJson(def: ThemeDefinition): string {
   ) + '\n'
 }
 
-export function isValidThemeId(id: string): id is ThemeId {
-  return id === 'system' || THEME_BY_ID.has(id) || /^custom:[a-z0-9_-]{1,64}$/.test(id)
-}
-
 export function resolveTheme(
   themeId: string | undefined,
   systemPrefersDark: boolean,

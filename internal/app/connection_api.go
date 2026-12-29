@@ -51,7 +51,7 @@ type TNSDiscovery struct {
 // ConnectionAPI is the Wails-bound facade for connection profiles, TNS discovery,
 // settings, and stateful tab Oracle sessions.
 type ConnectionAPI struct {
-	ctx             context.Context
+	baseAPI
 	paths           config.Paths
 	repo            *storage.ConnectionRepo
 	driver          oracle.Driver
@@ -80,10 +80,6 @@ func NewConnectionAPI(
 
 func (a *ConnectionAPI) SetOnApplySettings(fn func(config.AppSettings)) {
 	a.onApplySettings = fn
-}
-
-func (a *ConnectionAPI) SetContext(ctx context.Context) {
-	a.ctx = ctx
 }
 
 func (a *ConnectionAPI) GetAppInfo() AppInfo {
@@ -250,14 +246,6 @@ func (a *ConnectionAPI) DiscoverTNS(customPath string) (TNSDiscovery, error) {
 	}
 	applog.Info("PERF", "DiscoverTNS files=%d active=%q elapsedMs=%d", len(out.Files), out.Active, time.Since(start).Milliseconds())
 	return out, nil
-}
-
-func (a *ConnectionAPI) ListTNSEntries(filePath string) ([]tns.TNSEntry, error) {
-	if strings.TrimSpace(filePath) == "" {
-		d, err := a.DiscoverTNS("")
-		return d.Entries, err
-	}
-	return tns.ParseFile(filePath)
 }
 
 // ChooseTNSFile opens a native OS file picker for tnsnames.ora, saves the chosen path

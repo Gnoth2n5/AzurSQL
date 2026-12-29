@@ -24,6 +24,7 @@ import (
 	"unicode/utf8"
 
 	"azursql/internal/applog"
+	"azursql/internal/config"
 
 	"github.com/xuri/excelize/v2"
 )
@@ -36,7 +37,6 @@ const (
 
 var (
 	reISODate        = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}`)
-	reBadFileChars   = regexp.MustCompile(`[\\/:*?"<>|]+`)
 	reBadSheetChars  = regexp.MustCompile(`[\\/?*\[\]:]+`)
 	reHexColor       = regexp.MustCompile(`^#[0-9A-Fa-f]{6}$`)
 	defaultTagColors = []string{"#C93B3B", "#B86B00", "#11769C", "#5E8F22", "#6D4C9C", "#475569"}
@@ -595,12 +595,7 @@ func sanitizeExportFileName(raw, format string) string {
 	if format == "csv" {
 		ext = ".csv"
 	}
-	name := strings.TrimSpace(raw)
-	name = reBadFileChars.ReplaceAllString(name, "_")
-	name = strings.Trim(name, ". ")
-	if name == "" {
-		name = "report_" + time.Now().Format("20060102_150405")
-	}
+	name := config.SanitizeFilename(raw, "report_"+time.Now().Format("20060102_150405"), 0)
 	low := strings.ToLower(name)
 	if strings.HasSuffix(low, ".xlsx") || strings.HasSuffix(low, ".csv") {
 		name = name[:len(name)-len(filepath.Ext(name))]

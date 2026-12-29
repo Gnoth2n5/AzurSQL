@@ -13,16 +13,12 @@ import (
 
 // ImportAPI exposes the standalone, reusable Excel/CSV Data Import module to the Wails frontend.
 type ImportAPI struct {
-	ctx context.Context
+	baseAPI
 	svc *services.ImportService
 }
 
 func NewImportAPI(svc *services.ImportService) *ImportAPI {
 	return &ImportAPI{svc: svc}
-}
-
-func (a *ImportAPI) SetContext(ctx context.Context) {
-	a.ctx = ctx
 }
 
 func (a *ImportAPI) ChooseImportFile() (path string, err error) {

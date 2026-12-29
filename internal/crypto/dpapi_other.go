@@ -13,14 +13,14 @@ import (
 	"path/filepath"
 )
 
-// LocalAESProtector is used on non-Windows platforms (e.g., Linux/WSL2 dev & tests)
+// Protector is used on non-Windows platforms (e.g., Linux/WSL2 dev & tests)
 // where Windows DPAPI is unavailable.
-type LocalAESProtector struct {
+type Protector struct {
 	key []byte
 }
 
 // NewProtector loads or generates a local 32-byte AES-256-GCM key inside dataDir.
-func NewProtector(dataDir string) (Protector, error) {
+func NewProtector(dataDir string) (*Protector, error) {
 	if dataDir == "" {
 		return nil, errors.New("dataDir is required for non-Windows protector")
 	}
@@ -30,7 +30,7 @@ func NewProtector(dataDir string) (Protector, error) {
 	keyPath := filepath.Join(dataDir, ".local.key")
 	key, err := os.ReadFile(keyPath)
 	if err == nil && len(key) == 32 {
-		return &LocalAESProtector{key: key}, nil
+		return &Protector{key: key}, nil
 	}
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err
@@ -43,10 +43,10 @@ func NewProtector(dataDir string) (Protector, error) {
 	if err := os.WriteFile(keyPath, key, 0o600); err != nil {
 		return nil, err
 	}
-	return &LocalAESProtector{key: key}, nil
+	return &Protector{key: key}, nil
 }
 
-func (p *LocalAESProtector) Encrypt(plain []byte) ([]byte, error) {
+func (p *Protector) Encrypt(plain []byte) ([]byte, error) {
 	if len(plain) == 0 {
 		return nil, nil
 	}
@@ -65,7 +65,7 @@ func (p *LocalAESProtector) Encrypt(plain []byte) ([]byte, error) {
 	return gcm.Seal(nonce, nonce, plain, nil), nil
 }
 
-func (p *LocalAESProtector) Decrypt(ciphertext []byte) ([]byte, error) {
+func (p *Protector) Decrypt(ciphertext []byte) ([]byte, error) {
 	if len(ciphertext) == 0 {
 		return nil, nil
 	}

@@ -53,14 +53,8 @@
     exportFilenamePattern: '{{table}}_{{timestamp}}'
   };
 
-  var browseResolvers = {};
-  var browseSeq = 1;
-  var copyResolvers = {};
-  var copySeq = 1;
-  var readImgResolvers = {};
-  var readImgSeq = 1;
-  var writeImgResolvers = {};
-  var writeImgSeq = 1;
+  var parentReqs = {};
+  var parentReqSeq = 1;
   var drawerReaders = {};
   var drawerSaving = false;
   var drawerDirty = false;
@@ -143,24 +137,32 @@
       void loadDBs(String(d.db)).then(function () {
         if (d.table) return loadTables(String(d.table));
       });
-    } else if (d.type === 'azur:browse-dir-result' && d.reqId && browseResolvers[d.reqId]) {
-      var res = browseResolvers[d.reqId];
-      delete browseResolvers[d.reqId];
-      res(d.path || '');
-    } else if (d.type === 'azur:copy-text-result' && d.reqId && copyResolvers[d.reqId]) {
-      var cres = copyResolvers[d.reqId];
-      delete copyResolvers[d.reqId];
-      cres(d);
-    } else if (d.type === 'azur:read-clipboard-image-result' && d.reqId && readImgResolvers[d.reqId]) {
-      var rres = readImgResolvers[d.reqId];
-      delete readImgResolvers[d.reqId];
-      rres(d);
-    } else if (d.type === 'azur:write-clipboard-image-result' && d.reqId && writeImgResolvers[d.reqId]) {
-      var wres = writeImgResolvers[d.reqId];
-      delete writeImgResolvers[d.reqId];
-      wres(d);
+    } else if (d.reqId && parentReqs[d.reqId]) {
+      var pending = parentReqs[d.reqId];
+      delete parentReqs[d.reqId];
+      clearTimeout(pending.timer);
+      pending.resolve(d);
     }
   });
+
+  function requestParent(type, payload, timeoutMs, fallbackVal, transfer) {
+    return new Promise(function (resolve) {
+      var reqId = 'pr_' + (parentReqSeq++);
+      var timer = setTimeout(function () {
+        if (parentReqs[reqId]) {
+          delete parentReqs[reqId];
+          resolve(fallbackVal);
+        }
+      }, timeoutMs || 4000);
+      parentReqs[reqId] = { resolve: resolve, timer: timer };
+      var msg = Object.assign({ type: type, reqId: reqId }, payload || {});
+      if (transfer && transfer.length > 0) {
+        window.parent.postMessage(msg, '*', transfer);
+      } else {
+        window.parent.postMessage(msg, '*');
+      }
+    });
+  }
 
   function isImageFileLike(file) {
     if (!file) return false;
@@ -233,17 +235,7 @@
       }
     }
     if (window.parent && window.parent !== window) {
-      var bridged = await new Promise(function (resolve) {
-        var reqId = 'rci_' + (readImgSeq++);
-        readImgResolvers[reqId] = resolve;
-        window.parent.postMessage({ type: 'azur:read-clipboard-image', reqId: reqId }, '*');
-        setTimeout(function () {
-          if (readImgResolvers[reqId]) {
-            delete readImgResolvers[reqId];
-            resolve({ ok: false, error: 'Parent clipboard read timed out' });
-          }
-        }, 4000);
-      });
+      var bridged = await requestParent('azur:read-clipboard-image', null, 4000, { ok: false, error: 'Parent clipboard read timed out' });
       if (bridged && bridged.ok && bridged.buffer) {
         var mime = bridged.mime || 'image/png';
         var bext = mime.split('/')[1] || 'png';
@@ -267,17 +259,7 @@
     }
     if (window.parent && window.parent !== window) {
       var buf = await pngBlob.arrayBuffer();
-      var bridged = await new Promise(function (resolve) {
-        var reqId = 'wci_' + (writeImgSeq++);
-        writeImgResolvers[reqId] = resolve;
-        window.parent.postMessage({ type: 'azur:write-clipboard-image', reqId: reqId, mime: 'image/png', buffer: buf }, '*', [buf]);
-        setTimeout(function () {
-          if (writeImgResolvers[reqId]) {
-            delete writeImgResolvers[reqId];
-            resolve({ ok: false, error: 'Parent clipboard write timed out' });
-          }
-        }, 4000);
-      });
+      var bridged = await requestParent('azur:write-clipboard-image', { mime: 'image/png', buffer: buf }, 4000, { ok: false, error: 'Parent clipboard write timed out' }, [buf]);
       if (bridged && bridged.ok) return;
       throw new Error((bridged && bridged.error) || 'Copy image failed');
     }
@@ -374,17 +356,7 @@
       if (!lastErr) lastErr = e2;
     }
     if (window.parent && window.parent !== window) {
-      var bridged = await new Promise(function (resolve) {
-        var reqId = 'cp_' + (copySeq++);
-        copyResolvers[reqId] = resolve;
-        window.parent.postMessage({ type: 'azur:copy-text', reqId: reqId, text: str }, '*');
-        setTimeout(function () {
-          if (copyResolvers[reqId]) {
-            delete copyResolvers[reqId];
-            resolve({ ok: false, error: 'Parent clipboard request timed out' });
-          }
-        }, 3000);
-      });
+      var bridged = await requestParent('azur:copy-text', { text: str }, 3000, { ok: false, error: 'Parent clipboard request timed out' });
       if (bridged && bridged.ok) return;
       throw new Error((bridged && bridged.error) || (lastErr ? lastErr.message : 'Clipboard copy failed'));
     }
@@ -392,16 +364,8 @@
   }
 
   function browseDirectory(title) {
-    return new Promise(function (resolve) {
-      var reqId = 'bd_' + (browseSeq++);
-      browseResolvers[reqId] = resolve;
-      window.parent.postMessage({ type: 'azur:browse-dir', reqId: reqId, title: title || 'Select Folder' }, '*');
-      setTimeout(function () {
-        if (browseResolvers[reqId]) {
-          delete browseResolvers[reqId];
-          resolve('');
-        }
-      }, 60000);
+    return requestParent('azur:browse-dir', { title: title || 'Select Folder' }, 60000, { path: '' }).then(function (d) {
+      return (d && d.path) || '';
     });
   }
 

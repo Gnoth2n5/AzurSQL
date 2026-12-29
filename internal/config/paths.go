@@ -3,7 +3,36 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 )
+
+// SanitizeFilename replaces Windows-forbidden and control characters with '_',
+// trims leading/trailing dots and spaces, falls back when empty, and truncates to maxRunes if > 0.
+func SanitizeFilename(raw, fallback string, maxRunes int) string {
+	var b strings.Builder
+	for _, r := range strings.TrimSpace(raw) {
+		switch r {
+		case '<', '>', ':', '"', '/', '\\', '|', '?', '*':
+			b.WriteByte('_')
+		default:
+			if r < 0x20 {
+				b.WriteByte('_')
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	clean := strings.Trim(b.String(), ". ")
+	if clean == "" {
+		return fallback
+	}
+	if maxRunes > 0 {
+		if runes := []rune(clean); len(runes) > maxRunes {
+			return string(runes[:maxRunes])
+		}
+	}
+	return clean
+}
 
 // Paths holds resolved portable directories relative to the executable.
 type Paths struct {

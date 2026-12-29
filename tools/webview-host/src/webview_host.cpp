@@ -420,7 +420,9 @@ private:
     std::atomic<LONG> refCount_{1};
 };
 
-// ===== Blocked Ad Hosts (mirrors internal/pluginhost/adblock.go) =====
+// ===== Blocked Ad Hosts (pushed from internal/pluginhost/adblock.go via init) =====
+std::vector<std::string> g_adBlockHosts;
+
 bool IsBlockedAdUrl(const std::string& uriLower) {
     if (uriLower.rfind("chrome-extension://", 0) == 0 || uriLower.rfind("file://", 0) == 0 ||
         uriLower.rfind("data:", 0) == 0 || uriLower.rfind("about:", 0) == 0) {
@@ -437,20 +439,8 @@ bool IsBlockedAdUrl(const std::string& uriLower) {
     size_t colon = host.find(':');
     if (colon != std::string::npos) host = host.substr(0, colon);
 
-    static const char* kSuffixes[] = {
-        "doubleclick.net", "googlesyndication.com", "googleadservices.com",
-        "googletagservices.com", "googletagmanager.com", "google-analytics.com",
-        "adservice.google.com", "pagead2.googlesyndication.com", "popads.net",
-        "popcash.net", "mgid.com", "taboola.com", "outbrain.com", "adsterra.com",
-        "adsterratools.com", "propellerads.com", "propellerclick.com", "exoclick.com",
-        "histats.com", "criteo.com", "criteo.net", "adnxs.com", "rubiconproject.com",
-        "pubmatic.com", "openx.net", "cnzz.com", "pos.baidu.com", "cpro.baidu.com",
-        "hm.baidu.com", "mc.yandex.ru", "scorecardresearch.com", "quantserve.com",
-        "juicyads.com", "trafficjunky.net", "onclickalgo.com", "acscdn.com",
-        "bidswitch.net", "casalemedia.com", "adroll.com", "adsafeprotected.com", "moatads.com"
-    };
-    for (const char* suf : kSuffixes) {
-        size_t slen = std::strlen(suf);
+    for (const std::string& suf : g_adBlockHosts) {
+        size_t slen = suf.size();
         if (host == suf || (host.size() > slen && host[host.size() - slen - 1] == '.' &&
                             host.compare(host.size() - slen, slen, suf) == 0)) {
             return true;
@@ -1270,6 +1260,13 @@ void HandleCommand(const std::string& line) {
                                         nullptr, OnOwnerMoved, g_ownerPid, 0, WINEVENT_OUTOFCONTEXT);
         }
         if (auto* ex = j.get("extensions")) g_pendingExts = ParseExtSpecs(ex);
+        if (auto* ab = j.get("adBlockHosts"); ab && ab->type == JsonVal::Arr) {
+            g_adBlockHosts.clear();
+            for (const auto& item : ab->arr) {
+                std::string h = ToLowerAscii(item.asStr());
+                if (!h.empty()) g_adBlockHosts.push_back(std::move(h));
+            }
+        }
         std::wstring udd = L".\\wv2-profile";
         if (auto* v = j.get("userDataDir"); v && !v->asStr().empty()) udd = Utf8ToWide(v->asStr());
         InitWebView(udd);

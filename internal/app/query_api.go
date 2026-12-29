@@ -36,7 +36,7 @@ var invalidFileNameChars = strings.NewReplacer(
 // QueryAPI exposes SQL/PLSQL execution, lazy cursor pagination, inline ROWID edits,
 // and fast in-app export helpers to the Wails frontend.
 type QueryAPI struct {
-	ctx     context.Context
+	baseAPI
 	query   *services.QueryService
 	repo    *storage.ConnectionRepo
 	dataDir string
@@ -44,10 +44,6 @@ type QueryAPI struct {
 
 func NewQueryAPI(query *services.QueryService, repo *storage.ConnectionRepo, dataDir string) *QueryAPI {
 	return &QueryAPI{query: query, repo: repo, dataDir: dataDir}
-}
-
-func (a *QueryAPI) SetContext(ctx context.Context) {
-	a.ctx = ctx
 }
 
 func (a *QueryAPI) ExecuteSQL(req services.ExecuteRequest) (services.ExecuteBatchResponse, error) {

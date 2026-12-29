@@ -22,15 +22,15 @@ type dataBlob struct {
 	pbData *byte
 }
 
-// DPAPIProtector protects credentials using Windows CryptProtectData bound to the current user.
-type DPAPIProtector struct{}
+// Protector protects credentials using Windows CryptProtectData bound to the current user.
+type Protector struct{}
 
 // NewProtector creates the Windows DPAPI protector. The keyDir parameter is unused on Windows.
-func NewProtector(_ string) (Protector, error) {
-	return &DPAPIProtector{}, nil
+func NewProtector(_ string) (*Protector, error) {
+	return &Protector{}, nil
 }
 
-func (p *DPAPIProtector) Encrypt(plain []byte) ([]byte, error) {
+func (p *Protector) Encrypt(plain []byte) ([]byte, error) {
 	if len(plain) == 0 {
 		return nil, nil
 	}
@@ -60,7 +60,7 @@ func (p *DPAPIProtector) Encrypt(plain []byte) ([]byte, error) {
 	return res, nil
 }
 
-func (p *DPAPIProtector) Decrypt(cipher []byte) ([]byte, error) {
+func (p *Protector) Decrypt(cipher []byte) ([]byte, error) {
 	if len(cipher) == 0 {
 		return nil, nil
 	}

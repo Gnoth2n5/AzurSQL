@@ -32,7 +32,7 @@ type ExportToLocalDBRequest struct {
 
 // PluginAPI exposes external folder plugins and extension installation to Wails.
 type PluginAPI struct {
-	ctx     context.Context
+	baseAPI
 	manager *pluginhost.Manager
 	query   *services.QueryService
 }
@@ -104,10 +104,6 @@ func (a *PluginAPI) ExportQueryToLocalDB(req ExportToLocalDBRequest) (pluginhost
 			return emit(vals)
 		})
 	})
-}
-
-func (a *PluginAPI) SetContext(ctx context.Context) {
-	a.ctx = ctx
 }
 
 func (a *PluginAPI) ListPlugins() ([]pluginhost.PluginManifest, error) {

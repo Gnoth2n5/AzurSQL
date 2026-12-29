@@ -220,11 +220,12 @@ func (b *nativeWebBridge) ensureStarted() error {
 	// Send init payload immediately
 	profileDir := filepath.Join(b.manager.dataDir, "plugins", b.pluginID, "wv2-profile")
 	initCmd := map[string]any{
-		"cmd":         "init",
-		"ownerHwnd":   ownerHwnd,
-		"ownerPid":    os.Getpid(),
-		"userDataDir": profileDir,
-		"extensions":  b.buildExtPayload(),
+		"cmd":          "init",
+		"ownerHwnd":    ownerHwnd,
+		"ownerPid":     os.Getpid(),
+		"userDataDir":  profileDir,
+		"extensions":   b.buildExtPayload(),
+		"adBlockHosts": blockedAdSuffixes,
 	}
 	return b.sendCommand(initCmd)
 }

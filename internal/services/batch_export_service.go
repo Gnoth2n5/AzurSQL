@@ -12,6 +12,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"azursql/internal/config"
 	"azursql/internal/oracle"
 	"azursql/internal/sqlparse"
 
@@ -135,13 +136,13 @@ func uniqueExcelSheetName(raw string, used map[string]int) string {
 }
 
 func sanitizeFileStem(raw string) string {
-	s := invalidSheetChars.Replace(strings.TrimSpace(raw))
+	s := strings.Trim(strings.TrimSpace(raw), `'"`)
+	s = strings.ReplaceAll(config.SanitizeFilename(s, "QUERY", 64), " ", "_")
 	s = strings.Trim(s, "'\" .")
-	s = strings.ReplaceAll(s, " ", "_")
 	if s == "" {
 		return "QUERY"
 	}
-	return truncateRunes(s, 64)
+	return s
 }
 
 func stripExportExt(p string) string {

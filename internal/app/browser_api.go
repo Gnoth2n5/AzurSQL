@@ -1,8 +1,6 @@
 package app
 
 import (
-	"context"
-
 	"azursql/internal/applog"
 	"azursql/internal/services"
 	"azursql/internal/storage"
@@ -10,24 +8,13 @@ import (
 
 // BrowserAPI exposes Object Browser metadata, DDL, Recompile/Drop, and Favorites/Filters to Wails.
 type BrowserAPI struct {
-	ctx     context.Context
+	baseAPI
 	browser *services.BrowserService
 	repo    *storage.BrowserRepo
 }
 
 func NewBrowserAPI(browser *services.BrowserService, repo *storage.BrowserRepo) *BrowserAPI {
 	return &BrowserAPI{browser: browser, repo: repo}
-}
-
-func (a *BrowserAPI) SetContext(ctx context.Context) {
-	a.ctx = ctx
-}
-
-func (a *BrowserAPI) bgCtx() context.Context {
-	if a.ctx != nil {
-		return a.ctx
-	}
-	return context.Background()
 }
 
 func (a *BrowserAPI) ListOwners(tabID string) ([]string, error) {

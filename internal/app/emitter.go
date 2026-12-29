@@ -32,3 +32,18 @@ func (e *WailsEmitter) Emit(eventName string, data ...any) {
 	}
 	runtime.EventsEmit(ctx, eventName, data...)
 }
+
+type baseAPI struct {
+	ctx context.Context
+}
+
+func (a *baseAPI) SetContext(ctx context.Context) {
+	a.ctx = ctx
+}
+
+func (a *baseAPI) bgCtx() context.Context {
+	if a.ctx != nil {
+		return a.ctx
+	}
+	return context.Background()
+}
