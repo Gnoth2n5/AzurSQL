@@ -224,6 +224,22 @@ const exportModal = reactive<{ open: boolean; format: 'xlsx' | 'csv' | 'sql' }>(
   format: 'xlsx'
 })
 const hasLocalDBPlugin = computed(() => connStore.plugins.some((p) => p.id === 'local-db'))
+const exportFilenameContext = computed(() => {
+  const tab = connStore.tabs.find((t) => t.tabId === props.tabId)
+  const sess = tab?.session
+  const table = (props.result.editable?.tableName || props.result.sourceTable || 'query_result').toLowerCase()
+  const schema = props.result.editable?.owner || props.result.sourceOwner || sess?.actualUser || sess?.username || ''
+  const tabTitle = (tab?.title || '').replace(/\.(sql|pck|prc|fnc|trg|tst)$/i, '')
+  return {
+    table,
+    conn: sess?.profileName || '',
+    env: sess?.envTag || '',
+    schema,
+    user: sess?.actualUser || sess?.username || '',
+    db: sess?.actualDb || sess?.database || '',
+    tab: tabTitle
+  }
+})
 const localDbExportOpen = ref(false)
 const localDbSaving = ref(false)
 
@@ -3423,6 +3439,7 @@ function onGridKeyDown(e: KeyboardEvent) {
       :open="exportModal.open"
       :initial-format="exportModal.format"
       :default-base-name="(result.editable?.tableName || result.sourceTable || 'query_result').toLowerCase()"
+      :filename-context="exportFilenameContext"
       :loaded-row-count="result.rows.length"
       :has-more="result.hasMore"
       :exporting="exporting"

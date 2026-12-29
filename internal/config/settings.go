@@ -52,9 +52,10 @@ type AppSettings struct {
 	CodeAssistAliasAware bool   `json:"codeAssistAliasAware"`
 
 	// Files, History & Auto-Recovery
-	DefaultSqlDir       string   `json:"defaultSqlDir"`
-	DefaultExportDir    string   `json:"defaultExportDir"`
-	StoreQueryHistory   bool     `json:"storeQueryHistory"`
+	DefaultSqlDir         string   `json:"defaultSqlDir"`
+	DefaultExportDir      string   `json:"defaultExportDir"`
+	ExportFilenamePattern string   `json:"exportFilenamePattern"`
+	StoreQueryHistory     bool     `json:"storeQueryHistory"`
 	HistoryMaxEntries   int      `json:"historyMaxEntries"`
 	HistoryStoreErrors  bool     `json:"historyStoreErrors"`
 	AutoRecoverySeconds int      `json:"autoRecoverySeconds"`
@@ -149,6 +150,7 @@ func DefaultSettings() AppSettings {
 		CodeAssistAliasAware:      true,
 		DefaultSqlDir:             "",
 		DefaultExportDir:          "",
+		ExportFilenamePattern:     "{{table}}_{{timestamp}}",
 		StoreQueryHistory:         true,
 		HistoryMaxEntries:         2000,
 		HistoryStoreErrors:        true,

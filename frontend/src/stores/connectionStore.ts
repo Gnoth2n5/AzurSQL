@@ -108,6 +108,7 @@ export function createDefaultSettings(): AppSettings {
     codeAssistAliasAware: true,
     defaultSqlDir: '',
     defaultExportDir: '',
+    exportFilenamePattern: '{{table}}_{{timestamp}}',
     storeQueryHistory: true,
     historyMaxEntries: 2000,
     historyStoreErrors: true,

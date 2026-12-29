@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import {
   DEFAULT_AUTO_REPLACE_RULES,
   createDefaultSettings,
@@ -22,6 +22,11 @@ import {
   resolveTheme,
   serializeThemeToJson
 } from '../../styles/themes'
+import {
+  DEFAULT_EXPORT_FILENAME_PATTERN,
+  EXPORT_FILENAME_TOKENS,
+  renderExportFilename
+} from '../../utils/exportFilename'
 import { useToastStore } from '../../stores/toastStore'
 
 const toast = useToastStore()
@@ -156,6 +161,32 @@ async function browseDirectory(field: 'defaultSqlDir' | 'defaultExportDir', titl
     form.value[field] = chosen
   }
 }
+
+function appendExportToken(token: string) {
+  const cur = (form.value.exportFilenamePattern || '').trim()
+  if (!cur) {
+    form.value.exportFilenamePattern = token
+    return
+  }
+  const needsSep = !/[_\-/\\\s]$/.test(cur)
+  form.value.exportFilenamePattern = needsSep ? `${cur}_${token}` : `${cur}${token}`
+}
+
+const exportFilenamePreview = computed(() =>
+  renderExportFilename(
+    form.value.exportFilenamePattern || DEFAULT_EXPORT_FILENAME_PATTERN,
+    {
+      table: 'orders',
+      conn: 'F7V1_PRD',
+      env: 'PRD',
+      schema: 'TIBCOEAI',
+      user: 'TIBCOEAI',
+      db: 'ORCL',
+      tab: 'check_dn'
+    },
+    'xlsx'
+  )
+)
 
 async function handleCheckUpdateNow() {
   if (!isWailsRuntime()) return
@@ -634,6 +665,34 @@ function envColorReset() {
               </div>
             </div>
 
+            <div class="fld fld-top">
+              <label>Export File Pattern:</label>
+              <div class="exp-pat-wrap">
+                <div class="tns-pick">
+                  <input
+                    v-model="form.exportFilenamePattern"
+                    type="text"
+                    class="mono exp-pat-in"
+                    :placeholder="DEFAULT_EXPORT_FILENAME_PATTERN"
+                  />
+                  <button type="button" @click="form.exportFilenamePattern = DEFAULT_EXPORT_FILENAME_PATTERN">Reset</button>
+                </div>
+                <div class="exp-tok-row">
+                  <button
+                    v-for="t in EXPORT_FILENAME_TOKENS"
+                    :key="t.token"
+                    type="button"
+                    class="exp-tok-chip mono"
+                    :title="t.desc"
+                    @click="appendExportToken(t.token)"
+                  >
+                    +{{ t.label }}
+                  </button>
+                </div>
+                <div class="exp-pat-preview mono">Preview: {{ exportFilenamePreview }}</div>
+              </div>
+            </div>
+
             <hr class="sep" />
             <div class="sec-title">Query History (FTS5) & Crash Auto-Recovery</div>
 
@@ -1056,5 +1115,43 @@ function envColorReset() {
   height: 22px;
   padding: 1px;
   cursor: pointer;
+}
+.fld-top {
+  align-items: flex-start;
+}
+.exp-pat-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  flex: 1;
+  min-width: 0;
+}
+.exp-pat-in {
+  flex: 1;
+  min-width: 0;
+}
+.exp-tok-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.exp-tok-chip {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10px;
+  border-radius: 3px;
+  background: var(--bg-chrome);
+  color: var(--text-primary);
+}
+.exp-tok-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.exp-pat-preview {
+  font-size: 10.5px;
+  color: var(--text-muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 </style>

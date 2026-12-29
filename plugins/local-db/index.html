@@ -48,6 +48,10 @@
           <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M8 3v10M3 8h10"/></svg>
           <span>Add Row</span>
         </button>
+        <button id="btn-edit-row" class="ldb-btn" disabled title="Edit selected row (Row Detail)">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M11.5 2.5l2 2L6 12H4v-2l7.5-7.5z"/></svg>
+          <span>Edit Row</span>
+        </button>
         <button id="btn-del-rows" class="ldb-btn danger" disabled title="Delete selected rows">
           <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M3 4.5h10M6 4.5V3h4v1.5M5 4.5l.5 8.5h5L11 4.5"/></svg>
           <span id="del-rows-label">Delete</span>
@@ -101,7 +105,7 @@
           </div>
         </div>
 
-        <div id="grid-wrap" class="ldb-grid-wrap hidden">
+        <div id="grid-wrap" class="ldb-grid-wrap hidden" tabindex="-1">
           <table id="data-grid" class="ldb-grid">
             <thead id="grid-head"></thead>
             <tbody id="grid-body"></tbody>
@@ -117,6 +121,11 @@
             </button>
           </div>
           <div id="drawer-body" class="drawer-body"></div>
+          <div class="drawer-ftr">
+            <span id="drawer-status" class="drawer-status"></span>
+            <button id="btn-cancel-drawer" class="ldb-btn">Close</button>
+            <button id="btn-save-drawer" class="ldb-btn primary" title="Save changes (Ctrl+S)">Save</button>
+          </div>
         </aside>
       </div>
 

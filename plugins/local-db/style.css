@@ -566,6 +566,25 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
 
 .cell-text-preview { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cell-num { text-align: right; display: block; }
+.ldb-grid-wrap:focus { outline: none; }
+.ldb-grid tbody td.cell-editing-multi { overflow: visible; z-index: 20; }
+.cell-ml-wrap { display: flex; align-items: center; gap: 4px; min-width: 0; }
+.cell-ml-wrap .cell-text-preview { flex: 1; min-width: 0; }
+.cell-ml-badge {
+  flex-shrink: 0;
+  font-size: 9.5px;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: var(--bg-subtle);
+  border: 1px solid var(--border);
+  color: var(--muted);
+  line-height: 15px;
+}
+.img-drop-over {
+  outline: 2px dashed var(--accent) !important;
+  outline-offset: -2px;
+  background: var(--accent-soft) !important;
+}
 .cell-editor {
   position: absolute;
   inset: 0;
@@ -577,6 +596,26 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   padding: 0 5px;
   outline: none;
   z-index: 6;
+}
+.cell-editor-multi {
+  inset: auto;
+  top: -1px;
+  left: -1px;
+  min-width: max(100%, 260px);
+  width: max(100%, 260px);
+  height: 84px;
+  min-height: 64px;
+  max-height: 220px;
+  padding: 5px 6px;
+  line-height: 1.4;
+  resize: both;
+  white-space: pre-wrap;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
+  z-index: 25;
+}
+.cell-editor-multi.open-up {
+  top: auto;
+  bottom: -1px;
 }
 .tag-pill {
   display: inline-flex;
@@ -704,6 +743,20 @@ html[data-ide-theme="night"] .tag-pill {
   display: flex;
   flex-direction: column;
   gap: 10px;
+}
+.drawer-ftr {
+  padding: 8px 12px;
+  background: var(--bg-chrome);
+  border-top: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+}
+.drawer-status {
+  margin-right: auto;
+  font-size: 11px;
+  color: var(--muted);
 }
 .dr-field { display: flex; flex-direction: column; gap: 4px; }
 .dr-label { font-size: 11px; font-weight: 600; color: var(--muted); }

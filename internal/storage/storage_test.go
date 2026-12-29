@@ -98,15 +98,19 @@ func TestSettingsPersistence(t *testing.T) {
 	if def.SessionMode != "multi" || def.Theme != "classic" || def.KeepAliveSeconds != 60 || def.ForUpdateLockMode != "optimistic" || def.UnsafeDmlGuardMode != "all" {
 		t.Fatalf("unexpected default settings: %+v", def)
 	}
+	if def.ExportFilenamePattern != "{{table}}_{{timestamp}}" {
+		t.Fatalf("unexpected default ExportFilenamePattern: %q", def.ExportFilenamePattern)
+	}
 
 	_, err = repo.SaveSettings(config.AppSettings{
-		SessionMode:       "dual",
-		KeepAliveSeconds:  30,
-		ForUpdateLockMode: "eager",
-		ConfirmCommitMode: "qas_prd",
-		UnsafeDmlGuardMode: "qas_prd",
-		TNSAdminPath:      "/custom/tnsnames.ora",
-		Theme:             "night",
+		SessionMode:           "dual",
+		KeepAliveSeconds:      30,
+		ForUpdateLockMode:     "eager",
+		ConfirmCommitMode:     "qas_prd",
+		UnsafeDmlGuardMode:    "qas_prd",
+		TNSAdminPath:          "/custom/tnsnames.ora",
+		Theme:                 "night",
+		ExportFilenamePattern: "{{conn}}_{{table}}_{{timestamp}}",
 	})
 	if err != nil {
 		t.Fatalf("SaveSettings: %v", err)
@@ -117,19 +121,20 @@ func TestSettingsPersistence(t *testing.T) {
 	}
 	if loaded.SessionMode != "dual" || loaded.Theme != "night" || loaded.KeepAliveSeconds != 30 ||
 		loaded.ForUpdateLockMode != "eager" || loaded.ConfirmCommitMode != "qas_prd" ||
-		loaded.UnsafeDmlGuardMode != "qas_prd" {
+		loaded.UnsafeDmlGuardMode != "qas_prd" || loaded.ExportFilenamePattern != "{{conn}}_{{table}}_{{timestamp}}" {
 		t.Fatalf("settings mismatch: %+v", loaded)
 	}
 
 	// Invalid values must normalize safely back to defaults.
 	norm, err := repo.SaveSettings(config.AppSettings{
-		ForUpdateLockMode:    "invalid-mode",
-		ConfirmCommitMode:    "bad",
-		UnsafeDmlGuardMode:   "bad",
-		SqlFormatKeywordCase: "bad",
-		CodeAssistInsertCase: "bad",
-		EnvColorDEV:          "not-hex",
-		DefaultPageSize:      5,
+		ForUpdateLockMode:     "invalid-mode",
+		ConfirmCommitMode:     "bad",
+		UnsafeDmlGuardMode:    "bad",
+		SqlFormatKeywordCase:  "bad",
+		CodeAssistInsertCase:  "bad",
+		EnvColorDEV:           "not-hex",
+		DefaultPageSize:       5,
+		ExportFilenamePattern: "   ",
 	})
 	if err != nil {
 		t.Fatalf("SaveSettings invalid mode: %v", err)
@@ -137,7 +142,8 @@ func TestSettingsPersistence(t *testing.T) {
 	if norm.ForUpdateLockMode != "optimistic" || norm.ConfirmCommitMode != "prd" ||
 		norm.UnsafeDmlGuardMode != "all" ||
 		norm.SqlFormatKeywordCase != "upper" || norm.CodeAssistInsertCase != "preserve" ||
-		norm.EnvColorDEV != "#11769C" || norm.DefaultPageSize != 100 || norm.KeyBindings["execute"] != "F8" {
+		norm.EnvColorDEV != "#11769C" || norm.DefaultPageSize != 100 || norm.KeyBindings["execute"] != "F8" ||
+		norm.ExportFilenamePattern != "{{table}}_{{timestamp}}" {
 		t.Fatalf("unexpected normalized settings: %+v", norm)
 	}
 

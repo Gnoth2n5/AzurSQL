@@ -1149,7 +1149,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                   </div>
                 </div>
                 <label class="rd-field">
-                  <span>Output Name Template <span v-pre class="muted-txt">(base name without extension — supports {{date}}, {{time}}, {{datetime}}, {{PARAM}})</span></span>
+                  <span>Output Name Template <span v-pre class="muted-txt">(base name without extension — supports {{timestamp}}, {{date}}, {{time}}, {{conn}}, {{env}}, {{schema}}, {{PARAM}})</span></span>
                   <input v-model="activeConfigStep.exportTemplate" class="mono" placeholder="BATCH_{{PLANT}}_{{date}}_{{time}}" @input="store.markConfigDirty(tabId)" />
                 </label>
                 <label class="rd-check">
@@ -1200,7 +1200,7 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                   </div>
                 </div>
                 <label class="rd-field">
-                  <span>File Name Template <span v-pre class="muted-txt">(supports {{date}}, {{time}}, {{datetime}}, {{PARAM}})</span></span>
+                  <span>File Name Template <span v-pre class="muted-txt">(supports {{timestamp}}, {{date}}, {{time}}, {{conn}}, {{env}}, {{schema}}, {{PARAM}})</span></span>
                   <input v-model="activeConfigStep.exportTemplate" class="mono" @input="store.markConfigDirty(tabId)" />
                 </label>
               </template>

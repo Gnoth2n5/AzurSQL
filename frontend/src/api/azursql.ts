@@ -63,6 +63,7 @@ export interface AppSettings {
   // Files, History & Auto-Recovery
   defaultSqlDir: string
   defaultExportDir: string
+  exportFilenamePattern: string
   storeQueryHistory: boolean
   historyMaxEntries: number
   historyStoreErrors: boolean

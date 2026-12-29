@@ -10,7 +10,7 @@ import (
 
 var (
 	reNumberLiteral = regexp.MustCompile(`^-?\d+(\.\d+)?$`)
-	reExportToken   = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_]+)\s*\}\}`)
+	reExportToken   = regexp.MustCompile(`\{\{\s*([A-Za-z0-9_]+)\s*\}\}|\$\{\s*([A-Za-z0-9_]+)\s*\}`)
 	reBadPathChars  = regexp.MustCompile(`[<>:"/\\|?*\x00-\x1f]+`)
 	reWinDriveAbs   = regexp.MustCompile(`^[A-Za-z]:[\\/]`)
 	reDisallowedRO  = regexp.MustCompile(`\b(INSERT|UPDATE|DELETE|MERGE|DROP|ALTER|TRUNCATE|CREATE|COMMIT|ROLLBACK|GRANT|REVOKE|BEGIN|DECLARE|CALL)\b`)
@@ -184,7 +184,7 @@ func sanitizeFilenameToken(val string) string {
 	return cleaned
 }
 
-// RenderExportPath substitutes {{KEY}}, {{date}}, {{time}}, and {{datetime}} tokens,
+// RenderExportPath substitutes {{KEY}} / ${KEY}, {{timestamp}}, {{date}}, {{time}}, and {{datetime}} tokens,
 // sanitizes forbidden Windows filename chars in substituted values, and resolves relative
 // paths against defaultDir.
 func RenderExportPath(tpl, defaultDir string, values map[string]string, now time.Time) (string, error) {
@@ -200,16 +200,20 @@ func RenderExportPath(tpl, defaultDir string, values map[string]string, now time
 
 	resolved := reExportToken.ReplaceAllStringFunc(trimmed, func(match string) string {
 		sub := reExportToken.FindStringSubmatch(match)
-		if len(sub) < 2 {
+		if len(sub) < 3 {
 			return match
 		}
-		key := strings.ToUpper(sub[1])
+		rawKey := sub[1]
+		if rawKey == "" {
+			rawKey = sub[2]
+		}
+		key := strings.ToUpper(rawKey)
 		switch key {
 		case "DATE":
 			return now.Format("20060102")
 		case "TIME":
 			return now.Format("150405")
-		case "DATETIME":
+		case "DATETIME", "TIMESTAMP":
 			return now.Format("20060102_150405")
 		default:
 			if v, ok := valByUpper[key]; ok {

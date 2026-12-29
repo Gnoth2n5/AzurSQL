@@ -496,6 +496,12 @@ func normalizeAppSettings(s config.AppSettings) config.AppSettings {
 	} else if s.AutoRecoverySeconds > 600 {
 		s.AutoRecoverySeconds = 600
 	}
+	s.ExportFilenamePattern = strings.TrimSpace(s.ExportFilenamePattern)
+	if s.ExportFilenamePattern == "" {
+		s.ExportFilenamePattern = def.ExportFilenamePattern
+	} else if len(s.ExportFilenamePattern) > 200 {
+		s.ExportFilenamePattern = s.ExportFilenamePattern[:200]
+	}
 	if s.RecentFiles == nil {
 		s.RecentFiles = []string{}
 	} else if len(s.RecentFiles) > 15 {

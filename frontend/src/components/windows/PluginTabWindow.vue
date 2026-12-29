@@ -27,6 +27,20 @@ function syncThemeToFrame() {
   }
 }
 
+function syncSettingsToFrame() {
+  try {
+    frameRef.value?.contentWindow?.postMessage(
+      {
+        type: 'azur:settings',
+        exportFilenamePattern: connStore.settings.exportFilenamePattern || '{{table}}_{{timestamp}}'
+      },
+      '*'
+    )
+  } catch {
+    // ignore cross-origin before load
+  }
+}
+
 function flushPendingAction() {
   const act = connStore.pendingPluginAction
   const pid = tabObj.value?.pluginId || ''
@@ -41,6 +55,7 @@ function flushPendingAction() {
 
 function onFrameLoad() {
   syncThemeToFrame()
+  syncSettingsToFrame()
   flushPendingAction()
 }
 
@@ -104,6 +119,56 @@ async function onMessage(ev: MessageEvent) {
         '*'
       )
     }
+  } else if (d.type === 'azur:read-clipboard-image') {
+    try {
+      if (!navigator.clipboard || typeof navigator.clipboard.read !== 'function') {
+        throw new Error('Clipboard image read API unavailable')
+      }
+      const items = await navigator.clipboard.read()
+      let foundMime = ''
+      let foundBuf: ArrayBuffer | null = null
+      for (const item of items) {
+        const imgType = item.types.find((t) => t.startsWith('image/'))
+        if (imgType) {
+          const blob = await item.getType(imgType)
+          foundBuf = await blob.arrayBuffer()
+          foundMime = imgType
+          break
+        }
+      }
+      if (foundBuf) {
+        frameRef.value?.contentWindow?.postMessage(
+          { type: 'azur:read-clipboard-image-result', reqId: d.reqId, ok: true, mime: foundMime, buffer: foundBuf },
+          '*',
+          [foundBuf]
+        )
+      } else {
+        frameRef.value?.contentWindow?.postMessage(
+          { type: 'azur:read-clipboard-image-result', reqId: d.reqId, ok: false, empty: true, error: 'No image found in clipboard' },
+          '*'
+        )
+      }
+    } catch (e) {
+      frameRef.value?.contentWindow?.postMessage(
+        { type: 'azur:read-clipboard-image-result', reqId: d.reqId, ok: false, error: e instanceof Error ? e.message : String(e) },
+        '*'
+      )
+    }
+  } else if (d.type === 'azur:write-clipboard-image' && d.buffer instanceof ArrayBuffer) {
+    try {
+      const mime = String(d.mime || 'image/png')
+      const blob = new Blob([d.buffer], { type: mime })
+      await navigator.clipboard.write([new ClipboardItem({ [mime]: blob })])
+      frameRef.value?.contentWindow?.postMessage(
+        { type: 'azur:write-clipboard-image-result', reqId: d.reqId, ok: true },
+        '*'
+      )
+    } catch (e) {
+      frameRef.value?.contentWindow?.postMessage(
+        { type: 'azur:write-clipboard-image-result', reqId: d.reqId, ok: false, error: e instanceof Error ? e.message : String(e) },
+        '*'
+      )
+    }
   }
 }
 
@@ -120,6 +185,13 @@ watch(
   () => connStore.activeTheme,
   () => {
     syncThemeToFrame()
+  }
+)
+
+watch(
+  () => connStore.settings.exportFilenamePattern,
+  () => {
+    syncSettingsToFrame()
   }
 )
 

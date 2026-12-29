@@ -468,6 +468,38 @@ export const usePipelineStore = defineStore('pipeline', () => {
     st.renderedPreviews = next
   }
 
+  function buildExportTokenValues(
+    tabId: string,
+    paramValues: Record<string, string>,
+    tableName?: string
+  ): Record<string, string> {
+    const out: Record<string, string> = {}
+    const sess = connStore.tabs.find((t) => t.tabId === tabId)?.session
+    if (sess?.profileName) {
+      out.CONN = sess.profileName
+      out.CONNECTION = sess.profileName
+    }
+    if (sess?.envTag) out.ENV = sess.envTag
+    const schema = sess?.actualUser || sess?.username || ''
+    if (schema) {
+      out.SCHEMA = schema
+      out.OWNER = schema
+      out.USER = schema
+    }
+    const dbName = sess?.actualDb || sess?.database || ''
+    if (dbName) {
+      out.DB = dbName
+      out.DATABASE = dbName
+    }
+    if (tableName && tableName.trim()) {
+      out.TABLE = tableName.trim()
+    }
+    for (const [k, v] of Object.entries(paramValues || {})) {
+      out[k] = v
+    }
+    return out
+  }
+
   async function runPipeline(tabId: string, dryRun: boolean) {
     const st = ensureTabState(tabId)
     if (st.running || !st.hasActivePipeline) return
@@ -712,7 +744,7 @@ export const usePipelineStore = defineStore('pipeline', () => {
           const outPath = await azurApi.prepareExportPath(
             step.exportTemplate || 'EXPORT_{{date}}.xlsx',
             step.exportDir || '',
-            st.paramValues
+            buildExportTokenValues(tabId, st.paramValues, srcStep.name)
           )
           rt.exportPath = outPath
           if (dryRun) {
@@ -748,7 +780,7 @@ export const usePipelineStore = defineStore('pipeline', () => {
           const basePath = await azurApi.prepareExportPath(
             step.exportTemplate || 'BATCH_{{date}}_{{time}}',
             step.exportDir || '',
-            st.paramValues
+            buildExportTokenValues(tabId, st.paramValues)
           )
           rt.exportPath = basePath
           if (dryRun) {

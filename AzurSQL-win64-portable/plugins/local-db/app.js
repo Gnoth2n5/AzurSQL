@@ -48,13 +48,22 @@
     })(),
     pendingUpload: null, // { rowId, colName }
     lightbox: { open: false, ids: [], index: 0, zoomed: false, rowId: null, colName: '' },
-    lastExportDir: localStorage.getItem('localdb:lastExportDir') || ''
+    lastExportDir: localStorage.getItem('localdb:lastExportDir') || '',
+    exportFilenamePattern: '{{table}}_{{timestamp}}'
   };
 
   var browseResolvers = {};
   var browseSeq = 1;
   var copyResolvers = {};
   var copySeq = 1;
+  var readImgResolvers = {};
+  var readImgSeq = 1;
+  var writeImgResolvers = {};
+  var writeImgSeq = 1;
+  var drawerReaders = {};
+  var drawerSaving = false;
+  var drawerDirty = false;
+  var lastPasteHandledAt = 0;
   var searchTimer = null;
 
   var $ = function (id) { return document.getElementById(id); };
@@ -126,6 +135,8 @@
           }
         });
       }
+    } else if (d.type === 'azur:settings' && typeof d.exportFilenamePattern === 'string') {
+      state.exportFilenamePattern = d.exportFilenamePattern.trim() || '{{table}}_{{timestamp}}';
     } else if (d.type === 'azur:localdb-open' && d.db) {
       if (state.sqlMode === 'docked') setSqlMode('closed');
       void loadDBs(String(d.db)).then(function () {
@@ -139,8 +150,196 @@
       var cres = copyResolvers[d.reqId];
       delete copyResolvers[d.reqId];
       cres(d);
+    } else if (d.type === 'azur:read-clipboard-image-result' && d.reqId && readImgResolvers[d.reqId]) {
+      var rres = readImgResolvers[d.reqId];
+      delete readImgResolvers[d.reqId];
+      rres(d);
+    } else if (d.type === 'azur:write-clipboard-image-result' && d.reqId && writeImgResolvers[d.reqId]) {
+      var wres = writeImgResolvers[d.reqId];
+      delete writeImgResolvers[d.reqId];
+      wres(d);
     }
   });
+
+  function isImageFileLike(file) {
+    if (!file) return false;
+    if (file.type && file.type.indexOf('image/') === 0) return true;
+    return /\.(png|jpe?g|gif|webp|bmp)$/i.test(file.name || '');
+  }
+
+  function dataUrlToFile(dataUrl) {
+    var m = /^data:(image\/[a-zA-Z0-9.+-]+);base64,(.+)$/.exec(dataUrl || '');
+    if (!m) return null;
+    try {
+      var mime = m[1];
+      var bin = atob(m[2]);
+      var bytes = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      var ext = mime.split('/')[1] || 'png';
+      if (ext === 'jpeg') ext = 'jpg';
+      return new File([bytes], 'pasted_' + Date.now() + '.' + ext, { type: mime });
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function extractClipboardImages(cd) {
+    var files = [];
+    if (!cd) return files;
+    var items = Array.from(cd.items || []);
+    for (var i = 0; i < items.length; i++) {
+      var it = items[i];
+      if (it.kind === 'file') {
+        var f = it.getAsFile && it.getAsFile();
+        if (f && (isImageFileLike(f) || (it.type && it.type.indexOf('image/') === 0))) {
+          files.push(f);
+        }
+      }
+    }
+    if (files.length === 0 && cd.files && cd.files.length > 0) {
+      var rawFiles = Array.from(cd.files);
+      for (var j = 0; j < rawFiles.length; j++) {
+        if (isImageFileLike(rawFiles[j])) files.push(rawFiles[j]);
+      }
+    }
+    if (files.length === 0 && typeof cd.getData === 'function') {
+      var html = cd.getData('text/html') || '';
+      var hm = /<img[^>]+src=["'](data:image\/[^"']+)["']/i.exec(html);
+      if (hm) {
+        var df = dataUrlToFile(hm[1]);
+        if (df) files.push(df);
+      }
+    }
+    return files;
+  }
+
+  async function readClipboardImageSafe() {
+    if (navigator.clipboard && typeof navigator.clipboard.read === 'function') {
+      try {
+        var items = await navigator.clipboard.read();
+        for (var i = 0; i < items.length; i++) {
+          var imgType = (items[i].types || []).find(function (t) { return t.indexOf('image/') === 0; });
+          if (imgType) {
+            var blob = await items[i].getType(imgType);
+            var ext = imgType.split('/')[1] || 'png';
+            if (ext === 'jpeg') ext = 'jpg';
+            return new File([blob], 'pasted_' + Date.now() + '.' + ext, { type: imgType });
+          }
+        }
+        return null;
+      } catch (e) {
+        // Fall through to parent bridge when iframe permissions policy blocks Clipboard API
+      }
+    }
+    if (window.parent && window.parent !== window) {
+      var bridged = await new Promise(function (resolve) {
+        var reqId = 'rci_' + (readImgSeq++);
+        readImgResolvers[reqId] = resolve;
+        window.parent.postMessage({ type: 'azur:read-clipboard-image', reqId: reqId }, '*');
+        setTimeout(function () {
+          if (readImgResolvers[reqId]) {
+            delete readImgResolvers[reqId];
+            resolve({ ok: false, error: 'Parent clipboard read timed out' });
+          }
+        }, 4000);
+      });
+      if (bridged && bridged.ok && bridged.buffer) {
+        var mime = bridged.mime || 'image/png';
+        var bext = mime.split('/')[1] || 'png';
+        if (bext === 'jpeg') bext = 'jpg';
+        return new File([bridged.buffer], 'pasted_' + Date.now() + '.' + bext, { type: mime });
+      }
+      if (bridged && bridged.empty) return null;
+      throw new Error((bridged && bridged.error) || 'Clipboard image read failed');
+    }
+    return null;
+  }
+
+  async function writeClipboardImageSafe(pngBlob) {
+    if (navigator.clipboard && typeof navigator.clipboard.write === 'function' && typeof ClipboardItem === 'function') {
+      try {
+        await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+        return;
+      } catch (e) {
+        // Fall through to parent bridge
+      }
+    }
+    if (window.parent && window.parent !== window) {
+      var buf = await pngBlob.arrayBuffer();
+      var bridged = await new Promise(function (resolve) {
+        var reqId = 'wci_' + (writeImgSeq++);
+        writeImgResolvers[reqId] = resolve;
+        window.parent.postMessage({ type: 'azur:write-clipboard-image', reqId: reqId, mime: 'image/png', buffer: buf }, '*', [buf]);
+        setTimeout(function () {
+          if (writeImgResolvers[reqId]) {
+            delete writeImgResolvers[reqId];
+            resolve({ ok: false, error: 'Parent clipboard write timed out' });
+          }
+        }, 4000);
+      });
+      if (bridged && bridged.ok) return;
+      throw new Error((bridged && bridged.error) || 'Copy image failed');
+    }
+    throw new Error('Clipboard image write API unavailable');
+  }
+
+  async function pasteImageFromClipboard(rowId, colName) {
+    try {
+      var file = await readClipboardImageSafe();
+      if (!file) {
+        toast('No image in clipboard (copy a screenshot/image or use + / Drag & Drop)', 'error', 3000);
+        return;
+      }
+      await uploadImageToCell(rowId, colName, file);
+    } catch (e) {
+      toast('Paste image failed: ' + e.message, 'error', 3500);
+    }
+  }
+
+  function resolveImagePasteTarget() {
+    if (state.drawerRowId && state.drawerFocusCol) {
+      var dfCol = state.columns.find(function (c) { return c.name === state.drawerFocusCol && c.type === 'image'; });
+      if (dfCol) return { rowId: state.drawerRowId, colName: dfCol.name };
+    }
+    if (state.activeCell) {
+      var acCol = state.columns.find(function (c) { return c.name === state.activeCell.colName; });
+      if (acCol && acCol.type === 'image') {
+        return { rowId: state.activeCell.rowId, colName: acCol.name };
+      }
+      var firstImgCol = state.columns.find(function (c) { return c.type === 'image'; });
+      if (firstImgCol) return { rowId: state.activeCell.rowId, colName: firstImgCol.name };
+    }
+    if (state.drawerRowId) {
+      var dImgCol = state.columns.find(function (c) { return c.type === 'image'; });
+      if (dImgCol) return { rowId: state.drawerRowId, colName: dImgCol.name };
+    }
+    return null;
+  }
+
+  function wireImageDropZone(el, rowId, colName) {
+    el.addEventListener('dragover', function (ev) {
+      if (ev.dataTransfer && ev.dataTransfer.types && Array.from(ev.dataTransfer.types).indexOf('Files') >= 0) {
+        ev.preventDefault();
+        el.classList.add('img-drop-over');
+      }
+    });
+    el.addEventListener('dragleave', function () {
+      el.classList.remove('img-drop-over');
+    });
+    el.addEventListener('drop', async function (ev) {
+      el.classList.remove('img-drop-over');
+      if (!ev.dataTransfer || !ev.dataTransfer.files || ev.dataTransfer.files.length === 0) return;
+      ev.preventDefault();
+      var imgFiles = Array.from(ev.dataTransfer.files).filter(isImageFileLike);
+      if (imgFiles.length === 0) {
+        toast('Dropped file is not a supported image', 'error', 2600);
+        return;
+      }
+      for (var i = 0; i < imgFiles.length; i++) {
+        await uploadImageToCell(rowId, colName, imgFiles[i]);
+      }
+    });
+  }
 
   async function copyTextSafe(text) {
     var str = text == null ? '' : String(text);
@@ -637,6 +836,7 @@
     $('btn-delete-db').disabled = !hasDb;
     $('btn-new-table').disabled = !hasDb;
     $('btn-add-row').disabled = !hasTbl;
+    $('btn-edit-row').disabled = !hasTbl || (state.activeCell == null && state.selectedRowIds.size === 0 && state.drawerRowId == null);
     $('btn-columns').disabled = !hasTbl;
     $('btn-import').disabled = !hasDb;
     $('btn-export').disabled = !hasTbl;
@@ -1088,21 +1288,30 @@
 
         td.addEventListener('mousedown', function () {
           state.activeCell = { rowId: row._id, colName: col.name };
+          state.drawerFocusCol = '';
           var prev = tbody.querySelector('.cell-active');
           if (prev && prev !== td) prev.classList.remove('cell-active');
           td.classList.add('cell-active');
+          if (!td.querySelector('.cell-editor')) {
+            var gw = $('grid-wrap');
+            if (gw && typeof gw.focus === 'function') gw.focus({ preventScroll: true });
+          }
+          updateToolbarButtons();
         });
         td.addEventListener('contextmenu', function (ev) {
           ev.preventDefault();
           state.activeCell = { rowId: row._id, colName: col.name };
+          state.drawerFocusCol = '';
           var prev = tbody.querySelector('.cell-active');
           if (prev && prev !== td) prev.classList.remove('cell-active');
           td.classList.add('cell-active');
+          updateToolbarButtons();
           openRowContextMenu(ev.clientX, ev.clientY, row, col);
         });
 
         if (col.type === 'image') {
           td.classList.add('img-td');
+          wireImageDropZone(td, row._id, col.name);
           var ids = parseIDs(val);
           var wrap = document.createElement('div');
           wrap.className = 'img-cell';
@@ -1169,11 +1378,29 @@
           td.appendChild(spanN);
           td.addEventListener('dblclick', function () { startCellEdit(td, row, col); });
         } else {
-          var spanT = document.createElement('span');
-          spanT.className = 'cell-text-preview' + (col.type === 'date' ? ' mono' : '');
-          spanT.textContent = val == null ? '' : String(val);
-          spanT.title = spanT.textContent;
-          td.appendChild(spanT);
+          var rawText = val == null ? '' : String(val);
+          if (col.type !== 'date' && rawText.indexOf('\n') >= 0) {
+            var nlLines = rawText.replace(/\r/g, '').split('\n');
+            var firstLine = nlLines.find(function (l) { return l.trim().length > 0; }) || nlLines[0] || '';
+            var mlWrap = document.createElement('div');
+            mlWrap.className = 'cell-ml-wrap';
+            var mlText = document.createElement('span');
+            mlText.className = 'cell-text-preview';
+            mlText.textContent = firstLine;
+            var mlBadge = document.createElement('span');
+            mlBadge.className = 'cell-ml-badge mono';
+            mlBadge.textContent = '+' + (nlLines.length - 1);
+            mlWrap.appendChild(mlText);
+            mlWrap.appendChild(mlBadge);
+            td.title = rawText;
+            td.appendChild(mlWrap);
+          } else {
+            var spanT = document.createElement('span');
+            spanT.className = 'cell-text-preview' + (col.type === 'date' ? ' mono' : '');
+            spanT.textContent = rawText;
+            spanT.title = rawText;
+            td.appendChild(spanT);
+          }
           td.addEventListener('dblclick', function () { startCellEdit(td, row, col); });
         }
         tr.appendChild(td);
@@ -1202,6 +1429,7 @@
     if (col.type === 'image' || col.type === 'checkbox') return;
     if (td.querySelector('.cell-editor')) return;
     var oldVal = row[col.name] == null ? '' : String(row[col.name]);
+    var isMulti = col.type !== 'select' && col.type !== 'date' && col.type !== 'number';
     var editor;
     if (col.type === 'select') {
       editor = document.createElement('select');
@@ -1217,10 +1445,21 @@
         editor.appendChild(opt);
       });
       editor.value = oldVal;
+    } else if (isMulti) {
+      editor = document.createElement('textarea');
+      editor.className = 'cell-editor cell-editor-multi';
+      editor.title = 'Enter: Save • Shift+Enter / Alt+Enter: New line • Esc: Cancel';
+      editor.value = oldVal;
+      td.classList.add('cell-editing-multi');
+      var gwRect = $('grid-wrap').getBoundingClientRect();
+      var tdRect = td.getBoundingClientRect();
+      if (gwRect.bottom - tdRect.top < 110) {
+        editor.classList.add('open-up');
+      }
     } else {
       editor = document.createElement('input');
-      editor.className = 'cell-editor' + (col.type === 'number' || col.type === 'date' ? ' mono' : '');
-      editor.type = col.type === 'date' ? 'date' : (col.type === 'number' ? 'number' : 'text');
+      editor.className = 'cell-editor mono';
+      editor.type = col.type === 'date' ? 'date' : 'number';
       if (col.type === 'number') editor.step = 'any';
       editor.value = oldVal;
     }
@@ -1230,6 +1469,7 @@
       done = true;
       var nextVal = editor.value;
       editor.remove();
+      td.classList.remove('cell-editing-multi');
       if (save && nextVal !== oldVal) {
         await saveCell(row._id, col.name, col.type === 'number' && nextVal === '' ? null : nextVal);
       } else {
@@ -1238,12 +1478,35 @@
     };
     editor.addEventListener('blur', function () { void commit(true); });
     editor.addEventListener('keydown', function (ev) {
-      if (ev.key === 'Enter') { ev.preventDefault(); void commit(true); }
-      if (ev.key === 'Escape') { ev.preventDefault(); void commit(false); }
+      if (ev.key === 'Escape') { ev.preventDefault(); ev.stopPropagation(); void commit(false); return; }
+      if (isMulti) {
+        if (ev.key === 'Enter' && ev.altKey) {
+          ev.preventDefault();
+          var s = editor.selectionStart || 0;
+          var e = editor.selectionEnd || 0;
+          editor.value = editor.value.slice(0, s) + '\n' + editor.value.slice(e);
+          editor.setSelectionRange(s + 1, s + 1);
+          return;
+        }
+        if (ev.key === 'Enter' && ev.shiftKey) {
+          return; // allow native newline
+        }
+        if (ev.key === 'Enter') {
+          ev.preventDefault();
+          void commit(true);
+        }
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        void commit(true);
+      }
     });
     td.appendChild(editor);
     editor.focus();
-    if (editor.select && col.type !== 'date' && col.type !== 'select') editor.select();
+    if (isMulti) {
+      editor.setSelectionRange(editor.value.length, editor.value.length);
+    } else if (editor.select && col.type !== 'date' && col.type !== 'select') {
+      editor.select();
+    }
   }
 
   async function saveCell(rowId, colName, value) {
@@ -1402,10 +1665,15 @@
 
   function openRowContextMenu(x, y, row, col) {
     var items = [];
+    if (col && col.type === 'image') {
+      items.push({ label: 'Paste Image from Clipboard', onClick: function () { void pasteImageFromClipboard(row._id, col.name); } });
+      items.push({ label: 'Add Image...', onClick: function () { triggerImagePicker(row._id, col.name); } });
+      items.push({ sep: true });
+    }
     if (col) {
       items.push({ label: 'Copy Cell', onClick: function () { void copyActiveSelection(); } });
     }
-    items.push({ label: 'Open Row Detail', onClick: function () { openDrawer(row._id); } });
+    items.push({ label: 'Edit Row / Detail', onClick: function () { openDrawer(row._id); } });
     items.push({ sep: true });
     items.push({ label: 'Insert Row Above', onClick: function () { void insertRowRelative('above', row._id, 0); } });
     items.push({ label: 'Insert Row Below', onClick: function () { void insertRowRelative('below', row._id, 0); } });
@@ -1435,26 +1703,101 @@
   }
 
   // ===== Row Detail Drawer =====
-  function openDrawer(rowId) {
+  function setDrawerStatus(msg) {
+    var el = $('drawer-status');
+    if (el) el.textContent = msg || '';
+  }
+
+  async function flushDrawerChanges(showToast) {
+    if (drawerSaving || state.drawerRowId == null) return true;
+    var row = state.rows.find(function (r) { return r._id === state.drawerRowId; });
+    if (!row) return true;
+    var patch = {};
+    var changed = false;
+    Object.keys(drawerReaders).forEach(function (colName) {
+      var col = state.columns.find(function (c) { return c.name === colName; });
+      if (!col) return;
+      var nextVal = drawerReaders[colName]();
+      var curVal = row[colName];
+      var eq = col.type === 'checkbox'
+        ? (String(nextVal) === '1') === (String(curVal) === '1')
+        : String(nextVal == null ? '' : nextVal) === String(curVal == null ? '' : curVal);
+      if (!eq) {
+        patch[colName] = nextVal;
+        changed = true;
+      }
+    });
+    if (!changed) {
+      drawerDirty = false;
+      if (showToast) toast('No changes to save', '', 1200);
+      return true;
+    }
+    drawerSaving = true;
+    setDrawerStatus('Saving...');
+    try {
+      var res = await apiJSON(
+        '/api/localdb/dbs/' + encodeURIComponent(state.activeDb) +
+        '/tables/' + encodeURIComponent(state.activeTable) +
+        '/rows/' + row._id,
+        { method: 'PATCH', body: { values: patch } }
+      );
+      var idx = state.rows.findIndex(function (r) { return r._id === row._id; });
+      if (idx >= 0 && res.row) state.rows[idx] = res.row;
+      drawerDirty = false;
+      renderGridBody(true);
+      setDrawerStatus('Saved');
+      if (showToast) toast('Row saved', 'success', 1500);
+      return true;
+    } catch (e) {
+      setDrawerStatus('Save failed');
+      toast('Save failed: ' + e.message, 'error', 3500);
+      return false;
+    } finally {
+      drawerSaving = false;
+    }
+  }
+
+  async function closeDrawer() {
+    if (state.drawerRowId != null) {
+      await flushDrawerChanges(false);
+    }
+    state.drawerRowId = null;
+    state.drawerFocusCol = '';
+    drawerReaders = {};
+    drawerDirty = false;
+    setDrawerStatus('');
+    $('detail-drawer').classList.add('hidden');
+    updateToolbarButtons();
+  }
+
+  async function openDrawer(rowId) {
+    if (state.drawerRowId != null && state.drawerRowId !== rowId) {
+      await flushDrawerChanges(false);
+    }
     state.drawerRowId = rowId;
     var imgCol = state.columns.find(function (c) { return c.type === 'image'; });
     state.drawerFocusCol = imgCol ? imgCol.name : '';
+    drawerDirty = false;
+    setDrawerStatus('');
     $('detail-drawer').classList.remove('hidden');
     renderDrawer();
+    updateToolbarButtons();
   }
 
   function renderDrawer() {
     var row = state.rows.find(function (r) { return r._id === state.drawerRowId; });
+    drawerReaders = {};
     if (!row) {
       $('detail-drawer').classList.add('hidden');
       state.drawerRowId = null;
+      updateToolbarButtons();
       return;
     }
     var titleSuffix = '';
     for (var ci = 0; ci < state.columns.length; ci++) {
       var cDef = state.columns[ci];
       if (cDef.type === 'text' && row[cDef.name] != null && String(row[cDef.name]).trim() !== '') {
-        var txtVal = String(row[cDef.name]).trim();
+        var txtVal = String(row[cDef.name]).trim().split('\n')[0];
         titleSuffix = txtVal.length > 40 ? txtVal.slice(0, 40) + '...' : txtVal;
         break;
       }
@@ -1477,11 +1820,25 @@
         zone.addEventListener('click', function () {
           state.drawerFocusCol = col.name;
           state.activeCell = { rowId: row._id, colName: col.name };
+          body.querySelectorAll('.dr-img-zone').forEach(function (z) { z.classList.remove('focused'); });
+          zone.classList.add('focused');
         });
+        wireImageDropZone(zone, row._id, col.name);
         var ids = parseIDs(row[col.name]);
         var bar = document.createElement('div');
         bar.className = 'dr-img-bar';
-        bar.innerHTML = '<span>' + ids.length + ' image(s) · Ctrl+V pastes here</span>';
+        var infoSpan = document.createElement('span');
+        infoSpan.textContent = ids.length + ' image(s) · Ctrl+V / Drop';
+        var btnGrp = document.createElement('div');
+        btnGrp.style.cssText = 'display:flex;gap:4px;align-items:center;';
+        var pasteBtn = document.createElement('button');
+        pasteBtn.className = 'ldb-mini-btn';
+        pasteBtn.textContent = 'Paste';
+        pasteBtn.title = 'Paste image from clipboard';
+        pasteBtn.addEventListener('click', function (ev) {
+          ev.stopPropagation();
+          void pasteImageFromClipboard(row._id, col.name);
+        });
         var addBtn = document.createElement('button');
         addBtn.className = 'ldb-mini-btn accent';
         addBtn.textContent = '+ Add Image';
@@ -1489,7 +1846,10 @@
           ev.stopPropagation();
           triggerImagePicker(row._id, col.name);
         });
-        bar.appendChild(addBtn);
+        btnGrp.appendChild(pasteBtn);
+        btnGrp.appendChild(addBtn);
+        bar.appendChild(infoSpan);
+        bar.appendChild(btnGrp);
         zone.appendChild(bar);
 
         if (ids.length > 0) {
@@ -1526,13 +1886,15 @@
           sel.appendChild(opt);
         });
         sel.value = row[col.name] == null ? '' : String(row[col.name]);
-        sel.addEventListener('change', function () { void saveCell(row._id, col.name, sel.value); });
+        drawerReaders[col.name] = function () { return sel.value; };
+        sel.addEventListener('change', function () { drawerDirty = true; void flushDrawerChanges(false); });
         fld.appendChild(sel);
       } else if (col.type === 'checkbox') {
         var cb = document.createElement('input');
         cb.type = 'checkbox';
         cb.checked = String(row[col.name]) === '1';
-        cb.addEventListener('change', function () { void saveCell(row._id, col.name, cb.checked ? 1 : 0); });
+        drawerReaders[col.name] = function () { return cb.checked ? 1 : 0; };
+        cb.addEventListener('change', function () { drawerDirty = true; void flushDrawerChanges(false); });
         fld.appendChild(cb);
       } else if (col.type === 'date' || col.type === 'number') {
         var inp = document.createElement('input');
@@ -1540,21 +1902,16 @@
         inp.type = col.type === 'date' ? 'date' : 'number';
         if (col.type === 'number') inp.step = 'any';
         inp.value = row[col.name] == null ? '' : String(row[col.name]);
-        inp.addEventListener('blur', function () {
-          var nv = col.type === 'number' && inp.value === '' ? null : inp.value;
-          if (String(nv == null ? '' : nv) !== String(row[col.name] == null ? '' : row[col.name])) {
-            void saveCell(row._id, col.name, nv);
-          }
-        });
+        drawerReaders[col.name] = function () { return col.type === 'number' && inp.value === '' ? null : inp.value; };
+        inp.addEventListener('input', function () { drawerDirty = true; setDrawerStatus('Unsaved'); });
+        inp.addEventListener('blur', function () { if (drawerDirty) void flushDrawerChanges(false); });
         fld.appendChild(inp);
       } else {
         var ta = document.createElement('textarea');
         ta.value = row[col.name] == null ? '' : String(row[col.name]);
-        ta.addEventListener('blur', function () {
-          if (ta.value !== String(row[col.name] == null ? '' : row[col.name])) {
-            void saveCell(row._id, col.name, ta.value);
-          }
-        });
+        drawerReaders[col.name] = function () { return ta.value; };
+        ta.addEventListener('input', function () { drawerDirty = true; setDrawerStatus('Unsaved'); });
+        ta.addEventListener('blur', function () { if (drawerDirty) void flushDrawerChanges(false); });
         fld.appendChild(ta);
       }
       body.appendChild(fld);
@@ -2052,12 +2409,65 @@
   }
 
   // ===== Export Modal =====
+  function hasExportTokens(raw) {
+    return /\{\{\s*[A-Za-z0-9_]+\s*\}\}|\$\{\s*[A-Za-z0-9_]+\s*\}/.test(String(raw || ''));
+  }
+
+  function sanitizeFilenameSeg(raw) {
+    return String(raw || '')
+      .trim()
+      .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_')
+      .replace(/\s+/g, '_')
+      .replace(/_{2,}/g, '_')
+      .replace(/^[_.]+|[_.]+$/g, '');
+  }
+
+  function renderLocalExportName(pattern, tableName, ext) {
+    var now = new Date();
+    var pad = function (n) { return String(n).padStart(2, '0'); };
+    var dateStr = '' + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate());
+    var timeStr = '' + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
+    var tsStr = dateStr + '_' + timeStr;
+    var tblSeg = sanitizeFilenameSeg(tableName || '') || 'query_result';
+    var dbStem = sanitizeFilenameSeg(String(state.activeDb || '').replace(/\.db$/i, ''));
+    var vals = {
+      TABLE: tblSeg,
+      TIMESTAMP: tsStr,
+      DATETIME: tsStr,
+      DATE: dateStr,
+      TIME: timeStr,
+      DB: dbStem,
+      DATABASE: dbStem,
+      CONN: '',
+      CONNECTION: '',
+      ENV: '',
+      SCHEMA: '',
+      OWNER: '',
+      USER: '',
+      TAB: ''
+    };
+    var tpl = String(pattern || '').trim() || '{{table}}_{{timestamp}}';
+    var base = tpl.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}|\$\{\s*([A-Za-z0-9_]+)\s*\}/g, function (_m, g1, g2) {
+      var k = String(g1 || g2 || '').toUpperCase();
+      return Object.prototype.hasOwnProperty.call(vals, k) ? vals[k] : '';
+    });
+    if (ext) base = base.replace(/\.(xlsx|csv|sql)$/i, '');
+    base = base
+      .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_')
+      .replace(/_{2,}/g, '_')
+      .replace(/-{2,}/g, '-')
+      .replace(/([_-])\./g, '$1')
+      .replace(/\.([_-])/g, '$1')
+      .replace(/^[_.\-\s]+|[_.\-\s]+$/g, '');
+    if (!base) base = tblSeg;
+    return ext ? base + '.' + String(ext).replace(/^\.+/, '').toLowerCase() : base;
+  }
+
   function openExportModal() {
     var tObj = activeTableObj();
     if (!tObj) return;
     var defaultDir = state.lastExportDir || state.defaultExportDir || '';
-    var today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    var defaultName = tObj.name + '_' + today + '.xlsx';
+    var defaultName = renderLocalExportName(state.exportFilenamePattern, tObj.name, 'xlsx');
 
     var wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
@@ -2115,7 +2525,9 @@
                 body: {
                   format: fmtVal,
                   dir: dirVal,
-                  fileName: nameIn.value.trim(),
+                  fileName: (function (raw) {
+                    return hasExportTokens(raw) ? renderLocalExportName(raw, tObj.name, fmtVal) : raw;
+                  })(nameIn.value.trim()),
                   scope: scopeVal,
                   query: currentQueryPayload(),
                   embedImages: imgChk.checked,
@@ -2372,8 +2784,7 @@
   function openSqlExportModal() {
     if (!state.sqlLastQuery || !state.sqlLastResult || !state.sqlLastResult.isQuery) return;
     var defaultDir = state.lastExportDir || state.defaultExportDir || '';
-    var today = new Date().toISOString().slice(0, 10).replace(/-/g, '');
-    var defaultName = 'query_' + today + '.xlsx';
+    var defaultName = renderLocalExportName(state.exportFilenamePattern, 'query_result', 'xlsx');
     var wrap = document.createElement('div');
     wrap.style.cssText = 'display:flex;flex-direction:column;gap:10px;';
     wrap.innerHTML =
@@ -2420,7 +2831,9 @@
                 sql: state.sqlLastQuery,
                 format: fmtVal,
                 dir: dirVal,
-                fileName: nameIn.value.trim(),
+                fileName: (function (raw) {
+                  return hasExportTokens(raw) ? renderLocalExportName(raw, 'query_result', fmtVal) : raw;
+                })(nameIn.value.trim()),
                 headerMap: useFriendly ? activeColDisplayMap() : {},
                 openAfter: wrap.querySelector('#sqe-open').checked
               }
@@ -2526,10 +2939,20 @@
         { method: 'POST', body: { values: vals } }
       );
       await queryRows();
-      if (res.id) openDrawer(res.id);
+      if (res.id) void openDrawer(res.id);
     } catch (e) {
       toast('Add row failed: ' + e.message, 'error');
     }
+  });
+
+  $('btn-edit-row').addEventListener('click', function () {
+    if (!state.activeDb || !state.activeTable) return;
+    var targetId = null;
+    if (state.activeCell) targetId = state.activeCell.rowId;
+    else if (state.selectedRowIds.size > 0) targetId = state.selectedRowIds.values().next().value;
+    else if (state.drawerRowId != null) targetId = state.drawerRowId;
+    if (targetId != null) void openDrawer(targetId);
+    else toast('Select a row to edit', 'error', 2000);
   });
 
   $('btn-del-rows').addEventListener('click', function () {
@@ -2736,9 +3159,15 @@
     });
   })();
 
-  $('btn-close-drawer').addEventListener('click', function () {
-    state.drawerRowId = null;
-    $('detail-drawer').classList.add('hidden');
+  $('btn-close-drawer').addEventListener('click', function () { void closeDrawer(); });
+  $('btn-cancel-drawer').addEventListener('click', function () { void closeDrawer(); });
+  $('btn-save-drawer').addEventListener('click', function () { void flushDrawerChanges(true); });
+  $('detail-drawer').addEventListener('keydown', function (ev) {
+    if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 's') {
+      ev.preventDefault();
+      ev.stopPropagation();
+      void flushDrawerChanges(true);
+    }
   });
 
   $('image-file-input').addEventListener('change', async function (ev) {
@@ -2793,7 +3222,7 @@
         c.getContext('2d').drawImage(img, 0, 0);
         pngBlob = await canvasToBlob(c, 'image/png', 1);
       }
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+      await writeClipboardImageSafe(pngBlob);
       toast('Image copied to clipboard', 'success', 1800);
     } catch (e) {
       toast('Copy image failed: ' + e.message, 'error');
@@ -2815,39 +3244,20 @@
 
   // Global Smart Paste (Ctrl+V images or Excel TSV rows)
   document.addEventListener('paste', async function (ev) {
+    lastPasteHandledAt = Date.now();
     if (!state.activeDb || !state.activeTable) return;
     var cd = ev.clipboardData;
     if (!cd) return;
 
-    // 1. Check for image blob in clipboard
-    var items = Array.from(cd.items || []);
-    var imgItem = items.find(function (it) { return it.type && it.type.indexOf('image/') === 0; });
-    if (imgItem) {
-      var targetRowId = null;
-      var targetColName = '';
-      if (state.drawerRowId && state.drawerFocusCol) {
-        targetRowId = state.drawerRowId;
-        targetColName = state.drawerFocusCol;
-      } else if (state.activeCell) {
-        var acCol = state.columns.find(function (c) { return c.name === state.activeCell.colName; });
-        if (acCol && acCol.type === 'image') {
-          targetRowId = state.activeCell.rowId;
-          targetColName = acCol.name;
-        } else {
-          var firstImgCol = state.columns.find(function (c) { return c.type === 'image'; });
-          if (firstImgCol) {
-            targetRowId = state.activeCell.rowId;
-            targetColName = firstImgCol.name;
-          }
-        }
-      } else if (state.drawerRowId) {
-        var dImgCol = state.columns.find(function (c) { return c.type === 'image'; });
-        if (dImgCol) { targetRowId = state.drawerRowId; targetColName = dImgCol.name; }
-      }
-      if (targetRowId && targetColName) {
+    // 1. Check for image blob/file/HTML data-URI in clipboard
+    var imgFiles = extractClipboardImages(cd);
+    if (imgFiles.length > 0) {
+      var target = resolveImagePasteTarget();
+      if (target) {
         ev.preventDefault();
-        var file = imgItem.getAsFile();
-        if (file) await uploadImageToCell(targetRowId, targetColName, file);
+        for (var ii = 0; ii < imgFiles.length; ii++) {
+          await uploadImageToCell(target.rowId, target.colName, imgFiles[ii]);
+        }
         return;
       }
       toast('Select a row or open Row Detail to paste an image', 'error', 2800);
@@ -2882,6 +3292,12 @@
       } catch (e) {
         toast('Paste rows failed: ' + e.message, 'error');
       }
+      return;
+    }
+
+    var acImg = state.activeCell ? state.columns.find(function (c) { return c.name === state.activeCell.colName && c.type === 'image'; }) : null;
+    if (acImg || state.drawerFocusCol) {
+      toast('No image in clipboard — copy a screenshot/image or drag & drop a file', 'error', 2800);
     }
   });
 
@@ -2926,7 +3342,7 @@
           c.getContext('2d').drawImage(img, 0, 0);
           pngBlob = await canvasToBlob(c, 'image/png', 1);
         }
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': pngBlob })]);
+        await writeClipboardImageSafe(pngBlob);
         toast('Copied image', 'success', 1500);
       } catch (e) {
         toast('Copy image failed: ' + e.message, 'error');
@@ -2959,6 +3375,10 @@
       td.classList.add('cell-active');
       td.scrollIntoView({ block: 'nearest', inline: 'nearest' });
     }
+    state.drawerFocusCol = '';
+    var gwEl = $('grid-wrap');
+    if (gwEl && typeof gwEl.focus === 'function') gwEl.focus({ preventScroll: true });
+    updateToolbarButtons();
     return td;
   }
 
@@ -2983,8 +3403,7 @@
       if (!$('col-filter-pop').classList.contains('hidden')) { closeColFilterPop(); return; }
       if (!$('modal-backdrop').classList.contains('hidden')) { closeModal(); return; }
       if (state.drawerRowId != null) {
-        state.drawerRowId = null;
-        $('detail-drawer').classList.add('hidden');
+        void closeDrawer();
       }
       return;
     }
@@ -2997,6 +3416,20 @@
     if (state.sqlMode === 'docked' || !state.activeDb || !state.activeTable) return;
     var tag = document.activeElement ? document.activeElement.tagName : '';
     if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+
+    if ((ev.ctrlKey || ev.metaKey) && !ev.altKey && ev.key.toLowerCase() === 'v') {
+      var imgTarget = resolveImagePasteTarget();
+      var activeColObj = state.activeCell ? state.columns.find(function (c) { return c.name === state.activeCell.colName; }) : null;
+      if (imgTarget && ((activeColObj && activeColObj.type === 'image') || state.drawerFocusCol)) {
+        var pressAt = Date.now();
+        setTimeout(function () {
+          if (lastPasteHandledAt < pressAt - 20) {
+            void pasteImageFromClipboard(imgTarget.rowId, imgTarget.colName);
+          }
+        }, 90);
+      }
+      return;
+    }
 
     if ((ev.ctrlKey || ev.metaKey) && ev.key.toLowerCase() === 'c') {
       var selText = window.getSelection ? String(window.getSelection()) : '';

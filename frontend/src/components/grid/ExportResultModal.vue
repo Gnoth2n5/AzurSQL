@@ -5,6 +5,14 @@ import { useConnectionStore } from '../../stores/connectionStore'
 import { useDialogStore } from '../../stores/dialogStore'
 import { useToastStore } from '../../stores/toastStore'
 import AppIcon from '../shell/AppIcon.vue'
+import {
+  DEFAULT_EXPORT_FILENAME_PATTERN,
+  formatLocalDateParts,
+  hasExportFilenameTokens,
+  renderExportFilename,
+  sanitizeFilenameSegment,
+  type ExportFilenameContext
+} from '../../utils/exportFilename'
 
 type ExportFormat = 'xlsx' | 'csv' | 'sql'
 
@@ -15,6 +23,7 @@ const props = defineProps<{
   open: boolean
   initialFormat: ExportFormat
   defaultBaseName: string
+  filenameContext?: ExportFilenameContext
   loadedRowCount: number
   hasMore: boolean
   exporting: boolean
@@ -44,11 +53,70 @@ const fileName = ref('')
 const streamAll = ref(false)
 const openAfter = ref(false)
 const busy = ref(false)
+const openNow = ref<Date>(new Date())
 const fileNameInputRef = ref<HTMLInputElement | null>(null)
+
+const mergedCtx = computed<ExportFilenameContext>(() => ({
+  table: props.filenameContext?.table || props.defaultBaseName || 'query_result',
+  conn: props.filenameContext?.conn || '',
+  env: props.filenameContext?.env || '',
+  schema: props.filenameContext?.schema || '',
+  user: props.filenameContext?.user || '',
+  db: props.filenameContext?.db || '',
+  tab: props.filenameContext?.tab || '',
+  now: openNow.value
+}))
+
+const quickAttrChips = computed(() => {
+  const parts = formatLocalDateParts(openNow.value)
+  const ctx = mergedCtx.value
+  const items: { label: string; value: string; title: string }[] = [
+    { label: 'Timestamp', value: parts.timestamp, title: `Append _${parts.timestamp}` },
+    { label: 'Date', value: parts.date, title: `Append _${parts.date}` }
+  ]
+  const extras: [string, string | undefined][] = [
+    ['Conn', ctx.conn],
+    ['Env', ctx.env],
+    ['Schema', ctx.schema],
+    ['DB', ctx.db]
+  ]
+  for (const [label, raw] of extras) {
+    const seg = sanitizeFilenameSegment(raw || '')
+    if (seg) {
+      items.push({ label, value: seg, title: `Append _${seg}` })
+    }
+  }
+  return items
+})
+
+function resolvedFileName(raw: string): string {
+  const trimmed = raw.trim()
+  if (!trimmed) return ''
+  return hasExportFilenameTokens(trimmed)
+    ? renderExportFilename(trimmed, mergedCtx.value, format.value)
+    : trimmed
+}
+
+function appendAttrValue(val: string) {
+  const cur = fileName.value.trim()
+  const extMatch = cur.match(/\.(xlsx|csv|sql)$/i)
+  const ext = extMatch ? extMatch[0] : `.${format.value}`
+  const base = extMatch ? cur.slice(0, -ext.length) : cur
+  const nextBase = base ? `${base.replace(/[_.\-\s]+$/, '')}_${val}` : val
+  fileName.value = `${nextBase}${ext}`
+}
+
+function resetFileNameFromPattern() {
+  fileName.value = renderExportFilename(
+    connStore.settings.exportFilenamePattern || DEFAULT_EXPORT_FILENAME_PATTERN,
+    mergedCtx.value,
+    format.value
+  )
+}
 
 const previewPath = computed(() => {
   const d = dir.value.trim()
-  const f = fileName.value.trim()
+  const f = resolvedFileName(fileName.value)
   if (!d) return f
   if (!f) return d
   const sep = d.includes('\\') ? '\\' : '/'
@@ -60,10 +128,15 @@ watch(
   () => props.open,
   async (isOpen) => {
     if (!isOpen) return
+    openNow.value = new Date()
     format.value = props.initialFormat
     streamAll.value = false
     openAfter.value = localStorage.getItem(OPEN_AFTER_KEY) === '1'
-    fileName.value = `${props.defaultBaseName || 'query_result'}.${props.initialFormat}`
+    fileName.value = renderExportFilename(
+      connStore.settings.exportFilenamePattern || DEFAULT_EXPORT_FILENAME_PATTERN,
+      mergedCtx.value,
+      props.initialFormat
+    )
 
     let savedDir = (localStorage.getItem(LAST_DIR_KEY) || '').trim()
     if (!savedDir) {
@@ -128,7 +201,8 @@ async function submit() {
   }
   busy.value = true
   try {
-    const target = await azurApi.resolveExportTarget(trimmedDir, trimmedName, format.value)
+    const finalName = resolvedFileName(trimmedName)
+    const target = await azurApi.resolveExportTarget(trimmedDir, finalName, format.value)
     if (target.exists) {
       const ok = await dialog.confirm({
         title: 'Overwrite Existing File',
@@ -226,9 +300,29 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown, true))
             v-model="fileName"
             type="text"
             class="exp-input mono"
-            placeholder="query_result.xlsx"
+            placeholder="query_result_20261229_105340.xlsx"
             @keydown.enter.prevent="submit"
           />
+          <div class="exp-chips">
+            <button
+              v-for="ch in quickAttrChips"
+              :key="ch.label"
+              type="button"
+              class="exp-chip"
+              :title="ch.title"
+              @click="appendAttrValue(ch.value)"
+            >
+              +{{ ch.label }}
+            </button>
+            <button
+              type="button"
+              class="exp-chip exp-chip-reset"
+              title="Regenerate file name from Settings pattern"
+              @click="resetFileNameFromPattern"
+            >
+              Reset
+            </button>
+          </div>
         </div>
 
         <div class="exp-field">
@@ -391,6 +485,30 @@ onUnmounted(() => window.removeEventListener('keydown', onKeyDown, true))
 }
 .exp-hint {
   font-size: 10.5px;
+  color: var(--text-muted);
+}
+.exp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.exp-chip {
+  height: 20px;
+  padding: 0 6px;
+  font-size: 10px;
+  border-radius: 3px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-chrome);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.exp-chip:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.exp-chip-reset {
+  margin-left: auto;
   color: var(--text-muted);
 }
 .exp-stat {

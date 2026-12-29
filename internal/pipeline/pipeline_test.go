@@ -80,6 +80,29 @@ func TestRenderExportPath(t *testing.T) {
 	if absGot != `D:\Backups\CR-1_20261222_150405.xlsx` {
 		t.Fatalf("unexpected windows abs path: %q", absGot)
 	}
+
+	tsGot, err := RenderExportPath(`${env}_{{conn}}_{{schema}}_{{db}}_{{timestamp}}.xlsx`, `/tmp/exports`, map[string]string{
+		"ENV":    "PRD",
+		"CONN":   "F7V1",
+		"SCHEMA": "TIBCOEAI",
+		"DB":     "ORCL",
+	}, now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	wantTs := filepath.Join(`/tmp/exports`, `PRD_F7V1_TIBCOEAI_ORCL_20261222_150405.xlsx`)
+	if tsGot != wantTs {
+		t.Fatalf("got %q, want %q", tsGot, wantTs)
+	}
+
+	dollarGot, err := RenderExportPath(`EXP_${timestamp}.csv`, `/tmp/exports`, nil, now)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	wantDollar := filepath.Join(`/tmp/exports`, `EXP_20261222_150405.csv`)
+	if dollarGot != wantDollar {
+		t.Fatalf("got %q, want %q", dollarGot, wantDollar)
+	}
 }
 
 func TestCheckUnsafeDMLAndReadOnly(t *testing.T) {
