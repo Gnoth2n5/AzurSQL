@@ -1810,16 +1810,27 @@
         card.appendChild(top);
 
         if (col.type === 'select') {
+          var safeHex = function (c) { return /^#[0-9a-fA-F]{6}$/.test(c || '') ? c : '#11769C'; };
           var optsRow = document.createElement('div');
           optsRow.className = 'col-opts-row';
           (col.options || []).forEach(function (opt, oi) {
             var chip = document.createElement('span');
             chip.className = 'opt-chip';
-            chip.innerHTML = '<span class="opt-dot" style="background:' + escHtml(opt.color || '#11769C') + '"></span>' +
+            chip.innerHTML = '<input type="color" class="opt-color" value="' + escHtml(safeHex(opt.color)) + '" title="Change tag color" aria-label="Change tag color" />' +
               escHtml(opt.label) + '<button class="opt-x" title="Remove" aria-label="Remove">' + CLOSE_SVG + '</button>';
+            var colorIn = chip.querySelector('.opt-color');
+            var onColor = function () { opt.color = colorIn.value.toUpperCase(); };
+            colorIn.addEventListener('input', onColor);
+            colorIn.addEventListener('change', onColor);
             chip.querySelector('.opt-x').addEventListener('click', function () { col.options.splice(oi, 1); renderList(); });
             optsRow.appendChild(chip);
           });
+          var newColorIn = document.createElement('input');
+          newColorIn.type = 'color';
+          newColorIn.className = 'opt-color-new';
+          newColorIn.value = TAG_PALETTE[(col.options || []).length % TAG_PALETTE.length];
+          newColorIn.title = 'Tag color';
+          newColorIn.setAttribute('aria-label', 'Tag color');
           var newOptIn = document.createElement('input');
           newOptIn.className = 'ldb-input';
           newOptIn.style.cssText = 'width:110px;height:21px;font-size:11px;';
@@ -1830,11 +1841,13 @@
           var addTag = function () {
             var lv = newOptIn.value.trim();
             if (!lv) return;
-            col.options.push({ label: lv, color: TAG_PALETTE[col.options.length % TAG_PALETTE.length] });
+            if (!Array.isArray(col.options)) col.options = [];
+            col.options.push({ label: lv, color: (newColorIn.value || TAG_PALETTE[col.options.length % TAG_PALETTE.length]).toUpperCase() });
             renderList();
           };
           newOptIn.addEventListener('keydown', function (ev) { if (ev.key === 'Enter') addTag(); });
           addOptBtn.addEventListener('click', addTag);
+          optsRow.appendChild(newColorIn);
           optsRow.appendChild(newOptIn);
           optsRow.appendChild(addOptBtn);
           card.appendChild(optsRow);

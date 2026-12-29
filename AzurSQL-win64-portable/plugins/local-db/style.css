@@ -974,6 +974,32 @@ html[data-ide-theme="night"] .tag-pill {
   font-size: 11px;
 }
 .opt-dot { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+.opt-color,
+.opt-color-new {
+  -webkit-appearance: none;
+  appearance: none;
+  padding: 0;
+  border: 1px solid var(--border);
+  background: transparent;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.opt-color {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+}
+.opt-color-new {
+  width: 21px;
+  height: 21px;
+  border-radius: 3px;
+}
+.opt-color::-webkit-color-swatch-wrapper,
+.opt-color-new::-webkit-color-swatch-wrapper { padding: 0; }
+.opt-color::-webkit-color-swatch { border: none; border-radius: 50%; }
+.opt-color-new::-webkit-color-swatch { border: none; border-radius: 2px; }
+.opt-color:hover,
+.opt-color-new:hover { border-color: var(--accent); }
 .opt-x {
   border: none;
   background: none;
