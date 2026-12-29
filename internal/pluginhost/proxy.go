@@ -208,7 +208,7 @@ func buildProxyPath(pluginID string, absURL *url.URL) string {
 
 func rewriteRelativeOrAbsURL(pluginID string, baseURL *url.URL, raw string) string {
 	s := strings.TrimSpace(raw)
-	if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "/p/") ||
+	if s == "" || strings.HasPrefix(s, "#") || strings.HasPrefix(s, "/p/") || strings.HasPrefix(s, "/local/") ||
 		strings.HasPrefix(s, "/ext-") || strings.HasPrefix(s, "/api/") || strings.HasPrefix(s, "/runtime/") {
 		return raw
 	}

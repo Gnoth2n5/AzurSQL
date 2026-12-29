@@ -21,6 +21,8 @@
   var lastNavUrl = '';
   var lastNavId = '';
   var pendingRestore = null;
+  var browseHtmlResolvers = {};
+  var browseHtmlSeq = 1;
 
   var $ = function (id) { return document.getElementById(id); };
   var toolbar = $('toolbar');
@@ -90,6 +92,47 @@
     var reason = ev && ev.reason ? (ev.reason.stack || ev.reason.message || String(ev.reason)) : 'unknown';
     pluginLog('ERROR', 'Unhandled plugin rejection', reason);
   });
+
+  function stripQuotes(raw) {
+    var s = String(raw || '').trim();
+    if (s.length >= 2 && ((s[0] === '"' && s[s.length - 1] === '"') || (s[0] === '\'' && s[s.length - 1] === '\''))) {
+      return s.slice(1, -1).trim();
+    }
+    return s;
+  }
+
+  function isLocalHtmlInput(raw) {
+    var s = stripQuotes(raw);
+    if (!s) return false;
+    return /^file:\/\//i.test(s) || /^[a-zA-Z]:[\\/]/.test(s) || /^\\\\/.test(s) || /^\/.+\.html?$/i.test(s);
+  }
+
+  function formatHistoryLabel(u) {
+    if (/^file:\/\//i.test(u)) {
+      try {
+        var dec = decodeURIComponent(u.replace(/^file:\/+/i, ''));
+        var parts = dec.split(/[\\/]/).filter(Boolean);
+        return 'File: ' + (parts[parts.length - 1] || dec);
+      } catch (e) {
+        return 'File: ' + u.replace(/^file:\/+/i, '');
+      }
+    }
+    return u.replace(/^https?:\/\//i, '');
+  }
+
+  function browseHtmlFile() {
+    return new Promise(function (resolve) {
+      var reqId = 'bh_' + (browseHtmlSeq++);
+      browseHtmlResolvers[reqId] = resolve;
+      window.parent.postMessage({ type: 'azur:browse-html-file', reqId: reqId, title: 'Open HTML File' }, '*');
+      setTimeout(function () {
+        if (browseHtmlResolvers[reqId]) {
+          delete browseHtmlResolvers[reqId];
+          resolve('');
+        }
+      }, 60000);
+    });
+  }
 
   function toProxyUrl(target) {
     var raw = String(target || '').trim();
@@ -161,7 +204,7 @@
     hist.forEach(function (u) {
       var btn = document.createElement('button');
       btn.className = 'mw-hist-chip';
-      btn.textContent = u.replace(/^https?:\/\//i, '');
+      btn.textContent = formatHistoryLabel(u);
       btn.title = u;
       btn.addEventListener('click', function () {
         navigate(u);
@@ -194,7 +237,7 @@
   }
 
   function recordUrl(u) {
-    if (!u || !/^https?:\/\//i.test(u)) return;
+    if (!u || !/^(https?|file):\/\//i.test(u)) return;
     state.currentUrl = u;
     urlInput.value = u;
     var hist = (state.history || []).filter(function (x) { return x !== u; });
@@ -206,12 +249,45 @@
 
   function navigate(targetUrl, opts) {
     if (!(opts && opts.fromBoot)) pendingRestore = null;
-    var raw = String(targetUrl || '').trim();
+    var raw = stripQuotes(targetUrl);
     if (!raw) {
       state.currentUrl = '';
       setLoading(false);
       renderToolbarState();
       urlInput.focus();
+      return;
+    }
+    if (isLocalHtmlInput(raw)) {
+      setLoading(true);
+      pluginLog('INFO', 'Open local HTML requested', raw);
+      fetch(apiUrl('/api/local-file/' + encodeURIComponent(pluginId)), {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ path: raw })
+      })
+        .then(function (r) {
+          return r.text().then(function (txt) {
+            var data = null;
+            try { data = txt ? JSON.parse(txt) : null; } catch (e) {}
+            if (!r.ok) {
+              throw new Error((data && data.error) || txt || ('HTTP ' + r.status));
+            }
+            return data;
+          });
+        })
+        .then(function (res) {
+          if (!res || !res.url) throw new Error('Invalid local file response');
+          recordUrl(res.fileUrl || raw);
+          return syncProxyOpts().then(function () {
+            pageFrame.src = origin + res.url;
+          });
+        })
+        .catch(function (err) {
+          setLoading(false);
+          var msg = (err && err.message) || 'Cannot open local HTML file';
+          showNotice(msg, 4500);
+          pluginLog('ERROR', 'Open local HTML failed', raw + ' :: ' + msg);
+        });
       return;
     }
     var proxied = toProxyUrl(raw);
@@ -339,6 +415,11 @@
     try { pageFrame.contentWindow.location.reload(); } catch (e) { setLoading(false); }
   });
   $('btn-go').addEventListener('click', function () { navigate(urlInput.value); });
+  $('btn-open-file').addEventListener('click', function () {
+    browseHtmlFile().then(function (chosen) {
+      if (chosen) navigate(chosen);
+    });
+  });
   urlInput.addEventListener('keydown', function (e) { if (e.key === 'Enter') navigate(urlInput.value); });
 
   btnNoImg.addEventListener('click', function () {
@@ -504,6 +585,10 @@
       extSubTitle.textContent = d.title || 'Extension Options';
       extSubFrame.src = d.url;
       extSubBg.classList.remove('hidden');
+    } else if (d.type === 'azur:browse-html-file-result' && d.reqId && browseHtmlResolvers[d.reqId]) {
+      var hres = browseHtmlResolvers[d.reqId];
+      delete browseHtmlResolvers[d.reqId];
+      hres(d.path || '');
     } else if (d.type === 'azur:extension-installed') {
       if (d.ok && d.info && d.info.id) {
         pluginLog('INFO', 'Installed extension via UI', d.info.name + ' (' + d.info.id + ')');

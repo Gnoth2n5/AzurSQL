@@ -684,3 +684,114 @@ func TestPreferredPortFallback(t *testing.T) {
 		t.Fatalf("expected distinct listen URLs when preferred port is busy, both got %q", u1)
 	}
 }
+
+func TestLocalHTMLFileGrantAndServe(t *testing.T) {
+	parent := t.TempDir()
+	docDir := filepath.Join(parent, "docs")
+	if err := os.MkdirAll(docDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	secretPath := filepath.Join(parent, "secret.txt")
+	if err := os.WriteFile(secretPath, []byte("top-secret"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	cssPath := filepath.Join(docDir, "style.css")
+	if err := os.WriteFile(cssPath, []byte("body { color: teal; }"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	htmlPath := filepath.Join(docDir, "report.html")
+	rawHTML := `<!doctype html><html><head><link rel="stylesheet" href="style.css"></head><body><a href="https://example.com/page">ext</a><h1>Hello Local</h1></body></html>`
+	if err := os.WriteFile(htmlPath, []byte(rawHTML), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	m := NewManager(t.TempDir(), t.TempDir())
+	defer m.Close()
+	baseURL, err := m.EnsureStarted()
+	if err != nil {
+		t.Fatalf("EnsureStarted: %v", err)
+	}
+
+	// Missing token must be rejected.
+	noTokResp, err := http.Post(baseURL+"/api/local-file/mini-web", "application/json", strings.NewReader(`{"path":"`+filepath.ToSlash(htmlPath)+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = noTokResp.Body.Close()
+	if noTokResp.StatusCode != http.StatusForbidden {
+		t.Fatalf("missing token status = %d, want 403", noTokResp.StatusCode)
+	}
+
+	// Non-HTML file must be rejected.
+	badResp, err := http.Post(baseURL+"/api/local-file/mini-web?token="+url.QueryEscape(m.token), "application/json", strings.NewReader(`{"path":"`+filepath.ToSlash(secretPath)+`"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = badResp.Body.Close()
+	if badResp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("non-HTML status = %d, want 400", badResp.StatusCode)
+	}
+
+	// Valid HTML (wrapped in quotes like Windows "Copy as path") must succeed.
+	payload, _ := json.Marshal(map[string]string{"path": `"` + htmlPath + `"`})
+	okResp, err := http.Post(baseURL+"/api/local-file/mini-web?token="+url.QueryEscape(m.token), "application/json", bytes.NewReader(payload))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer okResp.Body.Close()
+	if okResp.StatusCode != http.StatusOK {
+		t.Fatalf("valid HTML grant status = %d, want 200", okResp.StatusCode)
+	}
+	var granted struct {
+		OK       bool   `json:"ok"`
+		URL      string `json:"url"`
+		FileURL  string `json:"fileUrl"`
+		FileName string `json:"fileName"`
+	}
+	if err := json.NewDecoder(okResp.Body).Decode(&granted); err != nil {
+		t.Fatalf("decode grant response: %v", err)
+	}
+	if !granted.OK || !strings.HasPrefix(granted.URL, "/local/mini-web/") || !strings.HasPrefix(granted.FileURL, "file://") || granted.FileName != "report.html" {
+		t.Fatalf("unexpected grant response: %+v", granted)
+	}
+
+	// Serve HTML: must inject page-bridge.js, keep relative stylesheet, rewrite external link.
+	pageResp, err := http.Get(baseURL + granted.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pageResp.Body.Close()
+	body, _ := io.ReadAll(pageResp.Body)
+	bodyStr := string(body)
+	if pageResp.StatusCode != http.StatusOK {
+		t.Fatalf("serve HTML status = %d, want 200", pageResp.StatusCode)
+	}
+	for _, want := range []string{"__AZUR_PAGE_CFG__", "/runtime/page-bridge.js", `href="style.css"`, `/p/mini-web/https/example.com/page`, "Hello Local"} {
+		if !strings.Contains(bodyStr, want) {
+			t.Fatalf("served HTML missing %q in:\n%s", want, bodyStr)
+		}
+	}
+
+	// Sibling CSS must load cleanly.
+	cssURL := strings.TrimSuffix(granted.URL, "report.html") + "style.css"
+	cssResp, err := http.Get(baseURL + cssURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cssResp.Body.Close()
+	cssBody, _ := io.ReadAll(cssResp.Body)
+	if cssResp.StatusCode != http.StatusOK || !strings.Contains(string(cssBody), "teal") {
+		t.Fatalf("sibling CSS status=%d body=%q", cssResp.StatusCode, string(cssBody))
+	}
+
+	// Encoded traversal must be blocked.
+	travURL := strings.TrimSuffix(granted.URL, "report.html") + "%2e%2e%2fsecret.txt"
+	travResp, err := http.Get(baseURL + travURL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = travResp.Body.Close()
+	if travResp.StatusCode != http.StatusForbidden && travResp.StatusCode != http.StatusNotFound {
+		t.Fatalf("traversal status = %d, want 403 or 404", travResp.StatusCode)
+	}
+}

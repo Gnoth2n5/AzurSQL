@@ -377,43 +377,45 @@ const pageBridgeJS = `(function() {
   }
 
   // Scope document.cookie writes to the proxy origin/path so domain=/secure cookies are accepted by WebView2
-  var cookieScopePath = '/p/' + encodeURIComponent(pluginId) + '/' + parsedTarget.protocol.replace(':', '') + '/' + parsedTarget.host;
-  try {
-    var cookieProto = Document.prototype;
-    var origCookieDesc = Object.getOwnPropertyDescriptor(cookieProto, 'cookie');
-    if (!origCookieDesc && window.HTMLDocument && HTMLDocument.prototype) {
-      cookieProto = HTMLDocument.prototype;
-      origCookieDesc = Object.getOwnPropertyDescriptor(cookieProto, 'cookie');
-    }
-    if (origCookieDesc && origCookieDesc.get && origCookieDesc.set && origCookieDesc.configurable) {
-      Object.defineProperty(cookieProto, 'cookie', {
-        configurable: true,
-        enumerable: origCookieDesc.enumerable,
-        get: function() {
-          return origCookieDesc.get.call(this);
-        },
-        set: function(val) {
-          var parts = String(val || '').split(';');
-          var out = [parts[0].trim()];
-          for (var i = 1; i < parts.length; i++) {
-            var attr = parts[i].trim();
-            if (!attr) continue;
-            var low = attr.toLowerCase();
-            if (low.indexOf('domain=') === 0 || low.indexOf('path=') === 0 || low === 'secure') {
-              continue;
+  if (parsedTarget.protocol === 'http:' || parsedTarget.protocol === 'https:') {
+    var cookieScopePath = '/p/' + encodeURIComponent(pluginId) + '/' + parsedTarget.protocol.replace(':', '') + '/' + parsedTarget.host;
+    try {
+      var cookieProto = Document.prototype;
+      var origCookieDesc = Object.getOwnPropertyDescriptor(cookieProto, 'cookie');
+      if (!origCookieDesc && window.HTMLDocument && HTMLDocument.prototype) {
+        cookieProto = HTMLDocument.prototype;
+        origCookieDesc = Object.getOwnPropertyDescriptor(cookieProto, 'cookie');
+      }
+      if (origCookieDesc && origCookieDesc.get && origCookieDesc.set && origCookieDesc.configurable) {
+        Object.defineProperty(cookieProto, 'cookie', {
+          configurable: true,
+          enumerable: origCookieDesc.enumerable,
+          get: function() {
+            return origCookieDesc.get.call(this);
+          },
+          set: function(val) {
+            var parts = String(val || '').split(';');
+            var out = [parts[0].trim()];
+            for (var i = 1; i < parts.length; i++) {
+              var attr = parts[i].trim();
+              if (!attr) continue;
+              var low = attr.toLowerCase();
+              if (low.indexOf('domain=') === 0 || low.indexOf('path=') === 0 || low === 'secure') {
+                continue;
+              }
+              if (low === 'samesite=none') {
+                out.push('SameSite=Lax');
+                continue;
+              }
+              out.push(attr);
             }
-            if (low === 'samesite=none') {
-              out.push('SameSite=Lax');
-              continue;
-            }
-            out.push(attr);
+            out.push('path=' + cookieScopePath);
+            return origCookieDesc.set.call(this, out.join('; '));
           }
-          out.push('path=' + cookieScopePath);
-          return origCookieDesc.set.call(this, out.join('; '));
-        }
-      });
-    }
-  } catch (e) {}
+        });
+      }
+    } catch (e) {}
+  }
 
   function toProxyUrl(raw) {
     if (!raw || typeof raw !== 'string') return raw;
@@ -421,7 +423,8 @@ const pageBridgeJS = `(function() {
     if (!trimmed || trimmed.charAt(0) === '#' || /^(javascript|mailto|tel|data|blob):/i.test(trimmed)) {
       return raw;
     }
-    if (trimmed.indexOf(proxyOrigin + '/p/') === 0 || trimmed.indexOf('/p/') === 0) {
+    if (trimmed.indexOf(proxyOrigin + '/p/') === 0 || trimmed.indexOf('/p/') === 0 ||
+        trimmed.indexOf(proxyOrigin + '/local/') === 0 || trimmed.indexOf('/local/') === 0) {
       return raw;
     }
     if (trimmed.indexOf(proxyOrigin + '/ext-') === 0 || trimmed.indexOf(proxyOrigin + '/api/') === 0 || trimmed.indexOf(proxyOrigin + '/runtime/') === 0) {

@@ -214,6 +214,22 @@ func (a *ConnectionAPI) ChooseDirectory(title string) (string, error) {
 	})
 }
 
+func (a *ConnectionAPI) ChooseHTMLFile(title string) (string, error) {
+	if a.ctx == nil {
+		return "", errors.New("wails context unavailable")
+	}
+	if strings.TrimSpace(title) == "" {
+		title = "Open HTML File"
+	}
+	return runtime.OpenFileDialog(a.ctx, runtime.OpenDialogOptions{
+		Title: title,
+		Filters: []runtime.FileFilter{
+			{DisplayName: "HTML Files (*.html, *.htm)", Pattern: "*.html;*.htm"},
+			{DisplayName: "All Files (*.*)", Pattern: "*.*"},
+		},
+	})
+}
+
 func (a *ConnectionAPI) DiscoverTNS(customPath string) (TNSDiscovery, error) {
 	start := time.Now()
 	if strings.TrimSpace(customPath) == "" {

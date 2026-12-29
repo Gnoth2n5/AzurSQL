@@ -106,6 +106,19 @@ async function onMessage(ev: MessageEvent) {
         '*'
       )
     }
+  } else if (d.type === 'azur:browse-html-file') {
+    try {
+      const path = await azurApi.chooseHTMLFile(String(d.title || 'Open HTML File'))
+      frameRef.value?.contentWindow?.postMessage(
+        { type: 'azur:browse-html-file-result', reqId: d.reqId, path: path || '' },
+        '*'
+      )
+    } catch (e) {
+      frameRef.value?.contentWindow?.postMessage(
+        { type: 'azur:browse-html-file-result', reqId: d.reqId, path: '', error: e instanceof Error ? e.message : String(e) },
+        '*'
+      )
+    }
   } else if (d.type === 'azur:copy-text') {
     try {
       await navigator.clipboard.writeText(String(d.text ?? ''))

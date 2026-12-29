@@ -35,12 +35,14 @@ type Manager struct {
 	dataDir    string
 	token      string
 
-	mu           sync.RWMutex
-	baseURL      string
-	server       *http.Server
-	proxyClients map[string]*pluginHTTPClient
-	proxyOpts    map[string]ProxyOptions
-	localDB      *localDBService
+	mu              sync.RWMutex
+	baseURL         string
+	server          *http.Server
+	proxyClients    map[string]*pluginHTTPClient
+	proxyOpts       map[string]ProxyOptions
+	localGrants     map[string]string
+	localGrantOrder []string
+	localDB         *localDBService
 }
 
 func NewManager(pluginsDir, dataDir string) *Manager {
@@ -52,6 +54,7 @@ func NewManager(pluginsDir, dataDir string) *Manager {
 		token:        hex.EncodeToString(b),
 		proxyClients: make(map[string]*pluginHTTPClient),
 		proxyOpts:    make(map[string]ProxyOptions),
+		localGrants:  make(map[string]string),
 		localDB:      newLocalDBService(filepath.Join(dataDir, "local-db"), filepath.Join(dataDir, "export")),
 	}
 }
@@ -176,6 +179,8 @@ func (m *Manager) EnsureStarted() (string, error) {
 	mux.HandleFunc("/api/extensions/", m.handleExtensionsAPI)
 	mux.HandleFunc("/api/ext-storage/", m.handleExtStorage)
 	mux.HandleFunc("/api/localdb/", m.handleLocalDB)
+	mux.HandleFunc("/api/local-file/", m.handleLocalFileGrant)
+	mux.HandleFunc("/local/", m.handleLocalFileServe)
 	mux.HandleFunc("/api/log/", m.handlePluginLog)
 	mux.HandleFunc("/ext-raw/", m.handleExtRaw)
 	mux.HandleFunc("/ext-bg/", m.handleExtBackground)
