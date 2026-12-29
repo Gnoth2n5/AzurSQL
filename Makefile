@@ -1,4 +1,4 @@
-.PHONY: test smoke smoke-win frontend-install frontend-build winres build-win package-win serve-update clean
+.PHONY: test smoke smoke-win frontend-install frontend-build winres webview-host build-win package-win serve-update clean
 
 APP_NAME := AzurSQL.exe
 OUT_DIR  := build/bin
@@ -24,11 +24,23 @@ winres:
 	go run ./cmd/gen-winres
 	go run github.com/tc-hib/go-winres@latest make --in build/windows/winres.json --out rsrc --arch amd64
 
+webview-host:
+	@if command -v x86_64-w64-mingw32-g++ >/dev/null 2>&1; then \
+		mkdir -p plugins/mini-web && \
+		x86_64-w64-mingw32-g++ -std=c++17 -O2 -Wall -Wextra -D_WIN64 -DWIN32_LEAN_AND_MEAN \
+			-Itools/webview-host/third_party tools/webview-host/src/webview_host.cpp \
+			-o plugins/mini-web/webview-host.exe \
+			-municode -mwindows -static -static-libgcc -static-libstdc++ -s \
+			-lole32 -luuid -lshell32 -lshlwapi -lgdi32 -luser32 -lkernel32 -ladvapi32; \
+	else \
+		echo "Skipping webview-host (x86_64-w64-mingw32-g++ not found)"; \
+	fi
+
 build-win: frontend-build
 	mkdir -p $(OUT_DIR)
 	CGO_ENABLED=0 GOOS=windows GOARCH=amd64 go build -tags desktop,production -ldflags="-H windowsgui -s -w" -o $(OUT_DIR)/$(APP_NAME) .
 
-package-win: winres build-win
+package-win: winres webview-host build-win
 	rm -rf $(PORTABLE_DIR)
 	mkdir -p $(PORTABLE_DIR)
 	cp $(OUT_DIR)/$(APP_NAME) $(PORTABLE_DIR)/$(APP_NAME)

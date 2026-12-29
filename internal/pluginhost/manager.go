@@ -42,6 +42,7 @@ type Manager struct {
 	proxyOpts       map[string]ProxyOptions
 	localGrants     map[string]string
 	localGrantOrder []string
+	nativeBridges   map[string]*nativeWebBridge
 	localDB         *localDBService
 }
 
@@ -49,13 +50,14 @@ func NewManager(pluginsDir, dataDir string) *Manager {
 	b := make([]byte, 16)
 	_, _ = rand.Read(b)
 	return &Manager{
-		pluginsDir:   pluginsDir,
-		dataDir:      dataDir,
-		token:        hex.EncodeToString(b),
-		proxyClients: make(map[string]*pluginHTTPClient),
-		proxyOpts:    make(map[string]ProxyOptions),
-		localGrants:  make(map[string]string),
-		localDB:      newLocalDBService(filepath.Join(dataDir, "local-db"), filepath.Join(dataDir, "export")),
+		pluginsDir:    pluginsDir,
+		dataDir:       dataDir,
+		token:         hex.EncodeToString(b),
+		proxyClients:  make(map[string]*pluginHTTPClient),
+		proxyOpts:     make(map[string]ProxyOptions),
+		localGrants:   make(map[string]string),
+		nativeBridges: make(map[string]*nativeWebBridge),
+		localDB:       newLocalDBService(filepath.Join(dataDir, "local-db"), filepath.Join(dataDir, "export")),
 	}
 }
 
@@ -180,6 +182,7 @@ func (m *Manager) EnsureStarted() (string, error) {
 	mux.HandleFunc("/api/ext-storage/", m.handleExtStorage)
 	mux.HandleFunc("/api/localdb/", m.handleLocalDB)
 	mux.HandleFunc("/api/local-file/", m.handleLocalFileGrant)
+	mux.HandleFunc("/api/native-web/", m.handleNativeWeb)
 	mux.HandleFunc("/local/", m.handleLocalFileServe)
 	mux.HandleFunc("/api/log/", m.handlePluginLog)
 	mux.HandleFunc("/ext-raw/", m.handleExtRaw)
@@ -253,7 +256,15 @@ func (m *Manager) Close() {
 	srv := m.server
 	m.server = nil
 	m.baseURL = ""
+	bridges := make([]*nativeWebBridge, 0, len(m.nativeBridges))
+	for _, b := range m.nativeBridges {
+		bridges = append(bridges, b)
+	}
+	m.nativeBridges = make(map[string]*nativeWebBridge)
 	m.mu.Unlock()
+	for _, b := range bridges {
+		b.close()
+	}
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()

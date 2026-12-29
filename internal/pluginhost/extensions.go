@@ -201,13 +201,15 @@ func (m *Manager) SetExtensionEnabled(pluginID, extID string, enabled bool) erro
 		return errors.New("invalid plugin or extension id")
 	}
 	m.mu.Lock()
-	defer m.mu.Unlock()
 	states := m.loadExtState(pluginID)
 	states[extID] = enabled
-	if err := m.saveExtState(pluginID, states); err != nil {
+	err := m.saveExtState(pluginID, states)
+	m.mu.Unlock()
+	if err != nil {
 		return err
 	}
 	applog.Info("MINIWEB", "Extension %s (%s) enabled=%v", extID, pluginID, enabled)
+	m.syncNativeExtensions(pluginID)
 	return nil
 }
 
@@ -258,6 +260,7 @@ func (m *Manager) InstallExtensionDir(pluginID, srcDir string) (ExtensionInfo, e
 		return ExtensionInfo{}, err
 	}
 	applog.Info("MINIWEB", "Installed extension %q (%s) into %s (content_scripts=%d)", info.Name, info.ID, pluginID, len(info.ContentScripts))
+	m.syncNativeExtensions(pluginID)
 	return info, nil
 }
 

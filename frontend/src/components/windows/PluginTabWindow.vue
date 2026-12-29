@@ -13,8 +13,52 @@ const props = defineProps<{
 const connStore = useConnectionStore()
 const toast = useToastStore()
 const frameRef = ref<HTMLIFrameElement | null>(null)
+const hasAppOverlay = ref(false)
+let overlayObserver: MutationObserver | null = null
+let frameResizeObserver: ResizeObserver | null = null
+let rectRafId: number | null = null
+
+const OVERLAY_SEL = '[role="dialog"], .menu-drop, .tb-split-drop, .ctx-menu, .sb-ctx'
 
 const tabObj = computed(() => connStore.tabs.find((t) => t.tabId === props.tabId) ?? null)
+
+function refreshOverlayState() {
+  const next = Boolean(document.querySelector(OVERLAY_SEL))
+  if (next !== hasAppOverlay.value) {
+    hasAppOverlay.value = next
+  }
+}
+
+function scheduleSyncHostRect() {
+  if (rectRafId !== null) return
+  rectRafId = requestAnimationFrame(() => {
+    rectRafId = null
+    syncHostRectToFrame()
+  })
+}
+
+function syncHostRectToFrame() {
+  const el = frameRef.value
+  if (!el?.contentWindow) return
+  const r = el.getBoundingClientRect()
+  const visible = Boolean(props.active && !connStore.pluginsHidden && !hasAppOverlay.value && r.width > 0 && r.height > 0)
+  try {
+    el.contentWindow.postMessage(
+      {
+        type: 'azur:host-rect',
+        x: r.left,
+        y: r.top,
+        width: r.width,
+        height: r.height,
+        dpr: window.devicePixelRatio || 1,
+        visible
+      },
+      '*'
+    )
+  } catch {
+    // ignore before load
+  }
+}
 
 function syncThemeToFrame() {
   try {
@@ -57,6 +101,7 @@ function onFrameLoad() {
   syncThemeToFrame()
   syncSettingsToFrame()
   flushPendingAction()
+  scheduleSyncHostRect()
 }
 
 async function onMessage(ev: MessageEvent) {
@@ -66,6 +111,8 @@ async function onMessage(ev: MessageEvent) {
 
   if (d.type === 'azur:boss-key') {
     connStore.togglePluginBossKey()
+  } else if (d.type === 'azur:request-host-rect') {
+    scheduleSyncHostRect()
   } else if (d.type === 'azur:set-tab-title' && typeof d.title === 'string' && tabObj.value) {
     const clean = d.title.trim()
     if (clean) tabObj.value.title = clean
@@ -186,11 +233,12 @@ async function onMessage(ev: MessageEvent) {
 }
 
 watch(
-  () => props.active,
-  (isActive) => {
+  () => [props.active, connStore.pluginsHidden, hasAppOverlay.value, connStore.settingsOpen, connStore.logonOpen],
+  ([isActive]) => {
     if (!isActive && frameRef.value && document.activeElement === frameRef.value) {
       frameRef.value.blur()
     }
+    scheduleSyncHostRect()
   }
 )
 
@@ -215,11 +263,58 @@ watch(
   }
 )
 
+watch(
+  () => frameRef.value,
+  (el, prev) => {
+    if (prev && frameResizeObserver) frameResizeObserver.unobserve(prev)
+    if (el && frameResizeObserver) frameResizeObserver.observe(el)
+    scheduleSyncHostRect()
+  }
+)
+
 onMounted(() => {
   window.addEventListener('message', onMessage)
+  window.addEventListener('resize', scheduleSyncHostRect)
+  if (typeof ResizeObserver !== 'undefined') {
+    frameResizeObserver = new ResizeObserver(scheduleSyncHostRect)
+    if (frameRef.value) frameResizeObserver.observe(frameRef.value)
+  }
+  overlayObserver = new MutationObserver(() => {
+    refreshOverlayState()
+  })
+  overlayObserver.observe(document.body, { childList: true, subtree: true })
+  refreshOverlayState()
+  scheduleSyncHostRect()
 })
 
 onUnmounted(() => {
+  const pid = tabObj.value?.pluginId || ''
+  const pUrl = tabObj.value?.pluginUrl || ''
+  if (pid === 'mini-web' && pUrl) {
+    try {
+      const u = new URL(pUrl)
+      const tok = u.searchParams.get('token') || ''
+      if (tok) {
+        void fetch(`${u.origin}/api/native-web/${encodeURIComponent(pid)}/cmd?token=${encodeURIComponent(tok)}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ cmd: 'quit' }),
+          keepalive: true
+        }).catch(() => {})
+      }
+    } catch {
+      // ignore invalid URL
+    }
+  }
+  if (rectRafId !== null) {
+    cancelAnimationFrame(rectRafId)
+    rectRafId = null
+  }
+  overlayObserver?.disconnect()
+  overlayObserver = null
+  frameResizeObserver?.disconnect()
+  frameResizeObserver = null
+  window.removeEventListener('resize', scheduleSyncHostRect)
   window.removeEventListener('message', onMessage)
 })
 </script>

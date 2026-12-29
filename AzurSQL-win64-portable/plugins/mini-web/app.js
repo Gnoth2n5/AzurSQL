@@ -15,7 +15,8 @@
     theme: 'ide',
     fontSize: 14,
     contrast: 1.0,
-    zen: false
+    zen: false,
+    engine: 'auto' // 'auto' | 'native' | 'proxy'
   };
   var extensions = [];
   var lastNavUrl = '';
@@ -23,6 +24,11 @@
   var pendingRestore = null;
   var browseHtmlResolvers = {};
   var browseHtmlSeq = 1;
+  var nativeAvailable = false;
+  var nativeES = null;
+  var nativeExtStatus = {};
+  var nativeActivePage = false;
+  var hostRect = { x: 0, y: 0, width: 0, height: 0, dpr: window.devicePixelRatio || 1, visible: false };
 
   var $ = function (id) { return document.getElementById(id); };
   var toolbar = $('toolbar');
@@ -35,7 +41,10 @@
   var startExtHint = $('start-ext-hint');
   var urlInput = $('url-input');
   var urlHistoryList = $('url-history');
+  var stageEl = document.querySelector('.mw-stage');
   var pageFrame = $('page-frame');
+  var nativePh = $('native-placeholder');
+  var btnEngine = $('btn-engine');
   var btnNoImg = $('btn-noimg');
   var btnNoCSS = $('btn-nocss');
   var btnAdBlock = $('btn-adblock');
@@ -161,16 +170,128 @@
     saveDebounceTimer = setTimeout(saveState, 600);
   }
 
+  function isNativeMode() {
+    if (!nativeAvailable) return false;
+    return state.engine !== 'proxy';
+  }
+
+  function toLocalFileUrl(raw) {
+    var s = stripQuotes(raw);
+    if (/^file:\/\//i.test(s)) return s;
+    var slashed = s.replace(/\\/g, '/');
+    if (slashed.indexOf('//') === 0) return 'file:' + slashed;
+    if (slashed.charAt(0) === '/') return 'file://' + slashed;
+    return 'file:///' + slashed;
+  }
+
+  function sendNativeCmd(payload) {
+    return fetch(apiUrl('/api/native-web/' + encodeURIComponent(pluginId) + '/cmd'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload || {})
+    }).then(function (r) {
+      if (!r.ok) {
+        return r.text().then(function (t) {
+          var d = null;
+          try { d = JSON.parse(t); } catch (e) {}
+          throw new Error((d && d.error) || t || ('HTTP ' + r.status));
+        });
+      }
+      return r.json();
+    });
+  }
+
+  function syncNativeBounds() {
+    if (!isNativeMode()) {
+      nativePh.classList.add('hidden');
+      pageFrame.classList.remove('hidden');
+      return;
+    }
+    pageFrame.classList.add('hidden');
+    var sr = stageEl.getBoundingClientRect();
+    var dpr = hostRect.dpr || window.devicePixelRatio || 1;
+    var overlayBlocking = !startView.classList.contains('hidden') ||
+      !extMgrBox.classList.contains('hidden') ||
+      !extSubBg.classList.contains('hidden');
+    var wantVis = !!(hostRect.visible && nativeActivePage && !overlayBlocking && sr.width > 10 && sr.height > 10);
+    nativePh.classList.toggle('hidden', !nativeActivePage || wantVis || !startView.classList.contains('hidden'));
+    var bx = Math.round((hostRect.x + sr.left) * dpr);
+    var by = Math.round((hostRect.y + sr.top) * dpr);
+    var bw = Math.round(sr.width * dpr);
+    var bh = Math.round(sr.height * dpr);
+    sendNativeCmd({ cmd: 'set-bounds', x: bx, y: by, w: bw, h: bh, visible: wantVis }).catch(function () {});
+  }
+
+  function ensureNativeEventStream() {
+    if (nativeES || !isNativeMode()) return;
+    try {
+      nativeES = new EventSource(apiUrl('/api/native-web/' + encodeURIComponent(pluginId) + '/events'));
+      nativeES.onmessage = function (ev) {
+        var d = null;
+        try { d = JSON.parse(ev.data); } catch (e) { return; }
+        if (!d || !d.event) return;
+        if (d.event === 'ready') {
+          showNotice('Native WebView2 ready (Pixiv & extensions enabled)', 2200);
+          syncProxyOpts();
+          pushStyleToPage();
+          syncNativeBounds();
+        } else if (d.event === 'nav-start') {
+          setLoading(true);
+        } else if (d.event === 'nav-done') {
+          setLoading(false);
+          if (d.url && d.url !== 'about:blank') {
+            recordUrl(d.url);
+            lastNavUrl = d.url;
+          }
+          if (d.title) {
+            // keep IDE tab title stealthy (don't leak novel title to tab bar)
+          }
+        } else if (d.event === 'scroll' && d.url && typeof d.y === 'number') {
+          if (lastNavUrl && d.url !== lastNavUrl) return;
+          if (!state.scrollMap || typeof state.scrollMap !== 'object' || Array.isArray(state.scrollMap)) {
+            state.scrollMap = {};
+          }
+          state.scrollMap[d.url] = Math.max(0, Math.round(d.y));
+          saveStateDebounced();
+        } else if (d.event === 'boss-key') {
+          window.parent.postMessage({ type: 'azur:boss-key' }, '*');
+        } else if (d.event === 'zen') {
+          toggleZen();
+        } else if (d.event === 'ext-sync' && Array.isArray(d.items)) {
+          nativeExtStatus = {};
+          d.items.forEach(function (it) {
+            if (it && it.id) nativeExtStatus[it.id] = it;
+          });
+        } else if (d.event === 'data-cleared') {
+          showNotice('Native WebView2 cookies & cache cleared.', 2800);
+        } else if (d.event === 'error' && d.message) {
+          setLoading(false);
+          showNotice(d.message, 4500);
+          pluginLog('ERROR', 'Native WebView2 error', d.message);
+        }
+      };
+    } catch (e) {
+      pluginLog('WARN', 'EventSource unavailable', e && e.message);
+    }
+  }
+
   function restoreScrollForUrl(url, explicitY) {
     if (!url) return;
     var y = explicitY !== undefined ? Number(explicitY) : Number(state.scrollMap && state.scrollMap[url]);
     if (!y || y <= 0) return;
+    if (isNativeMode()) {
+      sendNativeCmd({ cmd: 'restore-scroll', url: url, y: Math.round(y) }).catch(function () {});
+      return;
+    }
     try {
       pageFrame.contentWindow.postMessage({ type: 'miniweb:restore-scroll', url: url, y: y }, '*');
     } catch (e) {}
   }
 
   function syncProxyOpts() {
+    if (isNativeMode()) {
+      return sendNativeCmd({ cmd: 'set-opts', noImg: !!state.noImg, noCSS: !!state.noCSS, adBlock: !!state.adBlock }).catch(function () {});
+    }
     return fetch(apiUrl('/api/proxy-opts/' + encodeURIComponent(pluginId)), {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
@@ -181,6 +302,18 @@
   }
 
   function pushStyleToPage() {
+    if (isNativeMode()) {
+      sendNativeCmd({
+        cmd: 'set-style',
+        noImg: !!state.noImg,
+        noCSS: !!state.noCSS,
+        readerCss: !!state.readerCss,
+        theme: state.theme,
+        fontSize: state.fontSize,
+        contrast: state.contrast
+      }).catch(function () {});
+      return;
+    }
     try {
       pageFrame.contentWindow.postMessage({
         type: 'miniweb:style',
@@ -222,6 +355,12 @@
     btnNoCSS.classList.toggle('active', !!state.noCSS);
     btnAdBlock.classList.toggle('active', !!state.adBlock);
     btnReader.classList.toggle('active', !!state.readerCss);
+    btnEngine.disabled = !nativeAvailable;
+    btnEngine.textContent = isNativeMode() ? 'Native' : 'Proxy';
+    btnEngine.classList.toggle('active', isNativeMode());
+    btnEngine.title = nativeAvailable
+      ? (isNativeMode() ? 'Using Native WebView2 (click to switch to Proxy iframe)' : 'Using Proxy iframe (click to switch to Native WebView2)')
+      : 'webview-host.exe unavailable — using Proxy iframe';
     selTheme.value = state.theme || 'ide';
     rngContrast.value = String(state.contrast ?? 1);
     toolbar.classList.toggle('hidden', !!state.zen);
@@ -234,6 +373,7 @@
       urlHistoryList.appendChild(opt);
     });
     renderStartView();
+    if (nativeAvailable) syncNativeBounds();
   }
 
   function recordUrl(u) {
@@ -252,9 +392,49 @@
     var raw = stripQuotes(targetUrl);
     if (!raw) {
       state.currentUrl = '';
+      nativeActivePage = false;
       setLoading(false);
       renderToolbarState();
       urlInput.focus();
+      return;
+    }
+    if (isNativeMode()) {
+      var navTarget = isLocalHtmlInput(raw)
+        ? toLocalFileUrl(raw)
+        : (/^https?:\/\//i.test(raw) ? raw : 'https://' + raw);
+      nativeActivePage = true;
+      setLoading(true);
+      recordUrl(navTarget);
+      ensureNativeEventStream();
+      var savedScroll = pendingRestore && pendingRestore.url === navTarget ? pendingRestore.y : 0;
+      pendingRestore = null;
+      sendNativeCmd({ cmd: 'set-opts', noImg: !!state.noImg, noCSS: !!state.noCSS, adBlock: !!state.adBlock })
+        .then(function () {
+          return sendNativeCmd({
+            cmd: 'set-style',
+            noImg: !!state.noImg,
+            noCSS: !!state.noCSS,
+            readerCss: !!state.readerCss,
+            theme: state.theme,
+            fontSize: state.fontSize,
+            contrast: state.contrast
+          });
+        })
+        .then(function () {
+          if (savedScroll > 0) return sendNativeCmd({ cmd: 'restore-scroll', url: navTarget, y: Math.round(savedScroll) });
+        })
+        .then(function () {
+          return sendNativeCmd({ cmd: 'navigate', url: navTarget });
+        })
+        .then(function () {
+          syncNativeBounds();
+        })
+        .catch(function (err) {
+          setLoading(false);
+          var em = (err && err.message) || 'Native WebView2 navigation failed';
+          showNotice(em, 4500);
+          pluginLog('ERROR', 'Native navigate failed', em);
+        });
       return;
     }
     if (isLocalHtmlInput(raw)) {
@@ -308,6 +488,10 @@
   function closePopovers() {
     extPopupBox.classList.add('hidden');
     extMgrBox.classList.add('hidden');
+    if (isNativeMode()) {
+      sendNativeCmd({ cmd: 'close-ext-popup' }).catch(function () {});
+      syncNativeBounds();
+    }
   }
 
   function renderExtensions() {
@@ -316,7 +500,7 @@
     bgHosts.innerHTML = '';
 
     extensions.forEach(function (ext) {
-      if (ext.enabled && ext.hasBackground) {
+      if (!isNativeMode() && ext.enabled && ext.hasBackground) {
         var bg = document.createElement('iframe');
         bg.src = apiUrl('/ext-bg/' + encodeURIComponent(pluginId) + '/' + encodeURIComponent(ext.id));
         bgHosts.appendChild(bg);
@@ -336,6 +520,24 @@
         btn.appendChild(lbl);
         btn.addEventListener('click', function (ev) {
           ev.stopPropagation();
+          if (isNativeMode()) {
+            extMgrBox.classList.add('hidden');
+            var br = btn.getBoundingClientRect();
+            var dpr = hostRect.dpr || window.devicePixelRatio || 1;
+            ensureNativeEventStream();
+            sendNativeCmd({
+              cmd: 'open-ext-popup',
+              id: ext.id,
+              popupPath: ext.popupPath,
+              x: Math.round((hostRect.x + br.left) * dpr),
+              y: Math.round((hostRect.y + br.bottom + 4) * dpr),
+              w: Math.round(360 * dpr),
+              h: Math.round(480 * dpr)
+            }).catch(function (err) {
+              showNotice((err && err.message) || 'Cannot open extension popup', 3500);
+            });
+            return;
+          }
           var wasOpen = !extPopupBox.classList.contains('hidden') && extPopupTitle.textContent === ext.name;
           closePopovers();
           if (!wasOpen) {
@@ -407,12 +609,45 @@
   }
 
   // Event wiring
-  $('btn-back').addEventListener('click', function () { try { pageFrame.contentWindow.history.back(); } catch (e) {} });
-  $('btn-fwd').addEventListener('click', function () { try { pageFrame.contentWindow.history.forward(); } catch (e) {} });
+  $('btn-back').addEventListener('click', function () {
+    if (isNativeMode()) { sendNativeCmd({ cmd: 'back' }).catch(function () {}); return; }
+    try { pageFrame.contentWindow.history.back(); } catch (e) {}
+  });
+  $('btn-fwd').addEventListener('click', function () {
+    if (isNativeMode()) { sendNativeCmd({ cmd: 'forward' }).catch(function () {}); return; }
+    try { pageFrame.contentWindow.history.forward(); } catch (e) {}
+  });
   $('btn-reload').addEventListener('click', function () {
     if (!state.currentUrl) return;
     setLoading(true);
+    if (isNativeMode()) { sendNativeCmd({ cmd: 'reload' }).catch(function () { setLoading(false); }); return; }
     try { pageFrame.contentWindow.location.reload(); } catch (e) { setLoading(false); }
+  });
+  $('btn-engine').addEventListener('click', function () {
+    if (!nativeAvailable) return;
+    var next = isNativeMode() ? 'proxy' : 'native';
+    state.engine = next;
+    saveState();
+    if (next === 'proxy') {
+      sendNativeCmd({ cmd: 'hide' }).catch(function () {});
+      nativePh.classList.add('hidden');
+      pageFrame.classList.remove('hidden');
+    } else {
+      pageFrame.src = 'about:blank';
+      pageFrame.classList.add('hidden');
+      ensureNativeEventStream();
+    }
+    renderExtensions();
+    renderToolbarState();
+    showNotice('Switched to ' + (next === 'native' ? 'Native WebView2' : 'Proxy iframe') + ' mode.', 2000);
+    if (state.currentUrl) navigate(state.currentUrl);
+  });
+  $('btn-clear-data').addEventListener('click', function () {
+    if (isNativeMode()) {
+      sendNativeCmd({ cmd: 'clear-data' }).catch(function (e) { showNotice(e.message, 3500); });
+    } else {
+      showNotice('Switch to Native mode to clear WebView2 cookies.', 2500);
+    }
   });
   $('btn-go').addEventListener('click', function () { navigate(urlInput.value); });
   $('btn-open-file').addEventListener('click', function () {
@@ -499,11 +734,12 @@
     if (!wasOpen) {
       loadExtensions();
       extMgrBox.classList.remove('hidden');
+      syncNativeBounds();
     }
   });
-  $('btn-close-popup').addEventListener('click', function () { extPopupBox.classList.add('hidden'); });
-  $('btn-close-mgr').addEventListener('click', function () { extMgrBox.classList.add('hidden'); });
-  $('btn-close-sub').addEventListener('click', function () { extSubBg.classList.add('hidden'); extSubFrame.src = 'about:blank'; });
+  $('btn-close-popup').addEventListener('click', function () { extPopupBox.classList.add('hidden'); syncNativeBounds(); });
+  $('btn-close-mgr').addEventListener('click', function () { extMgrBox.classList.add('hidden'); syncNativeBounds(); });
+  $('btn-close-sub').addEventListener('click', function () { extSubBg.classList.add('hidden'); extSubFrame.src = 'about:blank'; syncNativeBounds(); });
   $('btn-reload-ext').addEventListener('click', function () {
     loadExtensions().then(function () { showNotice('Reloaded extensions list.'); });
   });
@@ -541,6 +777,16 @@
           if (d.vars[k]) rs.setProperty(map[k], d.vars[k]);
         });
       }
+    } else if (d.type === 'azur:host-rect') {
+      hostRect = {
+        x: Number(d.x) || 0,
+        y: Number(d.y) || 0,
+        width: Number(d.width) || 0,
+        height: Number(d.height) || 0,
+        dpr: Number(d.dpr) || window.devicePixelRatio || 1,
+        visible: !!d.visible
+      };
+      syncNativeBounds();
     } else if (d.type === 'azur:boss-key') {
       window.parent.postMessage({ type: 'azur:boss-key' }, '*');
     } else if (d.type === 'miniweb:zen') {
@@ -616,23 +862,41 @@
     }
   });
 
-  // Boot: restore saved state & extensions; navigate only if user had a saved URL
-  fetch(apiUrl('/api/storage/' + encodeURIComponent(pluginId)))
-    .then(function (r) { return r.json(); })
-    .then(function (saved) {
+  if (typeof ResizeObserver !== 'undefined' && stageEl) {
+    new ResizeObserver(function () { if (isNativeMode()) syncNativeBounds(); }).observe(stageEl);
+  }
+  window.addEventListener('pagehide', function () {
+    if (isNativeMode()) {
+      sendNativeCmd({ cmd: 'hide' }).catch(function () {});
+    }
+  });
+
+  // Boot: check native engine availability + restore saved state & extensions
+  Promise.all([
+    fetch(apiUrl('/api/storage/' + encodeURIComponent(pluginId))).then(function (r) { return r.json(); }).catch(function () { return null; }),
+    fetch(apiUrl('/api/native-web/' + encodeURIComponent(pluginId) + '/status')).then(function (r) { return r.json(); }).catch(function () { return null; })
+  ])
+    .then(function (results) {
+      var saved = results[0];
+      var nat = results[1];
       if (saved && typeof saved === 'object') {
         Object.assign(state, saved);
       }
       if (!state.scrollMap || typeof state.scrollMap !== 'object' || Array.isArray(state.scrollMap)) {
         state.scrollMap = {};
       }
+      nativeAvailable = !!(nat && nat.available);
+      if (nativeAvailable && state.engine === 'auto') {
+        state.engine = 'native';
+      }
     })
-    .catch(function () {})
     .finally(function () {
-      pluginLog('INFO', 'Mini-Web UI booted', state.currentUrl ? ('lastUrl=' + state.currentUrl) : 'start-view');
+      pluginLog('INFO', 'Mini-Web UI booted', 'engine=' + (isNativeMode() ? 'native' : 'proxy') + (state.currentUrl ? (' lastUrl=' + state.currentUrl) : ' start-view'));
       renderToolbarState();
       urlInput.value = state.currentUrl || '';
+      if (isNativeMode()) ensureNativeEventStream();
       loadExtensions();
+      window.parent.postMessage({ type: 'azur:request-host-rect' }, '*');
       if (state.currentUrl) {
         var savedY = Number(state.scrollMap && state.scrollMap[state.currentUrl]) || 0;
         pendingRestore = savedY > 0 ? { url: state.currentUrl, y: savedY } : null;

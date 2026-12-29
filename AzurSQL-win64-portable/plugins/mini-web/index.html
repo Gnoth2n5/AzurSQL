@@ -17,6 +17,7 @@
       <datalist id="url-history"></datalist>
       <button id="btn-go" class="mw-btn mw-primary">Go</button>
       <button id="btn-open-file" class="mw-btn" title="Open local HTML file (.html / .htm)">File</button>
+      <button id="btn-engine" class="mw-btn" title="Switch engine: Native WebView2 (full login &amp; extensions) / Proxy iframe">Proxy</button>
 
       <div class="mw-sep"></div>
 
@@ -74,6 +75,7 @@
         </div>
       </div>
       <iframe id="page-frame" class="mw-frame" src="about:blank"></iframe>
+      <div id="native-placeholder" class="mw-native-ph hidden">Native WebView2 active — temporarily hidden while menu or overlay is open.</div>
     </div>
 
     <!-- Extension Popup Popover -->
@@ -106,6 +108,7 @@
         <button id="btn-add-ext" class="mw-btn mw-primary">+ Add Folder...</button>
         <button id="btn-open-ext-dir" class="mw-btn">Open Folder</button>
         <button id="btn-reload-ext" class="mw-btn">Reload</button>
+        <button id="btn-clear-data" class="mw-btn" title="Clear Native WebView2 cookies and cache">Clear Cookies</button>
       </div>
       <div id="ext-list" class="mw-ext-list"></div>
       <div class="mw-mgr-hint">

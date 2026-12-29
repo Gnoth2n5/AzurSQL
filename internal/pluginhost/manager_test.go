@@ -795,3 +795,62 @@ func TestLocalHTMLFileGrantAndServe(t *testing.T) {
 		t.Fatalf("traversal status = %d, want 403 or 404", travResp.StatusCode)
 	}
 }
+
+func TestNativeWebStatusAndAuth(t *testing.T) {
+	pluginsDir := t.TempDir()
+	m := NewManager(pluginsDir, t.TempDir())
+	defer m.Close()
+	baseURL, err := m.EnsureStarted()
+	if err != nil {
+		t.Fatalf("EnsureStarted: %v", err)
+	}
+
+	// Missing token must be rejected.
+	noTok, err := http.Get(baseURL + "/api/native-web/mini-web/status")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = noTok.Body.Close()
+	if noTok.StatusCode != http.StatusForbidden {
+		t.Fatalf("missing token status = %d, want 403", noTok.StatusCode)
+	}
+
+	// Absent webview-host.exe -> available: false.
+	resp, err := http.Get(baseURL + "/api/native-web/mini-web/status?token=" + url.QueryEscape(m.token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var st struct {
+		Available bool `json:"available"`
+		Running   bool `json:"running"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&st); err != nil {
+		_ = resp.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if st.Available || st.Running {
+		t.Fatalf("expected unavailable when exe missing, got %+v", st)
+	}
+
+	// Present webview-host.exe -> available: true.
+	mwDir := filepath.Join(pluginsDir, "mini-web")
+	if err := os.MkdirAll(mwDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(mwDir, "webview-host.exe"), []byte("MZ"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	resp2, err := http.Get(baseURL + "/api/native-web/mini-web/status?token=" + url.QueryEscape(m.token))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := json.NewDecoder(resp2.Body).Decode(&st); err != nil {
+		_ = resp2.Body.Close()
+		t.Fatal(err)
+	}
+	_ = resp2.Body.Close()
+	if !st.Available {
+		t.Fatalf("expected available=true when exe exists, got %+v", st)
+	}
+}
