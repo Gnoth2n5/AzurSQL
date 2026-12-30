@@ -49,7 +49,8 @@ export interface FormatInResult {
   autoWrappedColumn: boolean
 }
 
-const PLAIN_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
+export const PLAIN_NUMBER_RE = /^-?(?:0|[1-9]\d*)(?:\.\d+)?$/
+export const NUMERIC_LITERAL_RE = /^-?\d+(?:\.\d+)?$/
 
 function formatChunkBody(items: string[], itemsPerLine: number): string {
   const lines: string[] = []
@@ -59,7 +60,7 @@ function formatChunkBody(items: string[], itemsPerLine: number): string {
   return lines.join(',\n  ')
 }
 
-function sqlQuote(v: string): string {
+export function sqlQuote(v: string): string {
   return `'${v.replace(/'/g, "''")}'`
 }
 

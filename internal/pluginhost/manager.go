@@ -1,13 +1,13 @@
 package pluginhost
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"html"
 	"io"
 	"mime"
 	"net"
@@ -16,7 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
-	"sort"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -26,24 +26,19 @@ import (
 
 const defaultPluginListenAddr = "127.0.0.1:47821"
 
-var reHeadClose = regexp.MustCompile(`(?i)</head>`)
+var reHeadOpen = regexp.MustCompile(`(?i)<head[^>]*>`)
 
-// Manager discovers external plugins under PluginsDir and serves them plus an optional
-// loopback proxy / Chrome extension runtime over 127.0.0.1:0.
+// Manager discovers external plugins under PluginsDir and serves them over loopback 127.0.0.1.
 type Manager struct {
 	pluginsDir string
 	dataDir    string
 	token      string
 
-	mu              sync.RWMutex
-	baseURL         string
-	server          *http.Server
-	proxyClients    map[string]*pluginHTTPClient
-	proxyOpts       map[string]ProxyOptions
-	localGrants     map[string]string
-	localGrantOrder []string
-	nativeBridges   map[string]*nativeWebBridge
-	localDB         *localDBService
+	mu            sync.RWMutex
+	baseURL       string
+	server        *http.Server
+	nativeBridges map[string]*nativeWebBridge
+	localDB       *localDBService
 }
 
 func NewManager(pluginsDir, dataDir string) *Manager {
@@ -53,9 +48,6 @@ func NewManager(pluginsDir, dataDir string) *Manager {
 		pluginsDir:    pluginsDir,
 		dataDir:       dataDir,
 		token:         hex.EncodeToString(b),
-		proxyClients:  make(map[string]*pluginHTTPClient),
-		proxyOpts:     make(map[string]ProxyOptions),
-		localGrants:   make(map[string]string),
 		nativeBridges: make(map[string]*nativeWebBridge),
 		localDB:       newLocalDBService(filepath.Join(dataDir, "local-db"), filepath.Join(dataDir, "export")),
 	}
@@ -135,8 +127,8 @@ func (m *Manager) ListPlugins() ([]PluginManifest, error) {
 		pm.Dir = dir
 		list = append(list, pm)
 	}
-	sort.Slice(list, func(i, j int) bool {
-		return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name)
+	slices.SortFunc(list, func(a, b PluginManifest) int {
+		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
 	return list, nil
 }
@@ -157,7 +149,7 @@ func (m *Manager) findPlugin(pluginID string) (PluginManifest, error) {
 	return PluginManifest{}, fmt.Errorf("plugin %q not found", pluginID)
 }
 
-// EnsureStarted lazily starts the loopback-only HTTP server on 127.0.0.1:0.
+// EnsureStarted lazily starts the loopback-only HTTP server on 127.0.0.1.
 func (m *Manager) EnsureStarted() (string, error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -173,24 +165,13 @@ func (m *Manager) EnsureStarted() (string, error) {
 		}
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("/runtime/ext-shim.js", m.handleRuntimeJS(extShimJS))
-	mux.HandleFunc("/runtime/page-bridge.js", m.handleRuntimeJS(pageBridgeJS))
 	mux.HandleFunc("/plugin/", m.handlePluginStatic)
 	mux.HandleFunc("/api/storage/", m.handlePluginStorage)
-	mux.HandleFunc("/api/proxy-opts/", m.handleProxyOpts)
 	mux.HandleFunc("/api/extensions/", m.handleExtensionsAPI)
-	mux.HandleFunc("/api/ext-storage/", m.handleExtStorage)
 	mux.HandleFunc("/api/localdb/", m.handleLocalDB)
-	mux.HandleFunc("/api/local-file/", m.handleLocalFileGrant)
 	mux.HandleFunc("/api/native-web/", m.handleNativeWeb)
-	mux.HandleFunc("/local/", m.handleLocalFileServe)
 	mux.HandleFunc("/api/log/", m.handlePluginLog)
 	mux.HandleFunc("/ext-raw/", m.handleExtRaw)
-	mux.HandleFunc("/ext-bg/", m.handleExtBackground)
-	mux.HandleFunc("/ext-content/", m.handleExtContent)
-	mux.HandleFunc("/ext-fetch", m.handleExtFetch)
-	mux.HandleFunc("/p/", m.handleProxy)
-	mux.HandleFunc("/", m.handleRootFallback)
 
 	srv := &http.Server{Handler: mux}
 	m.server = srv
@@ -272,47 +253,6 @@ func (m *Manager) Close() {
 	}
 	if m.localDB != nil {
 		m.localDB.CloseAll()
-	}
-}
-
-func (m *Manager) handleRootFallback(w http.ResponseWriter, r *http.Request) {
-	p := r.URL.Path
-	if p == "/" || strings.HasPrefix(p, "/api/") || strings.HasPrefix(p, "/plugin/") ||
-		strings.HasPrefix(p, "/runtime/") || strings.HasPrefix(p, "/ext-") {
-		http.NotFound(w, r)
-		return
-	}
-	refTarget, pluginID, ok := extractProxiedURL(r.Header.Get("Referer"))
-	if !ok {
-		if p != "/favicon.ico" {
-			applog.Warn("MINIWEB", "Unmatched local request %s %s (referer=%q)", r.Method, r.URL.RequestURI(), r.Header.Get("Referer"))
-		}
-		http.NotFound(w, r)
-		return
-	}
-	resolved := refTarget.ResolveReference(&url.URL{Path: p, RawQuery: r.URL.RawQuery})
-	proxiedPath := buildProxyPath(pluginID, resolved)
-	if r.Method == http.MethodGet && isDocumentNavigationRequest(r) {
-		http.Redirect(w, r, proxiedPath, http.StatusFound)
-		return
-	}
-	parsedProxy, err := url.Parse(proxiedPath)
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	r2 := r.Clone(r.Context())
-	r2.URL.Path = parsedProxy.Path
-	r2.URL.RawPath = parsedProxy.RawPath
-	r2.URL.RawQuery = parsedProxy.RawQuery
-	m.handleProxy(w, r2)
-}
-
-func (m *Manager) handleRuntimeJS(code string) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/javascript; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = io.WriteString(w, code)
 	}
 }
 
@@ -445,33 +385,6 @@ func (m *Manager) handlePluginLog(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
-func (m *Manager) handleProxyOpts(w http.ResponseWriter, r *http.Request) {
-	if !m.authorizeQueryOrHeader(r) {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	pluginID := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/proxy-opts/"), "/")
-	if !isSafeID(pluginID) {
-		http.NotFound(w, r)
-		return
-	}
-	if r.Method == http.MethodGet {
-		writeJSON(w, m.getProxyOptions(pluginID))
-		return
-	}
-	if r.Method == http.MethodPut || r.Method == http.MethodPost {
-		var o ProxyOptions
-		if err := json.NewDecoder(io.LimitReader(r.Body, 64*1024)).Decode(&o); err != nil {
-			http.Error(w, err.Error(), http.StatusBadRequest)
-			return
-		}
-		m.setProxyOptions(pluginID, o)
-		writeJSON(w, o)
-		return
-	}
-	http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-}
-
 func (m *Manager) handleExtensionsAPI(w http.ResponseWriter, r *http.Request) {
 	if !m.authorizeQueryOrHeader(r) {
 		http.Error(w, "forbidden", http.StatusForbidden)
@@ -506,57 +419,6 @@ func (m *Manager) handleExtensionsAPI(w http.ResponseWriter, r *http.Request) {
 	http.NotFound(w, r)
 }
 
-func (m *Manager) handleExtStorage(w http.ResponseWriter, r *http.Request) {
-	trimmed := strings.Trim(strings.TrimPrefix(r.URL.Path, "/api/ext-storage/"), "/")
-	parts := strings.Split(trimmed, "/")
-	if len(parts) != 3 || !isSafeID(parts[0]) || !isSafeID(parts[1]) || (parts[2] != "local" && parts[2] != "sync") {
-		http.NotFound(w, r)
-		return
-	}
-	filePath := filepath.Join(m.dataDir, "plugins", parts[0], "ext_storage", parts[1], parts[2]+".json")
-	m.handleJSONFileStorage(w, r, filePath)
-}
-
-func (m *Manager) handleExtBackground(w http.ResponseWriter, r *http.Request) {
-	if r.URL.Query().Get("token") != m.token {
-		http.Error(w, "forbidden", http.StatusForbidden)
-		return
-	}
-	trimmed := strings.Trim(strings.TrimPrefix(r.URL.Path, "/ext-bg/"), "/")
-	parts := strings.SplitN(trimmed, "/", 2)
-	if len(parts) != 2 || !isSafeID(parts[0]) || !isSafeID(parts[1]) {
-		http.NotFound(w, r)
-		return
-	}
-	exts, err := m.ListExtensions(parts[0])
-	if err != nil {
-		http.NotFound(w, r)
-		return
-	}
-	for _, ext := range exts {
-		if ext.ID == parts[1] && ext.Enabled && ext.BackgroundScript != "" {
-			cfgJSON, _ := json.Marshal(map[string]string{
-				"pluginId": parts[0],
-				"extId":    ext.ID,
-				"token":    m.token,
-				"role":     "background",
-			})
-			w.Header().Set("Content-Type", "text/html; charset=utf-8")
-			w.Header().Set("Cache-Control", "no-store")
-			_, _ = fmt.Fprintf(w,
-				`<!doctype html><html><head><meta charset="utf-8"><script>window.__AZUR_SHIM_CFG__=%s;</script><script src="/runtime/ext-shim.js"></script></head><body><script src="/ext-raw/%s/%s/%s?token=%s"></script></body></html>`,
-				string(cfgJSON),
-				html.EscapeString(url.PathEscape(parts[0])),
-				html.EscapeString(url.PathEscape(ext.ID)),
-				html.EscapeString(ext.BackgroundScript),
-				html.EscapeString(url.QueryEscape(m.token)),
-			)
-			return
-		}
-	}
-	http.NotFound(w, r)
-}
-
 func (m *Manager) handleExtRaw(w http.ResponseWriter, r *http.Request) {
 	trimmed := strings.TrimPrefix(r.URL.Path, "/ext-raw/")
 	parts := strings.SplitN(trimmed, "/", 3)
@@ -573,35 +435,6 @@ func (m *Manager) handleExtRaw(w http.ResponseWriter, r *http.Request) {
 	fullPath, ok := resolveUnder(extRoot, rel)
 	if !ok {
 		http.NotFound(w, r)
-		return
-	}
-	if strings.EqualFold(filepath.Ext(fullPath), ".html") {
-		raw, err := os.ReadFile(fullPath)
-		if err != nil {
-			http.NotFound(w, r)
-			return
-		}
-		cfgJSON, _ := json.Marshal(map[string]string{
-			"pluginId":  pluginID,
-			"extId":     extID,
-			"token":     m.token,
-			"role":      "popup",
-			"targetUrl": r.URL.Query().Get("target"),
-		})
-		inject := `<script>window.__AZUR_SHIM_CFG__=` + string(cfgJSON) + `;</script><script src="/runtime/ext-shim.js"></script>`
-		txt := string(raw)
-		if reHeadClose.MatchString(txt) {
-			loc := reHeadClose.FindStringIndex(txt)
-			txt = txt[:loc[0]] + inject + txt[loc[0]:]
-		} else if reHeadOpen.MatchString(txt) {
-			loc := reHeadOpen.FindStringIndex(txt)
-			txt = txt[:loc[1]] + inject + txt[loc[1]:]
-		} else {
-			txt = inject + txt
-		}
-		w.Header().Set("Content-Type", "text/html; charset=utf-8")
-		w.Header().Set("Cache-Control", "no-store")
-		_, _ = io.WriteString(w, txt)
 		return
 	}
 	serveStaticFile(w, r, fullPath)

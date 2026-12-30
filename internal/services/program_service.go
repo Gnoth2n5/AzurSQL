@@ -6,7 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
+	"cmp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -526,16 +527,14 @@ func (p *ProgramService) CompileInvalidObjects(ctx context.Context, tabID string
 	}
 
 	sorted := append([]InvalidObject(nil), items...)
-	sort.SliceStable(sorted, func(i, j int) bool {
-		oi := invalidCompileOrder[strings.ToUpper(sorted[i].ObjectType)]
-		oj := invalidCompileOrder[strings.ToUpper(sorted[j].ObjectType)]
-		if oi != oj {
-			return oi < oj
+	slices.SortStableFunc(sorted, func(a, b InvalidObject) int {
+		if c := cmp.Compare(invalidCompileOrder[strings.ToUpper(a.ObjectType)], invalidCompileOrder[strings.ToUpper(b.ObjectType)]); c != 0 {
+			return c
 		}
-		if sorted[i].Owner != sorted[j].Owner {
-			return sorted[i].Owner < sorted[j].Owner
+		if c := cmp.Compare(a.Owner, b.Owner); c != 0 {
+			return c
 		}
-		return sorted[i].ObjectName < sorted[j].ObjectName
+		return cmp.Compare(a.ObjectName, b.ObjectName)
 	})
 
 	runCtx, cancel := context.WithCancel(ctx)

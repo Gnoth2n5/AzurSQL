@@ -342,7 +342,6 @@ export const useTestStore = defineStore('test', () => {
     cancelTestTab,
     openExplainPlan,
     runExplainPlan,
-    loadSnapshots,
     savePlanSnapshot,
     deletePlanSnapshot,
     selectCompareSnapshot

@@ -11,7 +11,7 @@ const SQL_LABEL_STOPWORDS = new Set([
   'ROW'
 ])
 
-function stripSqlCommentsAndStrings(sql: string): string {
+export function stripSqlCommentsAndStrings(sql: string): string {
   const out: string[] = new Array(sql.length)
   let i = 0
   while (i < sql.length) {

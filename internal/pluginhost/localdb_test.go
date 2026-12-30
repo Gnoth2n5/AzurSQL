@@ -167,8 +167,8 @@ func TestLocalDB_FullWorkflowAndExcelRoundTrip(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &insResp)
 	row1ID := insResp.ID
 
-	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/issues_2026/tables/issues/rows/bulk", map[string]any{
-		"rows": []map[string]any{
+	rr = doLDBReq(t, m, http.MethodPatch, "/api/localdb/dbs/issues_2026/tables/issues/rows/bulk", map[string]any{
+		"inserts": []map[string]any{
 			{"issue_no": "ISS-002", "issue_date": "2026-12-22", "plant": "F2", "title": "Label misaligned", "status": "Closed", "priority": "Low"},
 			{"issue_no": "ISS-003", "issue_date": "2026-12-24", "plant": "F6", "title": "Report blank", "status": "Open", "priority": "Medium"},
 		},
@@ -567,8 +567,8 @@ func TestLocalDB_BulkPatchAndImportSkip(t *testing.T) {
 	tbl := tblResp.Name
 
 	// Seed 2 rows
-	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/paste_db/tables/"+tbl+"/rows/bulk", map[string]any{
-		"rows": []map[string]any{
+	rr = doLDBReq(t, m, http.MethodPatch, "/api/localdb/dbs/paste_db/tables/"+tbl+"/rows/bulk", map[string]any{
+		"inserts": []map[string]any{
 			{"code": "TC01", "note": "old1", "qty": 1},
 			{"code": "TC02", "note": "old2", "qty": 2},
 		},
@@ -700,8 +700,8 @@ func TestLocalDB_BulkPatchInsertedIDsAndDeletes(t *testing.T) {
 	_ = json.Unmarshal(rr.Body.Bytes(), &tblResp)
 	tbl := tblResp.Name
 
-	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/undo_db/tables/"+tbl+"/rows/bulk", map[string]any{
-		"rows": []map[string]any{
+	rr = doLDBReq(t, m, http.MethodPatch, "/api/localdb/dbs/undo_db/tables/"+tbl+"/rows/bulk", map[string]any{
+		"inserts": []map[string]any{
 			{"code": "TC01", "qty": 10},
 		},
 	})

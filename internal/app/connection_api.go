@@ -9,7 +9,8 @@ import (
 	"os/exec"
 	"path/filepath"
 	stdruntime "runtime"
-	"sort"
+	"cmp"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -615,8 +616,8 @@ func (a *ConnectionAPI) ListCustomThemes() ([]CustomThemeFile, error) {
 			RawJSON:  string(raw),
 		})
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return out[i].FileName < out[j].FileName
+	slices.SortFunc(out, func(a, b CustomThemeFile) int {
+		return cmp.Compare(a.FileName, b.FileName)
 	})
 	return out, nil
 }

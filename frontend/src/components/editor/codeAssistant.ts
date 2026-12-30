@@ -95,7 +95,7 @@ function maskCommentsAndStrings(sql: string): string {
   return out.join('')
 }
 
-function extractCurrentStatement(fullText: string, cursorOffset: number): { text: string; cursorInStmt: number } {
+export function extractCurrentStatement(fullText: string, cursorOffset: number): { text: string; cursorInStmt: number } {
   const masked = maskCommentsAndStrings(fullText)
   let stmtStart = 0
   for (let i = 0; i < masked.length; i++) {

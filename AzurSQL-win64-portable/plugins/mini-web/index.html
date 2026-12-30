@@ -17,7 +17,6 @@
       <datalist id="url-history"></datalist>
       <button id="btn-go" class="mw-btn mw-primary">Go</button>
       <button id="btn-open-file" class="mw-btn" title="Open local HTML file (.html / .htm)">File</button>
-      <button id="btn-engine" class="mw-btn" title="Switch engine: Native WebView2 (full login &amp; extensions) / Proxy iframe">Proxy</button>
 
       <div class="mw-sep"></div>
 
@@ -61,12 +60,12 @@
     <div id="status-bar" class="mw-status hidden"></div>
     <div id="loading-bar" class="mw-loading hidden"></div>
 
-    <!-- Main Proxied Content Frame -->
+    <!-- Main Native WebView2 Stage -->
     <div class="mw-stage">
       <div id="start-view" class="mw-start hidden">
         <div class="mw-start-card">
           <div class="mw-start-title">Mini-Web Reader</div>
-          <div class="mw-start-sub">Enter any URL or local <code>.html</code> path above (or click <b>File</b>). Supports Windows System Proxy / PAC, No-Img, AdBlock, Reader CSS &amp; unpacked Chrome extensions.</div>
+          <div class="mw-start-sub">Enter any URL or local <code>.html</code> path above (or click <b>File</b>). Powered by Native WebView2 with full login, No-Img, AdBlock, Reader CSS &amp; unpacked Chrome extensions.</div>
           <div id="start-history-wrap" class="mw-start-sec hidden">
             <div class="mw-start-lbl">Recent Pages</div>
             <div id="start-history" class="mw-start-hist"></div>
@@ -74,28 +73,7 @@
           <div id="start-ext-hint" class="mw-start-ext"></div>
         </div>
       </div>
-      <iframe id="page-frame" class="mw-frame" src="about:blank"></iframe>
       <div id="native-placeholder" class="mw-native-ph hidden">Native WebView2 active — temporarily hidden while menu or overlay is open.</div>
-    </div>
-
-    <!-- Extension Popup Popover -->
-    <div id="ext-popup-box" class="mw-popover hidden">
-      <div class="mw-pop-hdr">
-        <span id="ext-popup-title">Extension</span>
-        <button id="btn-close-popup" class="mw-x">×</button>
-      </div>
-      <iframe id="ext-popup-frame" class="mw-pop-frame" src="about:blank"></iframe>
-    </div>
-
-    <!-- Extension Sub-Window Modal (e.g. Name Manager / Exclude / Cache) -->
-    <div id="ext-sub-backdrop" class="mw-modal-bg hidden">
-      <div class="mw-modal">
-        <div class="mw-pop-hdr">
-          <span id="ext-sub-title">Extension Window</span>
-          <button id="btn-close-sub" class="mw-x">×</button>
-        </div>
-        <iframe id="ext-sub-frame" class="mw-sub-frame" src="about:blank"></iframe>
-      </div>
     </div>
 
     <!-- Extensions Manager Popover -->
@@ -115,9 +93,6 @@
         Drop any unpacked Chrome extension folder (with manifest.json) into <code>plugins/mini-web/extensions/</code> or click <b>+ Add Folder...</b>
       </div>
     </div>
-
-    <!-- Hidden Extension Background Workers -->
-    <div id="bg-hosts" class="mw-bg-hosts"></div>
   </div>
 
   <script src="app.js"></script>

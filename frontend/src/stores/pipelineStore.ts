@@ -1035,9 +1035,7 @@ export const usePipelineStore = defineStore('pipeline', () => {
   return {
     definitions,
     loaded,
-    tabsMap,
     ensureTabState,
-    loadDefinitions,
     openPipelineTab,
     selectPipeline,
     markConfigDirty,

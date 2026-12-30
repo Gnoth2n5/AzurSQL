@@ -2,6 +2,7 @@ package pluginhost
 
 import (
 	"bytes"
+	"cmp"
 	"crypto/rand"
 	"database/sql"
 	"encoding/hex"
@@ -17,7 +18,6 @@ import (
 	"regexp"
 	stdruntime "runtime"
 	"slices"
-	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -410,8 +410,8 @@ func (s *localDBService) listDBs() ([]LocalDBInfo, error) {
 		}
 		out = append(out, info)
 	}
-	sort.Slice(out, func(i, j int) bool {
-		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+	slices.SortFunc(out, func(a, b LocalDBInfo) int {
+		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
 	return out, nil
 }
@@ -1758,69 +1758,6 @@ func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request,
 		default:
 			writeJSONError(w, http.StatusMethodNotAllowed, "method not allowed")
 		}
-		return
-	}
-
-	// POST /rows/bulk
-	if len(rest) == 1 && rest[0] == "bulk" && r.Method == http.MethodPost {
-		var req struct {
-			Rows []map[string]any `json:"rows"`
-		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); err != nil {
-			writeJSONError(w, http.StatusBadRequest, err.Error())
-			return
-		}
-		if len(req.Rows) == 0 {
-			writeJSON(w, map[string]any{"inserted": 0})
-			return
-		}
-		now := time.Now().Format("2006-01-02 15:04:05")
-		colNames := []string{"_row_order", "_created_at", "_updated_at"}
-		ph := []string{"?", "?", "?"}
-		for _, c := range cols {
-			if c.Type == "image" {
-				continue
-			}
-			colNames = append(colNames, quoteIdent(c.Name))
-			ph = append(ph, "?")
-		}
-		insSQL := fmt.Sprintf("INSERT INTO %s (%s) VALUES (%s)", qt, strings.Join(colNames, ", "), strings.Join(ph, ", "))
-		tx, err := db.Begin()
-		if err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		var maxOrd float64
-		_ = tx.QueryRow("SELECT COALESCE(MAX(_row_order), 0) FROM " + qt).Scan(&maxOrd)
-		stmt, err := tx.Prepare(insSQL)
-		if err != nil {
-			_ = tx.Rollback()
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		defer stmt.Close()
-		inserted := 0
-		for i, rec := range req.Rows {
-			args := make([]any, 0, len(colNames))
-			args = append(args, maxOrd+float64(i+1)*1000.0, now, now)
-			for _, c := range cols {
-				if c.Type == "image" {
-					continue
-				}
-				args = append(args, coerceCellValue(c.Type, rec[c.Name]))
-			}
-			if _, err := stmt.Exec(args...); err != nil {
-				_ = tx.Rollback()
-				writeJSONError(w, http.StatusInternalServerError, err.Error())
-				return
-			}
-			inserted++
-		}
-		if err := tx.Commit(); err != nil {
-			writeJSONError(w, http.StatusInternalServerError, err.Error())
-			return
-		}
-		writeJSON(w, map[string]any{"inserted": inserted})
 		return
 	}
 

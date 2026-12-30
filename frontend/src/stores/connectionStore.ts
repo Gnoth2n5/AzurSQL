@@ -991,7 +991,6 @@ export const useConnectionStore = defineStore('connection', () => {
     updateTabSession,
     getUncommittedTx,
     recordUncommittedEdits,
-    clearUncommittedTx,
     refreshPlugins,
     openPluginTab,
     openPluginTabWithAction,

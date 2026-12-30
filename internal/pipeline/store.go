@@ -6,7 +6,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
-	"sort"
+	"cmp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -110,13 +111,11 @@ func (s *Store) List() (ListResult, error) {
 		res.Pipelines = append(res.Pipelines, def)
 	}
 
-	sort.Slice(res.Pipelines, func(i, j int) bool {
-		li := strings.ToLower(res.Pipelines[i].Name)
-		lj := strings.ToLower(res.Pipelines[j].Name)
-		if li == lj {
-			return res.Pipelines[i].ID < res.Pipelines[j].ID
+	slices.SortFunc(res.Pipelines, func(a, b Definition) int {
+		if c := cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)); c != 0 {
+			return c
 		}
-		return li < lj
+		return cmp.Compare(a.ID, b.ID)
 	})
 
 	return res, nil

@@ -603,8 +603,6 @@ export const useToolsStore = defineStore('tools', () => {
   }
 
   return {
-    searchMap,
-    monitorMap,
     searchPresets,
     historyModalOpen,
     historyQuery,

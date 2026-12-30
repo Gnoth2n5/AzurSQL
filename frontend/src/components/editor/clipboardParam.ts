@@ -1,3 +1,5 @@
+import { NUMERIC_LITERAL_RE, sqlQuote } from './sqlInHelper'
+
 export interface ClipTokenMatch {
   kind: 'clip' | 'named'
   slotName: string
@@ -29,7 +31,6 @@ export type ClipExpandResult =
       error: string
     }
 
-const PLAIN_NUMBER_RE = /^-?\d+(?:\.\d+)?$/
 const MAX_SLOT_NAME_LEN = 24
 
 function isIdentStart(ch: string): boolean {
@@ -42,10 +43,6 @@ function isIdentChar(ch: string): boolean {
 
 function isPrevIdentChar(ch: string): boolean {
   return isIdentChar(ch) || ch === '$' || ch === '#'
-}
-
-function sqlQuote(val: string): string {
-  return `'${val.replace(/'/g, "''")}'`
 }
 
 /**
@@ -214,7 +211,7 @@ export function expandClipboardParams(
     }
     if (m.numeric) {
       for (const v of vals) {
-        if (!PLAIN_NUMBER_RE.test(v.trim())) {
+        if (!NUMERIC_LITERAL_RE.test(v.trim())) {
           const base = m.kind === 'clip' ? 'CLIP' : m.slotName
           return {
             ok: false,

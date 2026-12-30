@@ -241,7 +241,6 @@ export const useBrowserStore = defineStore('browser', () => {
     removeTableTab,
     openObjectByIdentifier,
     refreshOwnersAndMeta,
-    loadGroup,
     toggleGroup,
     reloadExpandedGroups,
     tableKey,

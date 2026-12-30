@@ -2945,57 +2945,31 @@
   }
 
   // ===== Export Modal =====
+  var EXPORT_TOKEN_RE = /\{\{\s*([A-Za-z0-9_]+)\s*\}\}|\$\{\s*([A-Za-z0-9_]+)\s*\}/g;
   function hasExportTokens(raw) {
     return /\{\{\s*[A-Za-z0-9_]+\s*\}\}|\$\{\s*[A-Za-z0-9_]+\s*\}/.test(String(raw || ''));
   }
 
   function sanitizeFilenameSeg(raw) {
-    return String(raw || '')
-      .trim()
-      .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_')
-      .replace(/\s+/g, '_')
+    return String(raw || '').trim()
+      .replace(/[<>:"/\\|?*\x00-\x1f\s]+/g, '_')
       .replace(/_{2,}/g, '_')
-      .replace(/^[_.]+|[_.]+$/g, '');
+      .replace(/^[_.\-]+|[_.\-]+$/g, '');
   }
 
   function renderLocalExportName(pattern, tableName, ext) {
     var now = new Date();
-    var pad = function (n) { return String(n).padStart(2, '0'); };
-    var dateStr = '' + now.getFullYear() + pad(now.getMonth() + 1) + pad(now.getDate());
-    var timeStr = '' + pad(now.getHours()) + pad(now.getMinutes()) + pad(now.getSeconds());
-    var tsStr = dateStr + '_' + timeStr;
-    var tblSeg = sanitizeFilenameSeg(tableName || '') || 'query_result';
-    var dbStem = sanitizeFilenameSeg(String(state.activeDb || '').replace(/\.db$/i, ''));
-    var vals = {
-      TABLE: tblSeg,
-      TIMESTAMP: tsStr,
-      DATETIME: tsStr,
-      DATE: dateStr,
-      TIME: timeStr,
-      DB: dbStem,
-      DATABASE: dbStem,
-      CONN: '',
-      CONNECTION: '',
-      ENV: '',
-      SCHEMA: '',
-      OWNER: '',
-      USER: '',
-      TAB: ''
-    };
-    var tpl = String(pattern || '').trim() || '{{table}}_{{timestamp}}';
-    var base = tpl.replace(/\{\{\s*([A-Za-z0-9_]+)\s*\}\}|\$\{\s*([A-Za-z0-9_]+)\s*\}/g, function (_m, g1, g2) {
-      var k = String(g1 || g2 || '').toUpperCase();
-      return Object.prototype.hasOwnProperty.call(vals, k) ? vals[k] : '';
+    var p = function (n) { return String(n).padStart(2, '0'); };
+    var d = '' + now.getFullYear() + p(now.getMonth() + 1) + p(now.getDate());
+    var t = '' + p(now.getHours()) + p(now.getMinutes()) + p(now.getSeconds());
+    var tbl = sanitizeFilenameSeg(tableName || '') || 'query_result';
+    var db = sanitizeFilenameSeg(String(state.activeDb || '').replace(/\.db$/i, ''));
+    var vals = { TABLE: tbl, TIMESTAMP: d + '_' + t, DATETIME: d + '_' + t, DATE: d, TIME: t, DB: db, DATABASE: db };
+    var base = (String(pattern || '').trim() || '{{table}}_{{timestamp}}').replace(EXPORT_TOKEN_RE, function (_m, g1, g2) {
+      return vals[String(g1 || g2 || '').toUpperCase()] || '';
     });
     if (ext) base = base.replace(/\.(xlsx|csv|sql)$/i, '');
-    base = base
-      .replace(/[<>:"/\\|?*\x00-\x1f]+/g, '_')
-      .replace(/_{2,}/g, '_')
-      .replace(/-{2,}/g, '-')
-      .replace(/([_-])\./g, '$1')
-      .replace(/\.([_-])/g, '$1')
-      .replace(/^[_.\-\s]+|[_.\-\s]+$/g, '');
-    if (!base) base = tblSeg;
+    base = sanitizeFilenameSeg(base) || tbl;
     return ext ? base + '.' + String(ext).replace(/^\.+/, '').toLowerCase() : base;
   }
 

@@ -1,37 +1,25 @@
 package pluginhost
 
 import (
+	"cmp"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
-	"net/url"
 	"os"
 	"path/filepath"
-	"sort"
+	"slices"
 	"strings"
 
 	"azursql/internal/applog"
 )
 
 type rawChromeManifest struct {
-	ManifestVersion int               `json:"manifest_version"`
-	Name            string            `json:"name"`
-	Version         string            `json:"version"`
-	Description     string            `json:"description"`
-	Icons           map[string]string `json:"icons"`
-	ContentScripts  []struct {
-		Matches   []string `json:"matches"`
-		JS        []string `json:"js"`
-		CSS       []string `json:"css"`
-		AllFrames bool     `json:"all_frames"`
-		RunAt     string   `json:"run_at"`
-	} `json:"content_scripts"`
-	Background struct {
-		ServiceWorker string   `json:"service_worker"`
-		Scripts       []string `json:"scripts"`
-	} `json:"background"`
-	Action struct {
+	Name        string            `json:"name"`
+	Version     string            `json:"version"`
+	Description string            `json:"description"`
+	Icons       map[string]string `json:"icons"`
+	Action      struct {
 		DefaultIcon  any    `json:"default_icon"`
 		DefaultPopup string `json:"default_popup"`
 	} `json:"action"`
@@ -64,18 +52,6 @@ func pickManifestIcon(m rawChromeManifest) string {
 	return ""
 }
 
-func cleanRelPaths(paths []string) []string {
-	out := make([]string, 0, len(paths))
-	for _, p := range paths {
-		p = strings.TrimPrefix(filepath.ToSlash(filepath.Clean(strings.TrimSpace(p))), "/")
-		if p == "" || p == "." || strings.HasPrefix(p, "..") {
-			continue
-		}
-		out = append(out, p)
-	}
-	return out
-}
-
 func parseExtensionDir(id, extDir string, enabled bool) (ExtensionInfo, error) {
 	raw, err := os.ReadFile(filepath.Join(extDir, "manifest.json"))
 	if err != nil {
@@ -89,36 +65,19 @@ func parseExtensionDir(id, extDir string, enabled bool) (ExtensionInfo, error) {
 	if name == "" {
 		name = id
 	}
-	bgScript := strings.TrimPrefix(strings.TrimSpace(m.Background.ServiceWorker), "/")
-	if bgScript == "" && len(m.Background.Scripts) > 0 {
-		bgScript = strings.TrimPrefix(strings.TrimSpace(m.Background.Scripts[0]), "/")
-	}
 	popup := strings.TrimPrefix(strings.TrimSpace(m.Action.DefaultPopup), "/")
 	if popup == "" {
 		popup = strings.TrimPrefix(strings.TrimSpace(m.BrowserAction.DefaultPopup), "/")
 	}
-	cssScripts := make([]ExtensionContentScript, 0, len(m.ContentScripts))
-	for _, cs := range m.ContentScripts {
-		cssScripts = append(cssScripts, ExtensionContentScript{
-			Matches:   cs.Matches,
-			JS:        cleanRelPaths(cs.JS),
-			CSS:       cleanRelPaths(cs.CSS),
-			AllFrames: cs.AllFrames,
-			RunAt:     cs.RunAt,
-		})
-	}
 	return ExtensionInfo{
-		ID:               id,
-		Name:             name,
-		Version:          strings.TrimSpace(m.Version),
-		Description:      strings.TrimSpace(m.Description),
-		Enabled:          enabled,
-		HasBackground:    bgScript != "",
-		BackgroundScript: bgScript,
-		PopupPath:        popup,
-		IconPath:         pickManifestIcon(m),
-		ContentScripts:   cssScripts,
-		Dir:              extDir,
+		ID:          id,
+		Name:        name,
+		Version:     strings.TrimSpace(m.Version),
+		Description: strings.TrimSpace(m.Description),
+		Enabled:     enabled,
+		PopupPath:   popup,
+		IconPath:    pickManifestIcon(m),
+		Dir:         extDir,
 	}, nil
 }
 
@@ -189,8 +148,8 @@ func (m *Manager) ListExtensions(pluginID string) ([]ExtensionInfo, error) {
 		}
 		list = append(list, info)
 	}
-	sort.Slice(list, func(i, j int) bool {
-		return strings.ToLower(list[i].Name) < strings.ToLower(list[j].Name)
+	slices.SortFunc(list, func(a, b ExtensionInfo) int {
+		return cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name))
 	})
 	return list, nil
 }
@@ -259,7 +218,7 @@ func (m *Manager) InstallExtensionDir(pluginID, srcDir string) (ExtensionInfo, e
 	if err != nil {
 		return ExtensionInfo{}, err
 	}
-	applog.Info("MINIWEB", "Installed extension %q (%s) into %s (content_scripts=%d)", info.Name, info.ID, pluginID, len(info.ContentScripts))
+	applog.Info("MINIWEB", "Installed extension %q (%s) into %s", info.Name, info.ID, pluginID)
 	m.syncNativeExtensions(pluginID)
 	return info, nil
 }
@@ -300,80 +259,4 @@ func copyDirFiltered(src, dst string) error {
 		}
 		return closeErr
 	})
-}
-
-// matchURLPattern checks Chrome extension match patterns like <all_urls> or *://*.example.com/*.
-func matchURLPattern(pattern, targetURL string) bool {
-	pat := strings.TrimSpace(pattern)
-	if pat == "" {
-		return false
-	}
-	if pat == "<all_urls>" || pat == "*://*/*" || pat == "*" {
-		return true
-	}
-	u, err := url.Parse(targetURL)
-	if err != nil || u.Scheme == "" || u.Host == "" {
-		return false
-	}
-	schemeSep := strings.Index(pat, "://")
-	if schemeSep < 0 {
-		return false
-	}
-	patScheme := strings.ToLower(pat[:schemeSep])
-	if patScheme != "*" && patScheme != strings.ToLower(u.Scheme) {
-		return false
-	}
-	rest := pat[schemeSep+3:]
-	slashIdx := strings.IndexByte(rest, '/')
-	patHost := rest
-	patPath := "/*"
-	if slashIdx >= 0 {
-		patHost = rest[:slashIdx]
-		patPath = rest[slashIdx:]
-	}
-	host := strings.ToLower(u.Hostname())
-	patHost = strings.ToLower(patHost)
-	if patHost != "*" {
-		if strings.HasPrefix(patHost, "*.") {
-			suf := patHost[1:] // ".domain"
-			base := patHost[2:]
-			if host != base && !strings.HasSuffix(host, suf) {
-				return false
-			}
-		} else if host != patHost {
-			return false
-		}
-	}
-	return wildcardMatch(patPath, u.EscapedPath())
-}
-
-func wildcardMatch(pattern, str string) bool {
-	if pattern == "" || pattern == "/*" || pattern == "*" {
-		return true
-	}
-	if str == "" {
-		str = "/"
-	}
-	pi, si := 0, 0
-	starIdx, matchIdx := -1, 0
-	for si < len(str) {
-		if pi < len(pattern) && pattern[pi] == str[si] {
-			pi++
-			si++
-		} else if pi < len(pattern) && pattern[pi] == '*' {
-			starIdx = pi
-			matchIdx = si
-			pi++
-		} else if starIdx != -1 {
-			pi = starIdx + 1
-			matchIdx++
-			si = matchIdx
-		} else {
-			return false
-		}
-	}
-	for pi < len(pattern) && pattern[pi] == '*' {
-		pi++
-	}
-	return pi == len(pattern)
 }

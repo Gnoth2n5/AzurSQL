@@ -6,6 +6,8 @@ import { useClipStore } from './clipStore'
 import { useToastStore } from './toastStore'
 import { useDialogStore } from './dialogStore'
 import { formatOracleSql } from '../components/editor/sqlFormatter'
+import { extractCurrentStatement } from '../components/editor/codeAssistant'
+import { stripSqlCommentsAndStrings } from '../utils/sqlTabTitle'
 import { parseClipboardValues } from '../components/editor/sqlInHelper'
 import { expandClipboardParams, findClipParamTokens } from '../components/editor/clipboardParam'
 
@@ -59,61 +61,6 @@ function cursorToOffset(sql: string, line: number, col: number): number {
     i++
   }
   return Math.min(sql.length, i + Math.max(0, col - 1))
-}
-
-function extractStatementAtCursor(sql: string, cursorLine: number, cursorCol: number): string {
-  const offset = cursorToOffset(sql, cursorLine, cursorCol)
-  const ranges: Array<{ start: number; end: number }> = []
-  let segStart = 0
-  let i = 0
-  while (i < sql.length) {
-    const ch = sql[i]
-    const next = sql[i + 1]
-    if (ch === '-' && next === '-') {
-      i += 2
-      while (i < sql.length && sql[i] !== '\n') i++
-      continue
-    }
-    if (ch === '/' && next === '*') {
-      i += 2
-      while (i < sql.length && !(sql[i] === '*' && sql[i + 1] === '/')) i++
-      i = Math.min(sql.length, i + 2)
-      continue
-    }
-    if (ch === "'") {
-      i++
-      while (i < sql.length) {
-        if (sql[i] === "'") {
-          if (sql[i + 1] === "'") {
-            i += 2
-            continue
-          }
-          i++
-          break
-        }
-        i++
-      }
-      continue
-    }
-    if (ch === ';') {
-      ranges.push({ start: segStart, end: i })
-      segStart = i + 1
-    }
-    i++
-  }
-  if (segStart < sql.length) {
-    ranges.push({ start: segStart, end: sql.length })
-  }
-  const hit = ranges.find((r) => offset >= r.start && offset <= r.end && sql.slice(r.start, r.end).trim() !== '')
-  if (hit) return sql.slice(hit.start, hit.end)
-  for (let k = ranges.length - 1; k >= 0; k--) {
-    if (ranges[k].end <= offset) {
-      const txt = sql.slice(ranges[k].start, ranges[k].end)
-      if (txt.trim() !== '') return txt
-    }
-  }
-  const first = ranges.find((r) => sql.slice(r.start, r.end).trim() !== '')
-  return first ? sql.slice(first.start, first.end) : sql
 }
 
 export const useWorkspaceStore = defineStore('workspace', () => {
@@ -221,10 +168,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     }
 
     if (opts?.allowDmlConfirm) {
-      const stripped = sqlCandidate
-        .replace(/--[^\n]*/g, ' ')
-        .replace(/\/\*[\s\S]*?\*\//g, ' ')
-        .replace(/'(?:''|[^'])*'/g, "''")
+      const stripped = stripSqlCommentsAndStrings(sqlCandidate)
       if (/\b(UPDATE|DELETE|MERGE|INSERT)\b/i.test(stripped)) {
         const lines = res.summaries
           .map((s) => `${s.token} (${s.count} value${s.count === 1 ? '' : 's'} from ${s.sourceLabel}): ${s.preview}`)
@@ -325,11 +269,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     const selectedText = selectedTextOverride !== undefined ? selectedTextOverride : (snap?.selectedText ?? '')
     const sqlCandidate =
       selectedText.trim() ||
-      (st.autoSelect ? extractStatementAtCursor(st.sqlText, st.cursorLine, st.cursorCol) : st.sqlText)
-    const sqlToCheck = sqlCandidate
-      .replace(/--[^\n]*/g, ' ')
-      .replace(/\/\*[\s\S]*?\*\//g, ' ')
-      .replace(/'(?:''|[^'])*'/g, "''")
+      (st.autoSelect ? extractCurrentStatement(st.sqlText, cursorToOffset(st.sqlText, st.cursorLine, st.cursorCol)).text : st.sqlText)
+    const sqlToCheck = stripSqlCommentsAndStrings(sqlCandidate)
     const statements = sqlToCheck.split(';').map((s) => s.trim()).filter(Boolean)
     const envTag = (tabObj?.session?.envTag || '').trim().toUpperCase()
     const envLabel = envTag || 'current'

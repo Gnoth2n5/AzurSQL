@@ -5,7 +5,8 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"sort"
+	"cmp"
+	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -191,8 +192,8 @@ func (s *TestService) GenerateTestScript(
 		return GeneratedTestScript{}, err
 	}
 
-	sort.Slice(args, func(i, j int) bool {
-		return args[i].Sequence < args[j].Sequence
+	slices.SortFunc(args, func(a, b argMeta) int {
+		return cmp.Compare(a.Sequence, b.Sequence)
 	})
 
 	callTarget := objectName

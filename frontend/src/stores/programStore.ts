@@ -5,8 +5,7 @@ import {
   isWailsRuntime,
   type CompileError,
   type InvalidCompileOutcome,
-  type InvalidObject,
-  type SchemaCatalogSummary
+  type InvalidObject
 } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
 import { useToastStore } from './toastStore'
@@ -82,7 +81,6 @@ export const useProgramStore = defineStore('program', () => {
   // Metadata / Code Assistant cache status per profileKey
   const assistRefreshing = ref(false)
   const assistRefreshInFlight = new Set<string>()
-  const assistSummary = ref<SchemaCatalogSummary | null>(null)
   let invalidEventsHooked = false
 
   function profileKeyForTab(tabId: string): string {
@@ -572,9 +570,9 @@ export const useProgramStore = defineStore('program', () => {
       if (notify) {
         await azurApi.invalidateColumnCache(pk, '', '')
       }
-      assistSummary.value = await azurApi.refreshSchemaMetadata(tabId, pk)
+      const summary = await azurApi.refreshSchemaMetadata(tabId, pk)
       if (notify) {
-        toast.success(`Reloaded columns & schema cache (${assistSummary.value.objectCount} objects)`)
+        toast.success(`Reloaded columns & schema cache (${summary.objectCount} objects)`)
         useWorkspaceStore().triggerSuggestTabEditor(tabId)
       }
     } catch (e) {
@@ -633,7 +631,6 @@ export const useProgramStore = defineStore('program', () => {
 
   return {
     programMap,
-    diffMap,
     invalidModalOpen,
     invalidOwnerScope,
     invalidItems,
@@ -644,7 +641,6 @@ export const useProgramStore = defineStore('program', () => {
     invalidProgress,
     invalidError,
     assistRefreshing,
-    assistSummary,
     profileKeyForTab,
     ensureProgramState,
     ensureDiffState,

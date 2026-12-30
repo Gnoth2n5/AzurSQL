@@ -6,7 +6,8 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"sort"
+	"cmp"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -284,11 +285,11 @@ func (s *SearchService) StartQuickSearch(ctx context.Context, req QuickSearchReq
 
 	wg.Wait()
 
-	sort.Slice(summary.Hits, func(i, j int) bool {
-		if summary.Hits[i].TableName == summary.Hits[j].TableName {
-			return summary.Hits[i].ColumnName < summary.Hits[j].ColumnName
+	slices.SortFunc(summary.Hits, func(a, b SearchHit) int {
+		if c := cmp.Compare(a.TableName, b.TableName); c != 0 {
+			return c
 		}
-		return summary.Hits[i].TableName < summary.Hits[j].TableName
+		return cmp.Compare(a.ColumnName, b.ColumnName)
 	})
 
 	summary.ScannedTables = int(scannedCount.Load())
@@ -357,14 +358,17 @@ func discoverSearchTables(
 		return nil, err
 	}
 
-	sort.Slice(candidates, func(i, j int) bool {
-		if candidates[i].hasRows != candidates[j].hasRows {
-			return !candidates[i].hasRows
+	slices.SortFunc(candidates, func(a, b rawTbl) int {
+		if a.hasRows != b.hasRows {
+			if !a.hasRows {
+				return -1
+			}
+			return 1
 		}
-		if candidates[i].numRows != candidates[j].numRows {
-			return candidates[i].numRows < candidates[j].numRows
+		if c := cmp.Compare(a.numRows, b.numRows); c != 0 {
+			return c
 		}
-		return candidates[i].name < candidates[j].name
+		return cmp.Compare(a.name, b.name)
 	})
 
 	// Bulk-load text columns for owner
