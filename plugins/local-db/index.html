@@ -57,6 +57,13 @@
           <span id="del-rows-label">Delete</span>
         </button>
         <div class="tb-sep"></div>
+        <button id="btn-undo" class="ldb-btn icon-only" disabled title="Undo (Ctrl+Z)" aria-label="Undo">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M6 4L2.5 7.5 6 11"/><path d="M3 7.5h6.5a3.5 3.5 0 0 1 0 7H8"/></svg>
+        </button>
+        <button id="btn-redo" class="ldb-btn icon-only" disabled title="Redo (Ctrl+Y)" aria-label="Redo">
+          <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M10 4l3.5 3.5L10 11"/><path d="M13 7.5H6.5a3.5 3.5 0 0 0 0 7H8"/></svg>
+        </button>
+        <div class="tb-sep"></div>
         <button id="btn-columns" class="ldb-btn" title="Manage Columns">
           <svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.5"><rect x="2" y="3" width="12" height="10" rx="1.2"/><path d="M6 3v10M10 3v10"/></svg>
           <span>Columns</span>
@@ -89,6 +96,12 @@
         </div>
         <div id="active-filter-chips" class="active-filter-chips"></div>
         <button id="btn-clear-filters" class="ldb-mini-btn hidden">Clear Filters</button>
+      </div>
+
+      <!-- Cell Value / Formula Bar -->
+      <div id="cell-bar" class="ldb-cell-bar hidden">
+        <span id="cb-ref" class="cb-ref mono" title="Active cell or selected range">—</span>
+        <textarea id="cb-input" class="cb-input" rows="1" spellcheck="false" placeholder="Select a cell to view or edit..." title="Enter: Save &amp; move down • Shift+Enter / Alt+Enter: New line • Esc: Cancel"></textarea>
       </div>
 
       <!-- Grid Container or Empty State -->
@@ -132,6 +145,7 @@
       <!-- Virtual Scroll Footer -->
       <footer id="pager" class="ldb-pager hidden">
         <span id="pager-info" class="mono">0 row(s)</span>
+        <span id="selection-stats" class="selection-stats mono hidden"></span>
         <div class="pager-controls">
           <button id="btn-load-more" class="ldb-mini-btn hidden">Load +2,000</button>
           <button id="btn-load-all" class="ldb-mini-btn hidden">Load All</button>

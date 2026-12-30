@@ -1824,7 +1824,7 @@ func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request,
 		return
 	}
 
-	// PATCH /rows/bulk — atomic batch update + optional append inserts (used by Excel smart paste / clear column)
+	// PATCH /rows/bulk — atomic batch update + optional append inserts + deletes (Excel smart paste / undo-redo)
 	if len(rest) == 1 && rest[0] == "bulk" && r.Method == http.MethodPatch {
 		var req struct {
 			Updates []struct {
@@ -1832,13 +1832,14 @@ func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request,
 				Values map[string]any `json:"values"`
 			} `json:"updates"`
 			Inserts []map[string]any `json:"inserts"`
+			Deletes []int64          `json:"deletes"`
 		}
 		if err := json.NewDecoder(io.LimitReader(r.Body, 8<<20)).Decode(&req); err != nil {
 			writeJSONError(w, http.StatusBadRequest, err.Error())
 			return
 		}
-		if len(req.Updates) == 0 && len(req.Inserts) == 0 {
-			writeJSON(w, map[string]any{"updated": 0, "inserted": 0})
+		if len(req.Updates) == 0 && len(req.Inserts) == 0 && len(req.Deletes) == 0 {
+			writeJSON(w, map[string]any{"updated": 0, "inserted": 0, "deleted": 0, "insertedIds": []int64{}})
 			return
 		}
 		now := time.Now().Format("2006-01-02 15:04:05")
@@ -1880,6 +1881,7 @@ func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request,
 		}
 
 		inserted := 0
+		insertedIDs := make([]int64, 0, len(req.Inserts))
 		if len(req.Inserts) > 0 {
 			colNames := []string{"_row_order", "_created_at", "_updated_at"}
 			ph := []string{"?", "?", "?"}
@@ -1909,19 +1911,46 @@ func (s *localDBService) handleRowsRoute(w http.ResponseWriter, r *http.Request,
 					}
 					args = append(args, coerceCellValue(c.Type, rec[c.Name]))
 				}
-				if _, err := stmt.Exec(args...); err != nil {
+				res, err := stmt.Exec(args...)
+				if err != nil {
 					_ = tx.Rollback()
 					writeJSONError(w, http.StatusInternalServerError, err.Error())
 					return
 				}
+				lid, _ := res.LastInsertId()
+				insertedIDs = append(insertedIDs, lid)
 				inserted++
 			}
 		}
+
+		deleted := int64(0)
+		if len(req.Deletes) > 0 {
+			ph := make([]string, len(req.Deletes))
+			delArgs := make([]any, len(req.Deletes))
+			for i, id := range req.Deletes {
+				ph[i] = "?"
+				delArgs[i] = id
+			}
+			attArgs := append([]any{tableName}, delArgs...)
+			if _, err := tx.Exec(fmt.Sprintf("DELETE FROM _ldb_attachments WHERE table_name = ? AND row_id IN (%s)", strings.Join(ph, ",")), attArgs...); err != nil {
+				_ = tx.Rollback()
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			res, err := tx.Exec(fmt.Sprintf("DELETE FROM %s WHERE _id IN (%s)", qt, strings.Join(ph, ",")), delArgs...)
+			if err != nil {
+				_ = tx.Rollback()
+				writeJSONError(w, http.StatusInternalServerError, err.Error())
+				return
+			}
+			deleted, _ = res.RowsAffected()
+		}
+
 		if err := tx.Commit(); err != nil {
 			writeJSONError(w, http.StatusInternalServerError, err.Error())
 			return
 		}
-		writeJSON(w, map[string]any{"updated": updated, "inserted": inserted})
+		writeJSON(w, map[string]any{"updated": updated, "inserted": inserted, "deleted": deleted, "insertedIds": insertedIDs})
 		return
 	}
 

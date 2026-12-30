@@ -675,3 +675,116 @@ func TestLocalDB_BulkPatchAndImportSkip(t *testing.T) {
 		t.Fatalf("expected 400 when all columns skipped, got %d %s", rr.Code, rr.Body.String())
 	}
 }
+
+func TestLocalDB_BulkPatchInsertedIDsAndDeletes(t *testing.T) {
+	m := NewManager(t.TempDir(), t.TempDir())
+	defer m.Close()
+
+	rr := doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs", map[string]any{"name": "undo_db"})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("create db: %d %s", rr.Code, rr.Body.String())
+	}
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/undo_db/tables", map[string]any{
+		"displayName": "Items",
+		"columns": []map[string]any{
+			{"name": "code", "displayName": "Code", "type": "text"},
+			{"name": "qty", "displayName": "Qty", "type": "number"},
+		},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("create table: %d %s", rr.Code, rr.Body.String())
+	}
+	var tblResp struct {
+		Name string `json:"name"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &tblResp)
+	tbl := tblResp.Name
+
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/undo_db/tables/"+tbl+"/rows/bulk", map[string]any{
+		"rows": []map[string]any{
+			{"code": "TC01", "qty": 10},
+		},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("seed rows: %d %s", rr.Code, rr.Body.String())
+	}
+
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/undo_db/tables/"+tbl+"/query", map[string]any{})
+	var q0 struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &q0)
+	if len(q0.Rows) != 1 {
+		t.Fatalf("expected 1 row, got %d", len(q0.Rows))
+	}
+	id1 := int64(q0.Rows[0]["_id"].(float64))
+
+	// Simulate paste: update row 1 and insert 2 new rows
+	rr = doLDBReq(t, m, http.MethodPatch, "/api/localdb/dbs/undo_db/tables/"+tbl+"/rows/bulk", map[string]any{
+		"updates": []map[string]any{
+			{"id": id1, "values": map[string]any{"code": "TC01-MOD", "qty": 99}},
+		},
+		"inserts": []map[string]any{
+			{"code": "TC02", "qty": 20},
+			{"code": "TC03", "qty": 30},
+		},
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bulk patch paste: %d %s", rr.Code, rr.Body.String())
+	}
+	var pasteRes struct {
+		Updated     int     `json:"updated"`
+		Inserted    int     `json:"inserted"`
+		Deleted     int     `json:"deleted"`
+		InsertedIDs []int64 `json:"insertedIds"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &pasteRes)
+	if pasteRes.Updated != 1 || pasteRes.Inserted != 2 || len(pasteRes.InsertedIDs) != 2 {
+		t.Fatalf("unexpected paste res: %+v", pasteRes)
+	}
+
+	// Simulate undo: revert row 1 and delete the 2 newly inserted rows in a single transaction
+	rr = doLDBReq(t, m, http.MethodPatch, "/api/localdb/dbs/undo_db/tables/"+tbl+"/rows/bulk", map[string]any{
+		"updates": []map[string]any{
+			{"id": id1, "values": map[string]any{"code": "TC01", "qty": 10}},
+		},
+		"deletes": pasteRes.InsertedIDs,
+	})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("bulk patch undo: %d %s", rr.Code, rr.Body.String())
+	}
+	var undoRes struct {
+		Updated int   `json:"updated"`
+		Deleted int64 `json:"deleted"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &undoRes)
+	if undoRes.Updated != 1 || undoRes.Deleted != 2 {
+		t.Fatalf("unexpected undo res: %+v", undoRes)
+	}
+
+	// Verify final state matches original
+	rr = doLDBReq(t, m, http.MethodPost, "/api/localdb/dbs/undo_db/tables/"+tbl+"/query", map[string]any{})
+	var qEnd struct {
+		Rows []map[string]any `json:"rows"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &qEnd)
+	if len(qEnd.Rows) != 1 || qEnd.Rows[0]["code"] != "TC01" || qEnd.Rows[0]["qty"] != float64(10) {
+		t.Fatalf("unexpected rows after undo: %+v", qEnd.Rows)
+	}
+
+	// Empty bulk patch returns zero counts and empty insertedIds
+	rr = doLDBReq(t, m, http.MethodPatch, "/api/localdb/dbs/undo_db/tables/"+tbl+"/rows/bulk", map[string]any{})
+	if rr.Code != http.StatusOK {
+		t.Fatalf("empty bulk patch failed: %d %s", rr.Code, rr.Body.String())
+	}
+	var emptyRes struct {
+		Updated     int     `json:"updated"`
+		Inserted    int     `json:"inserted"`
+		Deleted     int     `json:"deleted"`
+		InsertedIDs []int64 `json:"insertedIds"`
+	}
+	_ = json.Unmarshal(rr.Body.Bytes(), &emptyRes)
+	if emptyRes.Updated != 0 || emptyRes.Inserted != 0 || emptyRes.Deleted != 0 || emptyRes.InsertedIDs == nil {
+		t.Fatalf("unexpected empty bulk patch response: %+v", emptyRes)
+	}
+}
