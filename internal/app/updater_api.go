@@ -21,10 +21,15 @@ import (
 // UpdaterAPI exposes local update channel checks and safe atomic self-update to Wails.
 type UpdaterAPI struct {
 	baseAPI
-	paths      config.Paths
-	repo       *storage.ConnectionRepo
-	exePath    string
-	restarting atomic.Bool
+	paths       config.Paths
+	repo        *storage.ConnectionRepo
+	exePath     string
+	beforeApply func()
+	restarting  atomic.Bool
+}
+
+func (a *UpdaterAPI) SetBeforeApply(fn func()) {
+	a.beforeApply = fn
 }
 
 func NewUpdaterAPI(paths config.Paths, repo *storage.ConnectionRepo) *UpdaterAPI {
@@ -108,6 +113,10 @@ func (a *UpdaterAPI) ApplyUpdateAndRestart() (res updater.ApplyResult, err error
 			return updater.ApplyResult{}, fmt.Errorf("resolve executable path: %w", e)
 		}
 		a.exePath = exe
+	}
+
+	if a.beforeApply != nil {
+		a.beforeApply()
 	}
 
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)

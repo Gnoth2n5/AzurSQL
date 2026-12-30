@@ -140,7 +140,8 @@ func shouldSkipPluginEntry(relSlash string) bool {
 			return true
 		}
 	}
-	return strings.HasSuffix(strings.ToLower(relSlash), ".tmp")
+	low := strings.ToLower(relSlash)
+	return strings.HasSuffix(low, ".tmp") || strings.HasSuffix(low, ".old")
 }
 
 // PluginsDirFileHashes returns a deterministic SHA-256 hash, per-file SHA-256 map,
@@ -541,23 +542,37 @@ func downloadAndVerifyExe(ctx context.Context, client *http.Client, dlURL, destP
 }
 
 func writeFileSafe(target string, data []byte) error {
-	_ = os.Chmod(target, 0o644)
+	perm := os.FileMode(0o644)
+	if strings.EqualFold(filepath.Ext(target), ".exe") {
+		perm = 0o755
+	}
+	_ = os.Chmod(target, perm)
 	tmpTarget := target + ".tmp"
-	if err := os.WriteFile(tmpTarget, data, 0o644); err != nil {
+	if err := os.WriteFile(tmpTarget, data, perm); err != nil {
 		return err
 	}
 	if err := os.Rename(tmpTarget, target); err == nil {
 		return nil
 	}
-	// Windows fallback: remove temp file and write directly (handles read-only/AV rename locks).
+	// Windows allows renaming a running .exe aside even when overwriting/deleting it is blocked.
+	oldTarget := target + ".old"
+	_ = os.Remove(oldTarget)
+	if err := os.Rename(target, oldTarget); err == nil {
+		if err := os.Rename(tmpTarget, target); err == nil {
+			_ = os.Remove(oldTarget)
+			return nil
+		}
+		_ = os.Rename(oldTarget, target)
+	}
+	// Fallback: remove temp file and write directly (handles read-only/AV rename locks).
 	_ = os.Remove(tmpTarget)
-	_ = os.Chmod(target, 0o644)
-	if err := os.WriteFile(target, data, 0o644); err == nil {
+	_ = os.Chmod(target, perm)
+	if err := os.WriteFile(target, data, perm); err == nil {
 		return nil
 	}
 	time.Sleep(120 * time.Millisecond)
-	_ = os.Chmod(target, 0o644)
-	return os.WriteFile(target, data, 0o644)
+	_ = os.Chmod(target, perm)
+	return os.WriteFile(target, data, perm)
 }
 
 func downloadAndExtractPlugins(ctx context.Context, client *http.Client, dlURL, pluginsDir string) error {
@@ -675,4 +690,27 @@ func CleanupOldExecutable(exePath string) {
 	}
 	_ = os.Remove(exePath + ".old")
 	_ = os.Remove(exePath + ".new")
+}
+
+// CleanupPluginArtifacts silently removes leftover .old / .tmp files from previous plugin updates.
+func CleanupPluginArtifacts(pluginsDir string) {
+	if strings.TrimSpace(pluginsDir) == "" {
+		return
+	}
+	_ = filepath.WalkDir(pluginsDir, func(p string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return nil
+		}
+		if d.IsDir() {
+			if d.Name() == ".git" || d.Name() == "extensions" {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		low := strings.ToLower(d.Name())
+		if strings.HasSuffix(low, ".old") || strings.HasSuffix(low, ".tmp") {
+			_ = os.Remove(p)
+		}
+		return nil
+	})
 }

@@ -139,3 +139,45 @@ func TestBuildManifestCheckAndDownload(t *testing.T) {
 		t.Fatalf("expected overwritten index.html, got %q", string(gotIndex))
 	}
 }
+
+func TestPluginArtifactsAndSafeExeWrite(t *testing.T) {
+	if !shouldSkipPluginEntry("mini-web/webview-host.exe.old") || !shouldSkipPluginEntry("mini-web/webview-host.exe.tmp") {
+		t.Fatal("expected .old and .tmp plugin entries to be skipped")
+	}
+	if shouldSkipPluginEntry("mini-web/webview-host.exe") {
+		t.Fatal("did not expect real .exe entry to be skipped")
+	}
+
+	dir := t.TempDir()
+	exePath := filepath.Join(dir, "mini-web", "webview-host.exe")
+	writeTestFile(t, exePath, "old-bin")
+	if err := writeFileSafe(exePath, []byte("new-bin")); err != nil {
+		t.Fatalf("writeFileSafe failed: %v", err)
+	}
+	got, err := os.ReadFile(exePath)
+	if err != nil || string(got) != "new-bin" {
+		t.Fatalf("unexpected exe content: err=%v got=%q", err, string(got))
+	}
+
+	oldArt := filepath.Join(dir, "mini-web", "webview-host.exe.old")
+	tmpArt := filepath.Join(dir, "mini-web", "index.html.tmp")
+	extArt := filepath.Join(dir, "mini-web", "extensions", "keep.old")
+	writeTestFile(t, oldArt, "old")
+	writeTestFile(t, tmpArt, "tmp")
+	writeTestFile(t, extArt, "user-ext")
+
+	CleanupPluginArtifacts(dir)
+
+	if _, err := os.Stat(oldArt); !os.IsNotExist(err) {
+		t.Fatalf("expected %s removed, err=%v", oldArt, err)
+	}
+	if _, err := os.Stat(tmpArt); !os.IsNotExist(err) {
+		t.Fatalf("expected %s removed, err=%v", tmpArt, err)
+	}
+	if _, err := os.Stat(exePath); err != nil {
+		t.Fatalf("expected real exe kept, err=%v", err)
+	}
+	if _, err := os.Stat(extArt); err != nil {
+		t.Fatalf("expected extensions/ entry untouched, err=%v", err)
+	}
+}

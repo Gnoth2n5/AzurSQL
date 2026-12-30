@@ -73,6 +73,7 @@ func main() {
 	if exePath, exeErr := os.Executable(); exeErr == nil {
 		updater.CleanupOldExecutable(exePath)
 	}
+	updater.CleanupPluginArtifacts(paths.PluginsDir)
 
 	if fileLog, logErr := applog.Init(paths.LogDir); logErr == nil {
 		defer applog.Close()
@@ -199,6 +200,7 @@ func main() {
 	pipelineAPI := app.NewPipelineAPI(pipelineStore, repo, paths.DataDir)
 	importAPI := app.NewImportAPI(importSvc)
 	updaterAPI := app.NewUpdaterAPI(paths, repo)
+	updaterAPI.SetBeforeApply(pluginMgr.StopNativeWebHosts)
 
 	if err := wails.Run(&options.App{
 		Title:            "AzurSQL",

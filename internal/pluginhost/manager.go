@@ -232,11 +232,9 @@ func (m *Manager) PluginEntryURL(pluginID string) (PluginManifest, string, error
 	return pm, u, nil
 }
 
-func (m *Manager) Close() {
+// StopNativeWebHosts stops all running native WebView2 host processes (e.g. before self-update).
+func (m *Manager) StopNativeWebHosts() {
 	m.mu.Lock()
-	srv := m.server
-	m.server = nil
-	m.baseURL = ""
 	bridges := make([]*nativeWebBridge, 0, len(m.nativeBridges))
 	for _, b := range m.nativeBridges {
 		bridges = append(bridges, b)
@@ -246,6 +244,15 @@ func (m *Manager) Close() {
 	for _, b := range bridges {
 		b.close()
 	}
+}
+
+func (m *Manager) Close() {
+	m.mu.Lock()
+	srv := m.server
+	m.server = nil
+	m.baseURL = ""
+	m.mu.Unlock()
+	m.StopNativeWebHosts()
 	if srv != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
 		defer cancel()
