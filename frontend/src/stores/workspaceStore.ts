@@ -2,9 +2,12 @@ import { defineStore } from 'pinia'
 import { reactive } from 'vue'
 import { azurApi, isWailsRuntime, type QueryResultSet } from '../api/azursql'
 import { useConnectionStore } from './connectionStore'
+import { useClipStore } from './clipStore'
 import { useToastStore } from './toastStore'
 import { useDialogStore } from './dialogStore'
 import { formatOracleSql } from '../components/editor/sqlFormatter'
+import { parseClipboardValues } from '../components/editor/sqlInHelper'
+import { expandClipboardParams, findClipParamTokens } from '../components/editor/clipboardParam'
 
 export interface SqlEditorSnapshot {
   text: string
@@ -36,6 +39,7 @@ export interface EditorActionsProvider {
   toggleComment: () => void
   triggerSuggest?: () => void
   pasteAsInList?: (quoteStrings?: boolean) => void
+  insertAtCursor?: (text: string) => void
 }
 
 function matchesEnvGuard(mode: string | undefined, envTag: string | undefined): boolean {
@@ -114,6 +118,7 @@ function extractStatementAtCursor(sql: string, cursorLine: number, cursorCol: nu
 
 export const useWorkspaceStore = defineStore('workspace', () => {
   const connStore = useConnectionStore()
+  const clipStore = useClipStore()
   const toast = useToastStore()
   const dialog = useDialogStore()
   const stateMap = reactive<Record<string, SqlTabRuntime>>({})
@@ -151,6 +156,99 @@ export const useWorkspaceStore = defineStore('workspace', () => {
 
   function pasteAsInTabEditor(tabId: string, quoteStrings = true) {
     editorActionProviders.get(tabId)?.pasteAsInList?.(quoteStrings)
+  }
+
+  function insertTextInTabEditor(tabId: string, text: string): boolean {
+    const provider = editorActionProviders.get(tabId)
+    if (!provider?.insertAtCursor) return false
+    provider.insertAtCursor(text)
+    return true
+  }
+
+  async function resolveSqlWithClipParams(
+    sqlCandidate: string,
+    opts?: { allowDmlConfirm?: boolean }
+  ): Promise<{ ok: true; sql: string; expanded: boolean; notice: string } | { ok: false }> {
+    const tokens = findClipParamTokens(sqlCandidate, clipStore.knownSlotNames)
+    if (tokens.length === 0) {
+      return { ok: true, sql: sqlCandidate, expanded: false, notice: '' }
+    }
+
+    let clipValues: string[] | undefined
+    let clipSourceLabel = 'Live clipboard'
+    if (tokens.some((t) => t.kind === 'clip')) {
+      if (clipStore.activeSlot) {
+        clipValues = clipStore.activeSlot.values
+        clipSourceLabel = clipStore.activeSlot.name
+      } else {
+        let raw = ''
+        try {
+          raw = await navigator.clipboard.readText()
+        } catch (e) {
+          toast.error('Cannot read clipboard: ' + (e instanceof Error ? e.message : String(e)))
+          return { ok: false }
+        }
+        const parsed = parseClipboardValues(raw)
+        clipValues = parsed.values
+        clipSourceLabel = 'Live clipboard'
+      }
+    }
+
+    // Warn on unexpectedly huge clipboard lists (> 5,000 items)
+    let maxCount = 0
+    for (const t of tokens) {
+      const vals = t.kind === 'clip' ? (clipValues ?? []) : (clipStore.namedValuesMap[t.slotName] ?? [])
+      if (vals.length > maxCount) maxCount = vals.length
+    }
+    if (maxCount > 5000) {
+      const okLarge = await dialog.confirm({
+        title: 'Large Clipboard Parameter',
+        message: `Expanding a clipboard parameter with ${maxCount.toLocaleString()} unique values. This will generate a very large SQL statement. Continue?`,
+        confirmLabel: 'Expand & Run',
+        tone: 'warn'
+      })
+      if (!okLarge) return { ok: false }
+    }
+
+    const res = expandClipboardParams(sqlCandidate, {
+      clipValues,
+      clipSourceLabel,
+      namedValues: clipStore.namedValuesMap
+    })
+    if (!res.ok) {
+      toast.error(res.error)
+      return { ok: false }
+    }
+
+    if (opts?.allowDmlConfirm) {
+      const stripped = sqlCandidate
+        .replace(/--[^\n]*/g, ' ')
+        .replace(/\/\*[\s\S]*?\*\//g, ' ')
+        .replace(/'(?:''|[^'])*'/g, "''")
+      if (/\b(UPDATE|DELETE|MERGE|INSERT)\b/i.test(stripped)) {
+        const lines = res.summaries
+          .map((s) => `${s.token} (${s.count} value${s.count === 1 ? '' : 's'} from ${s.sourceLabel}): ${s.preview}`)
+          .join('\n')
+        const proceed = await dialog.confirm({
+          title: 'Confirm DML with Clipboard Parameter',
+          message: `This statement modifies data using dynamic list parameter(s):\n\n${lines}\n\nExecute anyway?`,
+          confirmLabel: 'Execute',
+          tone: 'warn'
+        })
+        if (!proceed) return { ok: false }
+      }
+    }
+
+    const chunkNote = res.maxChunkCount > 1 ? ` • ${res.maxChunkCount} chunks (<=1000)` : ''
+    const summaryText = res.summaries
+      .map((s) => `${s.token} (${s.count}: ${s.preview})`)
+      .join(' | ')
+    return {
+      ok: true,
+      sql: res.sql,
+      expanded: true,
+      notice: `Expanded ${summaryText}${chunkNote}`
+    }
   }
 
   function getTabSelectedText(tabId: string): string {
@@ -271,6 +369,12 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       }
     }
 
+    const clipResolved = await resolveSqlWithClipParams(sqlCandidate, { allowDmlConfirm: true })
+    if (!clipResolved.ok) return
+    if (clipResolved.expanded && clipResolved.notice) {
+      toast.info(clipResolved.notice)
+    }
+
     st.running = true
     st.errorText = ''
     st.progressCount = 0
@@ -279,7 +383,7 @@ export const useWorkspaceStore = defineStore('workspace', () => {
       const resp = await azurApi.executeSQL({
         tabId,
         sql: st.sqlText,
-        selectedText,
+        selectedText: clipResolved.expanded ? clipResolved.sql : selectedText,
         cursorLine: st.cursorLine,
         cursorCol: st.cursorCol,
         autoSelect: st.autoSelect,
@@ -467,6 +571,8 @@ export const useWorkspaceStore = defineStore('workspace', () => {
     toggleCommentTabEditor,
     triggerSuggestTabEditor,
     pasteAsInTabEditor,
+    insertTextInTabEditor,
+    resolveSqlWithClipParams,
     getTabSelectedText,
     getTabEditorSnapshot,
     executeTab,

@@ -1,6 +1,7 @@
 import * as monaco from 'monaco-editor/editor/editor.api.js'
 import { azurApi, isWailsRuntime } from '../../api/azursql'
 import { PLSQL_BUILTINS, PLSQL_KEYWORDS } from './plsqlLanguage'
+import { useClipStore } from '../../stores/clipStore'
 
 interface AssistContext {
   tabId: string
@@ -417,7 +418,7 @@ export function ensureCodeAssistantRegistered() {
   providerRegistered = true
 
   monaco.languages.registerCompletionItemProvider('plsql', {
-    triggerCharacters: ['.', '(', '@'],
+    triggerCharacters: ['.', '(', '@', ':'],
     async provideCompletionItems(model, position, context) {
       const word = model.getWordUntilPosition(position)
       const range: monaco.IRange = {
@@ -454,6 +455,71 @@ export function ensureCodeAssistantRegistered() {
         if (!dml || dml.kind !== 'insert') {
           return { suggestions: [] }
         }
+      }
+
+      // -1. Clipboard parameter completion: :CLIP, :CLIP_NUM, and saved :<NAME> / :<NAME>_NUM
+      const clipMatch = /(?:^|[^a-zA-Z0-9_$#":]):([a-zA-Z0-9_]*)$/.exec(linePrefix)
+      if (clipMatch) {
+        const typed = clipMatch[1] || ''
+        const clipRange: monaco.IRange = {
+          startLineNumber: position.lineNumber,
+          endLineNumber: position.lineNumber,
+          startColumn: position.column - typed.length - 1,
+          endColumn: position.column
+        }
+        let activeDesc = 'Live clipboard'
+        let savedSlots: Array<{ name: string; count: number }> = []
+        try {
+          const cs = useClipStore()
+          if (cs.activeSlot) {
+            activeDesc = `Pinned :${cs.activeSlot.name} (${cs.activeSlot.values.length} items)`
+          }
+          savedSlots = cs.slots.map((s) => ({ name: s.name, count: s.values.length }))
+        } catch {
+          // Ignore if Pinia is not yet active
+        }
+        const clipItems: monaco.languages.CompletionItem[] = [
+          {
+            label: ':CLIP',
+            kind: monaco.languages.CompletionItemKind.Variable,
+            detail: `Clipboard string list — ${activeDesc}`,
+            insertText: ':CLIP',
+            filterText: ':CLIP',
+            sortText: '0_CLIP',
+            range: clipRange
+          },
+          {
+            label: ':CLIP_NUM',
+            kind: monaco.languages.CompletionItemKind.Variable,
+            detail: `Clipboard numeric list — ${activeDesc}`,
+            insertText: ':CLIP_NUM',
+            filterText: ':CLIP_NUM',
+            sortText: '0_CLIP_NUM',
+            range: clipRange
+          }
+        ]
+        savedSlots.forEach((s, idx) => {
+          const pad = String(idx).padStart(3, '0')
+          clipItems.push({
+            label: `:${s.name}`,
+            kind: monaco.languages.CompletionItemKind.Variable,
+            detail: `Saved clip string list (${s.count} items)`,
+            insertText: `:${s.name}`,
+            filterText: `:${s.name}`,
+            sortText: `1_${pad}_${s.name}`,
+            range: clipRange
+          })
+          clipItems.push({
+            label: `:${s.name}_NUM`,
+            kind: monaco.languages.CompletionItemKind.Variable,
+            detail: `Saved clip numeric list (${s.count} items)`,
+            insertText: `:${s.name}_NUM`,
+            filterText: `:${s.name}_NUM`,
+            sortText: `2_${pad}_${s.name}_NUM`,
+            range: clipRange
+          })
+        })
+        return { suggestions: clipItems }
       }
 
       // 0. DB Link completion: <object>@<prefix> (must run before dot-completion for dotted links like LINK.WORLD)

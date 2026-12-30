@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { computed, defineAsyncComponent, onMounted, onUnmounted, ref, watch } from 'vue'
 import { useConnectionStore, type WorkspaceTab } from './stores/connectionStore'
+import { useClipStore } from './stores/clipStore'
 import { useWorkspaceStore } from './stores/workspaceStore'
 import { useProgramStore } from './stores/programStore'
 import { useTestStore } from './stores/testStore'
@@ -19,6 +20,7 @@ import TopNavigation from './components/shell/TopNavigation.vue'
 import ToastHost from './components/shell/ToastHost.vue'
 import AppDialogModal from './components/shell/AppDialogModal.vue'
 import ObjectBrowser from './components/shell/ObjectBrowser.vue'
+import ClipSidebarPanel from './components/shell/ClipSidebarPanel.vue'
 import WorkspaceTabStrip from './components/shell/WorkspaceTabStrip.vue'
 import FeatureErrorBoundary from './components/shell/FeatureErrorBoundary.vue'
 import AppIcon from './components/shell/AppIcon.vue'
@@ -40,6 +42,7 @@ const TaskPipelineWindow = defineAsyncComponent(() => import('./components/windo
 const ImportDataModal = defineAsyncComponent(() => import('./components/windows/ImportDataModal.vue'))
 
 const store = useConnectionStore()
+const clipStore = useClipStore()
 const workspace = useWorkspaceStore()
 const prog = useProgramStore()
 const testStore = useTestStore()
@@ -50,9 +53,18 @@ const importStore = useImportStore()
 const toast = useToastStore()
 const dialog = useDialogStore()
 
-const leftPanel = ref<'connections' | 'objects'>('connections')
+const leftPanel = ref<'connections' | 'objects' | 'clips'>('connections')
 const sidebarWidth = ref(240)
 const sidebarCollapsed = ref(false)
+
+function toggleClipsSidebar() {
+  if (sidebarCollapsed.value || leftPanel.value !== 'clips') {
+    sidebarCollapsed.value = false
+    leftPanel.value = 'clips'
+  } else {
+    sidebarCollapsed.value = true
+  }
+}
 const dragOverActive = ref(false)
 const tabStripRef = ref<InstanceType<typeof WorkspaceTabStrip> | null>(null)
 const visibleTabs = computed(() => store.tabs.filter((t) => !t.hidden))
@@ -763,6 +775,9 @@ const activeGridRowCount = computed(() => {
       :is-program-tab="store.activeTab?.kind === 'program'"
       :dirty-tx="Boolean(store.activeTab?.session?.dirtyTx)"
       :sidebar-collapsed="sidebarCollapsed"
+      :active-clip-count="clipStore.activeSlot ? clipStore.activeSlot.values.length : 0"
+      :active-clip-name="clipStore.activeSlot?.name || ''"
+      :clips-open="!sidebarCollapsed && leftPanel === 'clips'"
       @new-sql="handleNewTab"
       @open-file="handleOpenFile"
       @save="handleSaveActive(false)"
@@ -772,19 +787,28 @@ const activeGridRowCount = computed(() => {
       @explain="handleExplainAction"
       @open-path="openFileByPath"
       @toggle-sidebar="toggleSidebar"
+      @toggle-clips="toggleClipsSidebar"
     />
 
     <!-- Main Split Workspace -->
     <div class="workspace-main">
-      <!-- Left Resizable Dark Slate Sidebar (#1F3033) — PL/SQL Dev 2-Tab Standard -->
+      <!-- Left Resizable Dark Slate Sidebar (#1F3033) — Connections / Objects / Clips -->
       <div v-show="!sidebarCollapsed" class="left-sidebar" :style="{ width: sidebarWidth + 'px' }">
         <div class="sb-switcher">
           <button :class="{ active: leftPanel === 'connections' }" @click="leftPanel = 'connections'">Connections</button>
           <button :class="{ active: leftPanel === 'objects' }" @click="leftPanel = 'objects'">Objects</button>
+          <button :class="{ active: leftPanel === 'clips' }" @click="leftPanel = 'clips'">
+            Clips<span
+              v-if="clipStore.activeSlot"
+              class="sb-clip-dot"
+              :title="`Active :CLIP = :${clipStore.activeSlot.name} (${clipStore.activeSlot.values.length})`"
+            ></span>
+          </button>
         </div>
         <div class="sb-body">
           <ConnectionTree v-if="leftPanel === 'connections'" />
-          <ObjectBrowser v-else />
+          <ObjectBrowser v-else-if="leftPanel === 'objects'" />
+          <ClipSidebarPanel v-else />
         </div>
       </div>
 
@@ -1019,6 +1043,15 @@ const activeGridRowCount = computed(() => {
   color: var(--sb-text-strong);
   font-weight: 600;
   border-bottom: 2px solid var(--accent-lime);
+}
+.sb-clip-dot {
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--accent-lime);
+  margin-left: 5px;
+  vertical-align: middle;
 }
 .sb-body {
   flex: 1;

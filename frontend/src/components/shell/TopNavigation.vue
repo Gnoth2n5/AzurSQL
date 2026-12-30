@@ -25,6 +25,9 @@ defineProps<{
   isProgramTab: boolean
   dirtyTx: boolean
   sidebarCollapsed: boolean
+  activeClipCount?: number
+  activeClipName?: string
+  clipsOpen?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -37,6 +40,7 @@ const emit = defineEmits<{
   (e: 'explain'): void
   (e: 'openPath', path: string): void
   (e: 'toggleSidebar'): void
+  (e: 'toggleClips'): void
 }>()
 
 const store = useConnectionStore()
@@ -397,6 +401,9 @@ async function openPluginsFolder() {
           <div class="m-item" @click="runAndClose(() => store.activeTabId && workspace.pasteAsInTabEditor(store.activeTabId, false))">
             <span>Paste as IN (...) Numbers</span><span class="m-key"></span>
           </div>
+          <div class="m-item" @click="runAndClose(() => emit('toggleClips'))">
+            <span>Clipboard Lists (:CLIP / :CLIP_NUM)</span><span class="m-key"></span>
+          </div>
           <div class="m-sep"></div>
           <div class="m-item" @click="runAndClose(() => tools.openHistoryModal())">
             <span>Query History (FTS5) & Snippets</span><span class="m-key">{{ keyHint('recallHistory', 'Ctrl+E') }}</span>
@@ -732,6 +739,17 @@ async function openPluginsFolder() {
         <span class="tb-txt-opt">History</span>
       </button>
 
+      <button
+        :class="{ 'tb-btn-active': clipsOpen }"
+        :title="activeClipCount ? `Clipboard Lists — Active :CLIP = :${activeClipName} (${activeClipCount} items)` : 'Clipboard Lists (:CLIP / :CLIP_NUM)'"
+        aria-label="Clipboard lists"
+        @click="emit('toggleClips')"
+      >
+        <AppIcon name="clipboard" :size="13" color="var(--accent)" />
+        <span class="tb-txt-opt">Clips</span>
+        <span v-if="activeClipCount && activeClipCount > 0" class="tb-clip-badge mono">{{ activeClipCount }}</span>
+      </button>
+
       <button title="Compare / Diff Viewer" aria-label="Compare diff" @click="prog.openDiffTab()">
         <AppIcon name="diff" :size="13" color="var(--accent)" />
         <span class="tb-txt-opt">Diff</span>
@@ -1049,6 +1067,20 @@ async function openPluginsFolder() {
   border-color: var(--danger);
   color: var(--danger);
   font-weight: 600;
+}
+.tb-btn-active {
+  background: var(--bg-selected);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.tb-clip-badge {
+  font-size: 9.5px;
+  font-weight: 700;
+  line-height: 1;
+  padding: 2px 4px;
+  border-radius: 8px;
+  background: var(--accent);
+  color: #fff;
 }
 .tb-split {
   display: inline-flex;

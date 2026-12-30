@@ -25,6 +25,7 @@ export type IconName =
   | 'history'
   | 'diff'
   | 'sidebar'
+  | 'clipboard'
   | 'moon'
   | 'sun'
 </script>
@@ -254,6 +255,13 @@ withDefaults(
     <g v-else-if="name === 'sidebar'" :stroke="color" stroke-width="1.35" stroke-linecap="round" stroke-linejoin="round">
       <rect x="1.8" y="2.5" width="12.4" height="11" rx="1.5" />
       <path d="M5.6 2.5v11" />
+    </g>
+
+    <!-- Clipboard Lists -->
+    <g v-else-if="name === 'clipboard'" :stroke="color" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round">
+      <rect x="3" y="3.2" width="10" height="10.8" rx="1.4" />
+      <path d="M6 3.2V2.4a.6.6 0 0 1 .6-.6h2.8a.6.6 0 0 1 .6.6v.8" />
+      <path d="M5.5 7.1h5M5.5 9.6h5M5.5 12h3.2" />
     </g>
 
     <!-- Moon (Dark theme) -->

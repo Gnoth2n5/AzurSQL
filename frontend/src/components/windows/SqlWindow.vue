@@ -34,10 +34,15 @@ function runBreak() {
   workspace.cancelTab(props.tabId)
 }
 
-function runExplain() {
+async function runExplain() {
   const snap = editorRef.value?.getEditorSnapshot()
   const sqlToExplain = snap?.selectedText.trim() || snap?.text || st.value.sqlText
-  testStore.openExplainPlan(sqlToExplain, props.tabId)
+  const resolved = await workspace.resolveSqlWithClipParams(sqlToExplain, { allowDmlConfirm: false })
+  if (!resolved.ok) return
+  if (resolved.expanded && resolved.notice) {
+    // Notice is already informative; explain plan runs with expanded SQL
+  }
+  testStore.openExplainPlan(resolved.sql, props.tabId)
 }
 
 function onRefreshAfterPost(payload: { message: string; reload: boolean }) {
@@ -69,6 +74,9 @@ onMounted(() => {
     triggerSuggest: () => editorRef.value?.triggerSuggest(),
     pasteAsInList: (quoteStrings = true) => {
       void editorRef.value?.pasteAsInList(quoteStrings)
+    },
+    insertAtCursor: (text: string) => {
+      editorRef.value?.insertAtCursor(text)
     }
   })
 })
