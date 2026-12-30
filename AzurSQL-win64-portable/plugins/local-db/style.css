@@ -195,10 +195,12 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   padding: 0 8px;
   background: var(--bg-chrome);
   border-bottom: 1px solid var(--border);
-  overflow-x: auto;
+  overflow: hidden;
+  container-type: inline-size;
+  container-name: ldb-toolbar;
 }
-.tb-sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; }
-.tb-spacer { flex: 1; }
+.tb-sep { width: 1px; height: 18px; background: var(--border); margin: 0 2px; flex-shrink: 0; }
+.tb-spacer { flex: 1; min-width: 0; }
 .tb-hint { font-size: 10.5px; color: var(--muted); white-space: nowrap; }
 
 .ldb-btn {
@@ -213,10 +215,37 @@ input[type="checkbox"], input[type="radio"] { accent-color: var(--accent); }
   gap: 4px;
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
 }
 .ldb-btn:hover:not(:disabled) { background: var(--bg-subtle); border-color: var(--accent); }
 .ldb-btn:disabled { opacity: 0.45; cursor: not-allowed; }
-.ldb-btn.icon-only { width: 26px; padding: 0; justify-content: center; }
+.ldb-btn.icon-only { width: 26px; min-width: 26px; padding: 0; justify-content: center; }
+
+@container ldb-toolbar (max-width: 860px) {
+  .tb-hint { display: none; }
+}
+@container ldb-toolbar (max-width: 680px) {
+  .ldb-btn:not(.primary):not(.icon-only) {
+    width: 26px;
+    min-width: 26px;
+    padding: 0;
+    justify-content: center;
+  }
+  .ldb-btn:not(.primary):not(.icon-only) span {
+    display: none;
+  }
+}
+@container ldb-toolbar (max-width: 440px) {
+  .ldb-btn.primary {
+    width: 26px;
+    min-width: 26px;
+    padding: 0;
+    justify-content: center;
+  }
+  .ldb-btn.primary span {
+    display: none;
+  }
+}
 .ldb-btn.compact { height: 22px; padding: 0 7px; font-size: 11px; }
 .ldb-btn.primary { background: var(--accent-btn); border-color: var(--accent-btn); color: #fff; font-weight: 500; }
 .ldb-btn.primary:hover:not(:disabled) { background: var(--accent-btn-hover); border-color: var(--accent-btn-hover); }
