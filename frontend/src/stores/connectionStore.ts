@@ -34,6 +34,8 @@ export interface WorkspaceTab {
   pluginId?: string
   pluginUrl?: string
   hidden?: boolean
+  pinned?: boolean
+  customTitle?: boolean
 }
 
 export interface UncommittedTxState {
@@ -569,6 +571,40 @@ export const useConnectionStore = defineStore('connection', () => {
     return true
   }
 
+  function togglePinTab(tabId: string) {
+    const idx = tabs.value.findIndex((t) => t.tabId === tabId)
+    if (idx === -1) return
+    const [tab] = tabs.value.splice(idx, 1)
+    tab.pinned = !tab.pinned
+    let insertAt = 0
+    while (insertAt < tabs.value.length && tabs.value[insertAt].pinned) {
+      insertAt++
+    }
+    tabs.value.splice(insertAt, 0, tab)
+  }
+
+  function renameTab(tabId: string, rawTitle: string) {
+    const tab = tabs.value.find((t) => t.tabId === tabId)
+    if (!tab) return
+    const clean = rawTitle.trim()
+    if (clean) {
+      tab.title = clean
+      tab.customTitle = true
+    } else {
+      tab.customTitle = false
+    }
+  }
+
+  function reorderTab(fromTabId: string, toTabId: string) {
+    if (!fromTabId || !toTabId || fromTabId === toTabId) return
+    const fromIdx = tabs.value.findIndex((t) => t.tabId === fromTabId)
+    const toIdx = tabs.value.findIndex((t) => t.tabId === toTabId)
+    if (fromIdx === -1 || toIdx === -1) return
+    if (Boolean(tabs.value[fromIdx].pinned) !== Boolean(tabs.value[toIdx].pinned)) return
+    const [moved] = tabs.value.splice(fromIdx, 1)
+    tabs.value.splice(toIdx, 0, moved)
+  }
+
   async function closeTab(tabId: string) {
     const idx = tabs.value.findIndex((t) => t.tabId === tabId)
     if (idx === -1) return
@@ -924,6 +960,9 @@ export const useConnectionStore = defineStore('connection', () => {
     createSearchTab,
     createMonitorTab,
     createPipelineTab,
+    togglePinTab,
+    renameTab,
+    reorderTab,
     closeTab,
     openLogonModal,
     refreshCatalog,

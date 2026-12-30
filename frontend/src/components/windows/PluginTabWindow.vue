@@ -18,7 +18,7 @@ let overlayObserver: MutationObserver | null = null
 let frameResizeObserver: ResizeObserver | null = null
 let rectRafId: number | null = null
 
-const OVERLAY_SEL = '[role="dialog"], .menu-drop, .tb-split-drop, .ctx-menu, .sb-ctx'
+const OVERLAY_SEL = '[role="dialog"], .menu-drop, .tb-split-drop, .ctx-menu, .sb-ctx, .strip-drop'
 
 const tabObj = computed(() => connStore.tabs.find((t) => t.tabId === props.tabId) ?? null)
 

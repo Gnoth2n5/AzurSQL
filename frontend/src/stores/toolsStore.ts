@@ -397,6 +397,8 @@ export const useToolsStore = defineStore('tools', () => {
         const st = testStore.ensurePlanState(tab.tabId)
         content = { sqlText: st.sqlText }
       }
+      content.pinned = Boolean(tab.pinned)
+      content.customTitle = Boolean(tab.customTitle)
       return {
         tabId: tab.tabId,
         kind: tab.kind,
@@ -489,6 +491,20 @@ export const useToolsStore = defineStore('tools', () => {
         tabId = t.tabId
       }
 
+      let parsedMeta: Record<string, unknown> | null = null
+      try {
+        parsedMeta = JSON.parse(r.contentJson || '{}') as Record<string, unknown>
+      } catch {
+        parsedMeta = null
+      }
+      if (tabId && parsedMeta) {
+        const restored = connStore.tabs.find((x) => x.tabId === tabId)
+        if (restored) {
+          if (typeof parsedMeta.pinned === 'boolean') restored.pinned = parsedMeta.pinned
+          if (typeof parsedMeta.customTitle === 'boolean') restored.customTitle = parsedMeta.customTitle
+        }
+      }
+
       if (tabId && r.profileId > 0 && isWailsRuntime()) {
         const prof = connStore.connections.find((c) => c.id === r.profileId)
         if (prof && prof.hasPassword) {
@@ -512,6 +528,13 @@ export const useToolsStore = defineStore('tools', () => {
         workspace.removeTabState(firstId)
         await connStore.closeTab(firstId)
       }
+    }
+
+    // Keep restored pinned tabs stably grouped on the left
+    const pinned = connStore.tabs.filter((t) => Boolean(t.pinned))
+    if (pinned.length > 0) {
+      const unpinned = connStore.tabs.filter((t) => !t.pinned)
+      connStore.tabs.splice(0, connStore.tabs.length, ...pinned, ...unpinned)
     }
   }
 
