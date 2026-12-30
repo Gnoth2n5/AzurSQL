@@ -1,6 +1,7 @@
 .PHONY: test smoke smoke-win frontend-install frontend-build winres webview-host build-win package-win serve-update clean
 
 APP_NAME := AzurSQL.exe
+APP_VERSION := 1.7.0
 OUT_DIR  := build/bin
 PORTABLE_DIR := AzurSQL-win64-portable
 
@@ -46,7 +47,7 @@ package-win: winres webview-host build-win
 	cp $(OUT_DIR)/$(APP_NAME) $(PORTABLE_DIR)/$(APP_NAME)
 	if [ -d plugins ]; then cp -r plugins $(PORTABLE_DIR)/plugins; fi
 	printf '%s\n' \
-		'AzurSQL Portable v1.6.0 (Windows x64)' \
+		'AzurSQL Portable v$(APP_VERSION) (Windows x64)' \
 		'=====================================' \
 		'' \
 		'Portable Oracle Database IDE built with Pure Go (CGO_ENABLED=0), go-ora/v2, modernc.org/sqlite, and Wails v2 (WebView2).' \

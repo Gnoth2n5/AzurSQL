@@ -77,8 +77,8 @@ func main() {
 	if fileLog, logErr := applog.Init(paths.LogDir); logErr == nil {
 		defer applog.Close()
 		log.SetOutput(io.MultiWriter(os.Stderr, fileLog))
-		applog.Info("APP", "AzurSQL v1.6.0 started pid=%d os=%s/%s exeDir=%s dataDir=%s logFile=%s",
-			os.Getpid(), stdruntime.GOOS, stdruntime.GOARCH, paths.ExeDir, paths.DataDir, fileLog.CurrentFilePath())
+		applog.Info("APP", "AzurSQL v%s started pid=%d os=%s/%s exeDir=%s dataDir=%s logFile=%s",
+			config.AppVersion, os.Getpid(), stdruntime.GOOS, stdruntime.GOARCH, paths.ExeDir, paths.DataDir, fileLog.CurrentFilePath())
 	} else {
 		log.Printf("file logger init warning: %v", logErr)
 	}

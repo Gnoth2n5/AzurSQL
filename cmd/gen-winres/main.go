@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+
+	"azursql/internal/config"
 )
 
 func copyFile(src, dst string) error {
@@ -48,7 +50,7 @@ func main() {
 
 	// Embed under numeric resource ID #3 so both Windows Explorer (first icon group)
 	// and Wails v2 runtime (winc.AppIconID = 3 for titlebar/taskbar/Alt+Tab/dialogs) load it.
-	winresJSON := `{
+	winresJSON := fmt.Sprintf(`{
   "RT_GROUP_ICON": {
     "#3": {
       "0000": "icon.ico"
@@ -63,25 +65,25 @@ func main() {
     "#1": {
       "0000": {
         "fixed": {
-          "file_version": "1.6.0.0",
-          "product_version": "1.6.0.0"
+          "file_version": "%[1]s.0",
+          "product_version": "%[1]s.0"
         },
         "info": {
           "0409": {
             "CompanyName": "AzurSQL",
             "FileDescription": "AzurSQL — Portable Oracle IDE (Pure Go + Wails v2)",
-            "FileVersion": "1.6.0.0",
+            "FileVersion": "%[1]s.0",
             "InternalName": "AzurSQL",
             "OriginalFilename": "AzurSQL.exe",
             "ProductName": "AzurSQL",
-            "ProductVersion": "1.6.0"
+            "ProductVersion": "%[1]s"
           }
         }
       }
     }
   }
 }
-`
+`, config.AppVersion)
 	if err := os.WriteFile(filepath.Join(outDir, "winres.json"), []byte(winresJSON), 0o644); err != nil {
 		fmt.Fprintf(os.Stderr, "write winres.json: %v\n", err)
 		os.Exit(1)

@@ -6,6 +6,9 @@ import (
 	"strings"
 )
 
+// AppVersion is the single Go source of truth for the AzurSQL release version.
+const AppVersion = "1.7.0"
+
 // SanitizeFilename replaces Windows-forbidden and control characters with '_',
 // trims leading/trailing dots and spaces, falls back when empty, and truncates to maxRunes if > 0.
 func SanitizeFilename(raw, fallback string, maxRunes int) string {

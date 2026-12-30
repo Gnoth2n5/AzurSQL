@@ -19,6 +19,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"azursql/internal/config"
 )
 
 const ExeFileName = "AzurSQL.exe"
@@ -310,7 +312,7 @@ func BuildManifest(portableDir, version string) (Manifest, error) {
 		return Manifest{}, fmt.Errorf("read %s: %w", exePath, err)
 	}
 	if strings.TrimSpace(version) == "" {
-		version = "1.6.0"
+		version = config.AppVersion
 	}
 	m := Manifest{
 		Version:   strings.TrimSpace(version),

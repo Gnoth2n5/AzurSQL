@@ -85,7 +85,7 @@ func (a *ConnectionAPI) SetOnApplySettings(fn func(config.AppSettings)) {
 func (a *ConnectionAPI) GetAppInfo() AppInfo {
 	return AppInfo{
 		Name:    "AzurSQL",
-		Version: "1.6.0",
+		Version: config.AppVersion,
 		DataDir: a.paths.DataDir,
 		DBPath:  a.paths.DBPath,
 		ExeDir:  a.paths.ExeDir,
