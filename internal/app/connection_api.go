@@ -124,7 +124,7 @@ func (a *ConnectionAPI) OpenLogFolder() error {
 }
 
 func (a *ConnectionAPI) GetMemoryUsage() sysmem.MemoryUsage {
-	return sysmem.SampleProcessTreeMemory()
+	return sysmem.SampleProcessTreeMemory(a.paths.DataDir)
 }
 
 func (a *ConnectionAPI) SetDirtyEditorCount(n int) {

@@ -11,7 +11,7 @@ import (
 )
 
 // SampleProcessTreeMemory measures RSS memory for the current process and any child processes via /proc.
-func SampleProcessTreeMemory() MemoryUsage {
+func SampleProcessTreeMemory(_ ...string) MemoryUsage {
 	rootPID := uint32(os.Getpid())
 	parentOf, rssByPID := readProcTable()
 	tree := CollectProcessTree(rootPID, parentOf)
