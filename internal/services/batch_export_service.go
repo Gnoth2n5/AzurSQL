@@ -37,6 +37,7 @@ type BatchExportItemResult struct {
 	RowCount  int      `json:"rowCount"`
 	ElapsedMs int64    `json:"elapsedMs"`
 	Error     string   `json:"error,omitempty"`
+	SQL       string   `json:"sql,omitempty"`
 	Files     []string `json:"files,omitempty"`
 }
 
@@ -189,6 +190,9 @@ func writeSummaryText(path string, res BatchExportResult) error {
 			fmt.Fprintf(&b, " | ERR: %s", it.Error)
 		}
 		b.WriteByte('\n')
+		if it.Status == "error" && it.SQL != "" {
+			fmt.Fprintf(&b, "    SQL: %s\n", sqlCommentSafe(it.SQL))
+		}
 	}
 	return os.WriteFile(path, []byte(b.String()), 0o644)
 }
@@ -329,6 +333,7 @@ func (q *QueryService) ExecuteBatchExport(ctx context.Context, req BatchExportRe
 			Index:     i + 1,
 			Name:      sheetName,
 			TableName: sqlTableName,
+			SQL:       strings.TrimSpace(st.Text),
 		}
 		q.emitter.Emit("batch-export:progress", BatchExportProgressEvent{
 			TabID:   req.TabID,

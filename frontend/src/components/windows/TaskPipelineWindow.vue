@@ -521,6 +521,26 @@ function handleParamKindChange(idx: number, raw: string) {
 function priorStepsForCondition(idx: number): PipelineStep[] {
   return st.value.draft.steps.slice(0, Math.max(0, idx))
 }
+
+const expandedBatchSql = ref<Record<string, boolean>>({})
+
+function batchSqlKey(stepId: string, idx: number): string {
+  return `${stepId}:${idx}`
+}
+
+function toggleBatchItemSql(stepId: string, idx: number) {
+  const k = batchSqlKey(stepId, idx)
+  expandedBatchSql.value[k] = !expandedBatchSql.value[k]
+}
+
+async function copyBuiltSql(sql: string) {
+  try {
+    await navigator.clipboard.writeText(sql)
+    toast.success('Copied built SQL')
+  } catch (e) {
+    toast.error('Copy failed: ' + (e instanceof Error ? e.message : String(e)))
+  }
+}
 </script>
 
 <template>
@@ -879,33 +899,58 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                             <th>Rows</th>
                             <th>Time</th>
                             <th>Details / Error</th>
+                            <th style="width: 52px;">SQL</th>
                           </tr>
                         </thead>
                         <tbody>
-                          <tr v-for="it in rtOf(step.id)!.batchResult!.items" :key="it.index">
-                            <td class="col-num mono">{{ it.index }}</td>
-                            <td class="mono">{{ it.name }}</td>
-                            <td class="mono">{{ it.tableName }}</td>
-                            <td>
-                              <span class="be-badge mono" :class="'be-st-' + it.status">{{ it.status.toUpperCase() }}</span>
-                            </td>
-                            <td class="mono">{{ it.rowCount }}</td>
-                            <td class="mono">{{ it.elapsedMs }}ms</td>
-                            <td class="mono">
-                              <span v-if="it.error" class="be-err">{{ it.error }}</span>
-                              <template v-else-if="step.batchFileMode === 'per_query' && it.files?.length">
+                          <template v-for="it in rtOf(step.id)!.batchResult!.items" :key="it.index">
+                            <tr>
+                              <td class="col-num mono">{{ it.index }}</td>
+                              <td class="mono">{{ it.name }}</td>
+                              <td class="mono">{{ it.tableName }}</td>
+                              <td>
+                                <span class="be-badge mono" :class="'be-st-' + it.status">{{ it.status.toUpperCase() }}</span>
+                              </td>
+                              <td class="mono">{{ it.rowCount }}</td>
+                              <td class="mono">{{ it.elapsedMs }}ms</td>
+                              <td class="mono">
+                                <span v-if="it.error" class="be-err">{{ it.error }}</span>
+                                <template v-else-if="step.batchFileMode === 'per_query' && it.files?.length">
+                                  <button
+                                    v-for="qf in it.files"
+                                    :key="qf"
+                                    class="link-btn mono be-qf-link"
+                                    @click="openExportedFile(qf)"
+                                  >
+                                    {{ baseFileName(qf) }}
+                                  </button>
+                                </template>
+                                <span v-else class="muted-txt">—</span>
+                              </td>
+                              <td>
                                 <button
-                                  v-for="qf in it.files"
-                                  :key="qf"
-                                  class="link-btn mono be-qf-link"
-                                  @click="openExportedFile(qf)"
+                                  v-if="it.sql"
+                                  type="button"
+                                  class="be-sql-btn mono"
+                                  :class="{ active: expandedBatchSql[batchSqlKey(step.id, it.index)] }"
+                                  title="Toggle built SQL"
+                                  @click="toggleBatchItemSql(step.id, it.index)"
                                 >
-                                  {{ baseFileName(qf) }}
+                                  SQL
                                 </button>
-                              </template>
-                              <span v-else class="muted-txt">—</span>
-                            </td>
-                          </tr>
+                                <span v-else class="muted-txt">—</span>
+                              </td>
+                            </tr>
+                            <tr v-if="it.sql && expandedBatchSql[batchSqlKey(step.id, it.index)]" class="be-sql-row">
+                              <td colspan="8">
+                                <div class="be-item-sql-head">
+                                  <span class="muted-txt">Built SQL — #{{ it.index }}</span>
+                                  <button type="button" class="sc-sql-copy-btn" @click="copyBuiltSql(it.sql!)">Copy</button>
+                                </div>
+                                <pre class="sc-sql-pre mono be-item-sql">{{ it.sql }}</pre>
+                              </td>
+                            </tr>
+                          </template>
                         </tbody>
                       </table>
                     </div>
@@ -917,7 +962,17 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                   <div class="sc-dml-box">
                     <div class="sc-dml-meta">
                       <span><strong>{{ rtOf(step.id)!.rowsAffected }}</strong> row(s) affected ({{ isDirtyTx ? 'uncommitted' : 'transaction closed' }})</span>
-                      <span class="mono muted-txt">{{ rtOf(step.id)!.elapsedMs }} ms</span>
+                      <div style="display: inline-flex; align-items: center; gap: 8px;">
+                        <span class="mono muted-txt">{{ rtOf(step.id)!.elapsedMs }} ms</span>
+                        <button
+                          v-if="rtOf(step.id)!.renderedSql"
+                          type="button"
+                          class="sc-sql-copy-btn"
+                          @click="copyBuiltSql(rtOf(step.id)!.renderedSql)"
+                        >
+                          Copy
+                        </button>
+                      </div>
                     </div>
                     <pre class="sc-sql-pre mono">{{ rtOf(step.id)!.renderedSql }}</pre>
                   </div>
@@ -1010,6 +1065,24 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
                     </div>
                   </div>
                 </template>
+
+                <details
+                  v-if="rtOf(step.id)?.renderedSql && step.type !== 'dml'"
+                  class="sc-sql-details"
+                  :open="st.lastMode === 'dry' || rtOf(step.id)?.status === 'error'"
+                >
+                  <summary class="sc-sql-summary">
+                    <span>Built SQL</span>
+                    <button
+                      type="button"
+                      class="sc-sql-copy-btn"
+                      @click.prevent.stop="copyBuiltSql(rtOf(step.id)!.renderedSql)"
+                    >
+                      Copy
+                    </button>
+                  </summary>
+                  <pre class="sc-sql-pre mono">{{ rtOf(step.id)!.renderedSql }}</pre>
+                </details>
               </div>
             </div>
           </div>
@@ -2152,4 +2225,63 @@ function priorStepsForCondition(idx: number): PipelineStep[] {
 .be-st-error { background: var(--env-prd-bg); color: var(--danger); }
 .be-st-cancelled { background: var(--env-qas-bg); color: var(--env-qas-fg); }
 .be-qf-link { margin-right: 8px; }
+.sc-sql-details {
+  border-top: 1px solid var(--border-color);
+  background: var(--bg-surface);
+}
+.sc-sql-summary {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-muted);
+  background: var(--bg-chrome);
+  cursor: pointer;
+  user-select: none;
+  list-style: none;
+}
+.sc-sql-summary::-webkit-details-marker { display: none; }
+.sc-sql-summary:hover { color: var(--text-primary); }
+.sc-sql-copy-btn,
+.be-sql-btn {
+  height: 20px;
+  padding: 0 7px;
+  font-size: 10px;
+  border-radius: 3px;
+  border: 1px solid var(--border-color);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  cursor: pointer;
+}
+.sc-sql-copy-btn:hover,
+.be-sql-btn:hover {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.be-sql-btn.active {
+  background: var(--accent-btn);
+  border-color: var(--accent-btn);
+  color: var(--accent-text);
+}
+.be-sql-row td {
+  padding: 6px 10px 8px;
+  background: var(--bg-chrome);
+}
+.be-item-sql-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+  font-size: 11px;
+}
+.be-item-sql {
+  max-height: 220px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
 </style>

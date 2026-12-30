@@ -698,6 +698,7 @@ export interface BatchExportItemResult {
   rowCount: number
   elapsedMs: number
   error?: string
+  sql?: string
   files?: string[]
 }
 
