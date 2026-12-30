@@ -674,51 +674,128 @@ void CALLBACK OnOwnerMoved(HWINEVENTHOOK, DWORD, HWND hwnd, LONG idObject, LONG,
     }
 }
 
-// ===== Injected Reader Style & Scroll Script =====
+// ===== Injected Reader Style, No-CSS DOM Stripper & Scroll Script =====
 std::wstring BuildDocumentScript() {
-    bool useOverride = g_readerCss || (g_theme != "ide" && !g_theme.empty()) || g_contrast < 0.99 || g_noImg || g_noCSS;
-    const char* bg = "";
-    const char* fg = "";
-    const char* lnk = "";
-    if (g_theme == "light")      { bg = "#fcfcfc"; fg = "#202020"; lnk = "#0b57d0"; }
-    else if (g_theme == "sepia") { bg = "#f6f0e0"; fg = "#3a2e21"; lnk = "#7c4d12"; }
-    else if (g_theme == "dark")  { bg = "#1c1f24"; fg = "#d6dae0"; lnk = "#7ab7ff"; }
-    else if (g_theme == "mono")  { bg = "#111214"; fg = "#c4c8cf"; lnk = "#93c5fd"; }
+    const char* bg = "#F0F2F5";
+    const char* fg = "#1E293B";
+    const char* lnk = "#11769C";
+    const char* box = "#FFFFFF";
+    if (g_theme == "light")      { bg = "#FCFCFC"; fg = "#202020"; lnk = "#0B57D0"; box = "#FFFFFF"; }
+    else if (g_theme == "sepia") { bg = "#F6F0E0"; fg = "#3A2E21"; lnk = "#7C4D12"; box = "#FBF7EC"; }
+    else if (g_theme == "dark")  { bg = "#1B2226"; fg = "#D4DCE2"; lnk = "#52B4D6"; box = "#232C31"; }
+    else if (g_theme == "mono")  { bg = "#111214"; fg = "#C4C8CF"; lnk = "#93C5FD"; box = "#1A1D21"; }
 
     std::string css;
-    if (g_noImg) {
-        css += "img, picture, video, svg.art, canvas { display: none !important; } ";
+    if (g_adBlock) {
+        css += "[id*=\"adsbox\"],[class*=\"adsbygoogle\"],ins.adsbygoogle,"
+               "iframe[src*=\"ads\"],iframe[src*=\"doubleclick\"],[id^=\"ad_\"],"
+               "[class*=\"popup-ad\"],.banner-ad,.ad-container"
+               "{display:none!important;visibility:hidden!important;height:0!important;} ";
     }
-    if (useOverride) {
-        if (bg[0]) {
-            css += "html, body { background: " + std::string(bg) + " !important; color: " + std::string(fg) + " !important; } ";
-            css += "a { color: " + std::string(lnk) + " !important; } ";
-        }
-        if (g_contrast < 0.99) {
-            char opBuf[32];
-            std::snprintf(opBuf, sizeof(opBuf), "%.2f", std::max(0.25, std::min(1.0, g_contrast)));
-            css += "body { opacity: " + std::string(opBuf) + " !important; } ";
-        }
-        if (g_readerCss) {
-            css += "body { max-width: 820px !important; margin: 0 auto !important; padding: 20px 26px !important; "
-                   "font-family: 'Segoe UI', system-ui, sans-serif !important; font-size: " + std::to_string(std::max(11, std::min(28, g_fontSize))) + "px !important; "
-                   "line-height: 1.72 !important; } "
-                   "p { margin: 0.7em 0 !important; } "
-                   "header, footer, nav, aside, .ad, [class*='banner'] { opacity: 0.35; }";
-        }
+    if (g_noImg) {
+        css += "img,picture,video,audio,figure,svg.banner,svg.art,canvas{display:none!important;} "
+               "*{background-image:none!important;} ";
+    }
+    if (g_noCSS) {
+        css += "body *{background-color:transparent!important;background-image:none!important;box-shadow:none!important;} ";
+    }
+    if (g_contrast < 0.99) {
+        char opBuf[32];
+        std::snprintf(opBuf, sizeof(opBuf), "%.2f", std::max(0.25, std::min(1.0, g_contrast)));
+        css += "html{opacity:" + std::string(opBuf) + "!important;} ";
+    }
+
+    bool applyTheme = g_readerCss || (!g_theme.empty() && g_theme != "ide");
+    if (applyTheme) {
+        css += "html,body{background:" + std::string(bg) + "!important;color:" + std::string(fg) + "!important;} "
+               "body *{color:" + std::string(fg) + "!important;background-color:transparent!important;"
+               "background-image:none!important;box-shadow:none!important;"
+               "border-color:rgba(128,128,128,0.22)!important;max-width:100%!important;} "
+               "a,a *{color:" + std::string(lnk) + "!important;text-decoration:none!important;} "
+               "a:hover{text-decoration:underline!important;} ";
+    }
+    if (g_readerCss) {
+        css += "html,body{font-family:'Segoe UI',Tahoma,Arial,sans-serif!important;"
+               "font-size:" + std::to_string(std::max(11, std::min(28, g_fontSize))) + "px!important;"
+               "line-height:1.72!important;margin:0 auto!important;padding:12px 18px!important;max-width:960px!important;} "
+               "p{margin:0.7em 0!important;} "
+               "pre,code,div.contentbox,#contentcontainer,.content{background:" + std::string(box) + "!important;"
+               "padding:8px 12px!important;border-radius:3px!important;} "
+               "header,footer,nav,aside,.footer,#footer,.share,.social,.cmt-ads{opacity:0.75;} ";
     }
 
     std::string js =
         "(function(){"
         "var CSS=" + JsonEsc(css) + ";"
+        "var NO_CSS=" + std::string(g_noCSS ? "true" : "false") + ";"
         "var id='__azur_mw_style';"
+        "function stripPageCSS(){"
+        "  var links=document.querySelectorAll('link[rel~=\"stylesheet\" i]');"
+        "  for(var i=0;i<links.length;i++){"
+        "    var l=links[i];"
+        "    var href=l.getAttribute('href')||'';"
+        "    if(href.indexOf('chrome-extension://')===0) continue;"
+        "    if(!l.disabled||l.getAttribute('data-azur-nocss')!=='1'){"
+        "      l.disabled=true; l.setAttribute('data-azur-nocss','1');"
+        "    }"
+        "  }"
+        "  var styles=document.querySelectorAll('style');"
+        "  for(var j=0;j<styles.length;j++){"
+        "    var s=styles[j];"
+        "    if(s.id===id||s.getAttribute('data-azur-keep')==='1') continue;"
+        "    if(!s.disabled||s.getAttribute('data-azur-nocss')!=='1'){"
+        "      s.disabled=true; s.setAttribute('data-azur-nocss','1');"
+        "    }"
+        "  }"
+        "  var inlines=document.querySelectorAll('[style]');"
+        "  for(var k=0;k<inlines.length;k++){"
+        "    var el=inlines[k];"
+        "    if(el.getAttribute('data-azur-orig-style')===null){"
+        "      el.setAttribute('data-azur-orig-style',el.getAttribute('style')||'');"
+        "    }"
+        "    el.removeAttribute('style');"
+        "  }"
+        "}"
+        "function restorePageCSS(){"
+        "  var dis=document.querySelectorAll('[data-azur-nocss=\"1\"]');"
+        "  for(var i=0;i<dis.length;i++){"
+        "    dis[i].disabled=false; dis[i].removeAttribute('data-azur-nocss');"
+        "  }"
+        "  var inl=document.querySelectorAll('[data-azur-orig-style]');"
+        "  for(var j=0;j<inl.length;j++){"
+        "    var orig=inl[j].getAttribute('data-azur-orig-style');"
+        "    if(orig) inl[j].setAttribute('style',orig);"
+        "    inl[j].removeAttribute('data-azur-orig-style');"
+        "  }"
+        "}"
+        "function applyNoCSS(on){"
+        "  window.__azur_nocss_on=!!on;"
+        "  if(on){"
+        "    stripPageCSS();"
+        "    if(!window.__azur_nocss_obs && typeof MutationObserver!=='undefined' && document.documentElement){"
+        "      var busy=false;"
+        "      window.__azur_nocss_obs=new MutationObserver(function(){"
+        "        if(!window.__azur_nocss_on||busy) return;"
+        "        busy=true;"
+        "        setTimeout(function(){ busy=false; if(window.__azur_nocss_on) stripPageCSS(); }, 60);"
+        "      });"
+        "      window.__azur_nocss_obs.observe(document.documentElement,{childList:true,subtree:true,attributes:true,attributeFilter:['style']});"
+        "    }"
+        "  }else{"
+        "    if(window.__azur_nocss_obs){ window.__azur_nocss_obs.disconnect(); window.__azur_nocss_obs=null; }"
+        "    restorePageCSS();"
+        "  }"
+        "}"
         "function apply(){"
+        "  applyNoCSS(NO_CSS);"
         "  var el=document.getElementById(id);"
         "  if(!CSS){ if(el) el.remove(); return; }"
         "  if(!el){ el=document.createElement('style'); el.id=id; (document.head||document.documentElement).appendChild(el); }"
         "  el.textContent=CSS;"
         "}"
-        "if(document.documentElement) apply(); else document.addEventListener('DOMContentLoaded', apply, {once:true});"
+        "if(document.documentElement) apply();"
+        "if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', apply, {once:true});"
+        "if(document.readyState!=='complete') window.addEventListener('load', apply, {once:true});"
         "if(!window.__azur_scroll_wired){"
         "  window.__azur_scroll_wired=true;"
         "  var st=null;"
@@ -1045,6 +1122,8 @@ void WireWebViewEvents() {
                     block = true;
                 } else if (g_noCSS && ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_STYLESHEET) {
                     emptyCss = true;
+                } else if (g_noCSS && ctx == COREWEBVIEW2_WEB_RESOURCE_CONTEXT_FONT) {
+                    block = true;
                 } else if (g_adBlock) {
                     ICoreWebView2WebResourceRequest* req = nullptr;
                     if (SUCCEEDED(args->get_Request(&req)) && req) {
@@ -1297,6 +1376,7 @@ void HandleCommand(const std::string& line) {
     } else if (cmd == "set-style") {
         if (auto* v = j.get("noImg")) g_noImg = v->asBool(g_noImg);
         if (auto* v = j.get("noCSS")) g_noCSS = v->asBool(g_noCSS);
+        if (auto* v = j.get("adBlock")) g_adBlock = v->asBool(g_adBlock);
         if (auto* v = j.get("readerCss")) g_readerCss = v->asBool(g_readerCss);
         if (auto* v = j.get("theme")) g_theme = v->asStr("ide");
         if (auto* v = j.get("fontSize")) g_fontSize = v->asInt(14);

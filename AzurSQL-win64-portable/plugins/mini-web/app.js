@@ -246,6 +246,7 @@
       cmd: 'set-style',
       noImg: !!state.noImg,
       noCSS: !!state.noCSS,
+      adBlock: !!state.adBlock,
       readerCss: !!state.readerCss,
       theme: state.theme,
       fontSize: state.fontSize,
@@ -491,13 +492,27 @@
     state.noImg = !state.noImg;
     renderToolbarState();
     saveState();
-    syncOpts().then(pushStyleToPage);
+    syncOpts().then(function () {
+      if (!state.noImg && state.currentUrl && nativeAvailable) {
+        setLoading(true);
+        sendNativeCmd({ cmd: 'reload' }).catch(function () { setLoading(false); });
+      } else {
+        pushStyleToPage();
+      }
+    });
   });
   btnNoCSS.addEventListener('click', function () {
     state.noCSS = !state.noCSS;
     renderToolbarState();
     saveState();
-    syncOpts().then(pushStyleToPage);
+    syncOpts().then(function () {
+      if (!state.noCSS && state.currentUrl && nativeAvailable) {
+        setLoading(true);
+        sendNativeCmd({ cmd: 'reload' }).catch(function () { setLoading(false); });
+      } else {
+        pushStyleToPage();
+      }
+    });
   });
   btnAdBlock.addEventListener('click', function () {
     state.adBlock = !state.adBlock;
