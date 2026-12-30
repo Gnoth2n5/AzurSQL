@@ -62,6 +62,7 @@ type MetadataService struct {
 	mu           sync.RWMutex
 	objects      map[string][]SchemaObjectHint  // profileKey -> objects
 	ownerObjects map[string][]SchemaObjectHint  // profileKey:OWNER -> objects
+	dbLinks      map[string][]SchemaObjectHint  // profileKey -> database links
 	updated      map[string]string              // profileKey -> RFC3339 timestamp
 	columns      map[string][]ColumnHint        // profileKey:OWNER.TABLE -> cols
 	members      map[string][]PackageMemberHint // profileKey:OWNER.PKG -> members
@@ -74,6 +75,7 @@ func NewMetadataService(sessions *oracle.SessionManager, repo *storage.MetadataR
 		repo:         repo,
 		objects:      make(map[string][]SchemaObjectHint),
 		ownerObjects: make(map[string][]SchemaObjectHint),
+		dbLinks:      make(map[string][]SchemaObjectHint),
 		updated:      make(map[string]string),
 		columns:      make(map[string][]ColumnHint),
 		members:      make(map[string][]PackageMemberHint),
@@ -108,6 +110,7 @@ const (
 	metadataObjectTypesSQL = "'TABLE', 'VIEW', 'MATERIALIZED VIEW', 'SYNONYM', 'PACKAGE', 'PROCEDURE', 'FUNCTION', 'SEQUENCE'"
 	metadataSystemOwnersSQL = "'PUBLIC','SYS','SYSTEM','XDB','MDSYS','CTXSYS','WMSYS','ORDSYS','ORDDATA','OUTLN','DBSNMP','AUDSYS','APPQOSSYS','OJVMSYS','GSMADMIN_INTERNAL','DBSFWUSER','REMOTE_SCHEDULER_AGENT','SYS$UMF','SYSBACKUP','SYSDG','SYSKM','SYSRAC','ANONYMOUS','APEX_PUBLIC_USER','FLOWS_FILES','DIP','ORACLE_OCM','ORDPLUGINS','SI_INFORMTN_SCHEMA','XS$NULL','LBACSYS','DVSYS','DVF','OLAPSYS'"
 	metadataObjectsCacheSuffix = ":objects2"
+	metadataDBLinksCacheSuffix = ":dblinks"
 )
 
 func normProfileKey(k string) string {
@@ -238,10 +241,13 @@ func (m *MetadataService) RefreshSchemaMetadata(ctx context.Context, tabID, prof
 		_ = allRows.Close()
 	}
 
+	links := m.loadDBLinksFromSession(ctx, sess)
+
 	now := time.Now().UTC().Format(time.RFC3339)
 
 	m.mu.Lock()
 	m.objects[pk] = items
+	m.dbLinks[pk] = links
 	m.updated[pk] = now
 	// Clear per-owner, per-table, and per-package subcaches for this profile so refreshed schema takes effect.
 	subPrefix := pk + ":"
@@ -271,6 +277,13 @@ func (m *MetadataService) RefreshSchemaMetadata(ctx context.Context, tabID, prof
 		if raw, merr := json.Marshal(metadataObjectCachePayload{Objects: items, UpdatedAt: now}); merr == nil {
 			_ = m.repo.Put(pk+metadataObjectsCacheSuffix, string(raw))
 		}
+		if len(links) > 0 {
+			if raw, merr := json.Marshal(links); merr == nil {
+				_ = m.repo.Put(pk+metadataDBLinksCacheSuffix, string(raw))
+			}
+		} else {
+			_ = m.repo.Delete(pk + metadataDBLinksCacheSuffix)
+		}
 	}
 
 	return SchemaCatalogSummary{
@@ -278,6 +291,85 @@ func (m *MetadataService) RefreshSchemaMetadata(ctx context.Context, tabID, prof
 		ObjectCount: len(items),
 		UpdatedAt:   now,
 	}, nil
+}
+
+func (m *MetadataService) loadDBLinksFromSession(ctx context.Context, sess oracle.RawSession) []SchemaObjectHint {
+	links := make([]SchemaObjectHint, 0, 16)
+	seen := make(map[string]bool, 16)
+	addRows := func(rows *sql.Rows) {
+		if rows == nil {
+			return
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var owner, name string
+			if err := rows.Scan(&owner, &name); err != nil {
+				break
+			}
+			owner = strings.TrimSpace(owner)
+			name = strings.TrimSpace(name)
+			if name == "" {
+				continue
+			}
+			key := strings.ToUpper(name)
+			if !seen[key] {
+				seen[key] = true
+				links = append(links, SchemaObjectHint{Owner: owner, Name: name, Type: "DATABASE LINK"})
+			}
+		}
+	}
+
+	if userRows, err := sess.QueryContext(ctx, `SELECT USER AS owner, db_link FROM user_db_links ORDER BY db_link ASC`); err == nil {
+		addRows(userRows)
+	}
+	if allRows, err := m.queryWithDBAFallback(ctx, sess,
+		`SELECT owner, db_link FROM dba_db_links ORDER BY owner ASC, db_link ASC`,
+		`SELECT owner, db_link FROM all_db_links ORDER BY owner ASC, db_link ASC`,
+	); err == nil {
+		addRows(allRows)
+	}
+	return links
+}
+
+func (m *MetadataService) getDBLinks(ctx context.Context, tabID, pk string) ([]SchemaObjectHint, error) {
+	m.mu.RLock()
+	if cached, ok := m.dbLinks[pk]; ok {
+		m.mu.RUnlock()
+		return cached, nil
+	}
+	m.mu.RUnlock()
+
+	if m.repo != nil {
+		if raw, _, found, err := m.repo.Get(pk + metadataDBLinksCacheSuffix); err == nil && found {
+			var cached []SchemaObjectHint
+			if json.Unmarshal([]byte(raw), &cached) == nil {
+				m.mu.Lock()
+				m.dbLinks[pk] = cached
+				m.mu.Unlock()
+				return cached, nil
+			}
+		}
+	}
+
+	if tabID == "" {
+		return nil, nil
+	}
+	sess, err := m.sessions.GetSession(tabID)
+	if err != nil {
+		return nil, err
+	}
+
+	links := m.loadDBLinksFromSession(ctx, sess)
+	m.mu.Lock()
+	m.dbLinks[pk] = links
+	m.mu.Unlock()
+
+	if len(links) > 0 && m.repo != nil {
+		if raw, merr := json.Marshal(links); merr == nil {
+			_ = m.repo.Put(pk+metadataDBLinksCacheSuffix, string(raw))
+		}
+	}
+	return links, nil
 }
 
 func (m *MetadataService) getOwnerObjects(ctx context.Context, tabID, pk, owner string) ([]SchemaObjectHint, error) {
@@ -413,6 +505,16 @@ func (m *MetadataService) GetSchemaObjects(ctx context.Context, tabID, profileKe
 	}
 	filt := strings.ToUpper(strings.TrimSpace(prefix))
 
+	// DB link lookup (e.g. "@" or "@WVN_PRD.W") must run before owner-dot lookup so dotted links resolve cleanly.
+	if strings.HasPrefix(filt, "@") {
+		sub := strings.TrimSpace(filt[1:])
+		links, err := m.getDBLinks(ctx, tabID, pk)
+		if err != nil {
+			return nil, err
+		}
+		return filterSchemaObjectsPrefixFirst(links, sub, limit, false), nil
+	}
+
 	// Owner-qualified lookup (e.g. "TIBCOEAI." or "TIBCOEAI.ERP") loads that schema's objects on-demand.
 	if dotIdx := strings.IndexByte(filt, '.'); dotIdx > 0 {
 		own := strings.TrimSpace(filt[:dotIdx])
@@ -502,12 +604,20 @@ func (m *MetadataService) GetTableColumns(ctx context.Context, tabID, profileKey
 	}
 	pk := normProfileKey(profileKey)
 	own := strings.ToUpper(strings.TrimSpace(owner))
-	tbl := strings.ToUpper(strings.TrimSpace(tableName))
+	rawTbl := strings.ToUpper(strings.TrimSpace(tableName))
+	if rawTbl == "" {
+		return nil, nil
+	}
+	tbl, dbLink := rawTbl, ""
+	if atIdx := strings.IndexByte(rawTbl, '@'); atIdx > 0 {
+		tbl = strings.TrimSpace(rawTbl[:atIdx])
+		dbLink = strings.TrimSpace(rawTbl[atIdx+1:])
+	}
 	if tbl == "" {
 		return nil, nil
 	}
 
-	cacheKey := fmt.Sprintf("%s:%s.%s", pk, own, tbl)
+	cacheKey := fmt.Sprintf("%s:%s.%s", pk, own, rawTbl)
 	m.mu.RLock()
 	if cols, ok := m.columns[cacheKey]; ok {
 		m.mu.RUnlock()
@@ -532,15 +642,15 @@ func (m *MetadataService) GetTableColumns(ctx context.Context, tabID, profileKey
 		return nil, err
 	}
 
-	cols, err := m.queryTableColumnsForAssist(ctx, sess, own, tbl, "")
+	cols, err := m.queryTableColumnsForAssist(ctx, sess, own, tbl, dbLink)
 	if err != nil {
-		applog.Error("META", "GetTableColumns(%s.%s) failed: %v", own, tbl, err)
+		applog.Error("META", "GetTableColumns(%s.%s) failed: %v", own, rawTbl, err)
 		m.sessions.HandleError(tabID, err)
 		return nil, err
 	}
 
-	// If not found in CURRENT_SCHEMA when unqualified, try USER explicitly.
-	if len(cols) == 0 && own == "" {
+	// If not found in CURRENT_SCHEMA when unqualified (local tables only), try USER explicitly.
+	if len(cols) == 0 && dbLink == "" && own == "" {
 		if curUser, uErr := queryCurrentUser(ctx, sess); uErr == nil && curUser != "" {
 			if cUser, eUser := m.queryTableColumnsForAssist(ctx, sess, curUser, tbl, ""); eUser == nil && len(cUser) > 0 {
 				cols = cUser
@@ -548,8 +658,8 @@ func (m *MetadataService) GetTableColumns(ctx context.Context, tabID, profileKey
 		}
 	}
 
-	// Resolve synonyms (both unqualified and owner-qualified, up to 3 hops, including DB links).
-	if len(cols) == 0 {
+	// Resolve local synonyms (both unqualified and owner-qualified, up to 3 hops, including DB links).
+	if len(cols) == 0 && dbLink == "" {
 		curOwner, curTable := own, tbl
 		for hop := 0; hop < 3; hop++ {
 			synOwner, synTable, synDBLink := m.resolveSynonymTarget(ctx, sess, curOwner, curTable)

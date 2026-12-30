@@ -114,17 +114,32 @@ function extractCurrentStatement(fullText: string, cursorOffset: number): { text
   }
 }
 
+function splitTargetIdent(rawTargetStr: string): { owner: string; baseTable: string; table: string } | null {
+  const clean = rawTargetStr.replace(/"/g, '').trim().toUpperCase()
+  if (!clean) return null
+  const atIdx = clean.indexOf('@')
+  const left = atIdx >= 0 ? clean.slice(0, atIdx).trim() : clean
+  const link = atIdx >= 0 ? clean.slice(atIdx + 1).trim() : ''
+  const parts = left.split('.')
+  const owner = parts.length === 2 ? parts[0] : ''
+  const baseTable = parts.length === 2 ? parts[1] : parts[0]
+  if (!baseTable || SQL_CLAUSE_STOPWORDS.has(baseTable)) return null
+  return {
+    owner,
+    baseTable,
+    table: link ? `${baseTable}@${link}` : baseTable
+  }
+}
+
 function extractAliasTableMap(stmtText: string, cursorInStmt: number): Record<string, { owner: string; table: string }> {
   const map: Record<string, { owner: string; table: string }> = {}
   const definedBeforeCursor = new Set<string>()
   const masked = maskCommentsAndStrings(stmtText)
 
   const recordBinding = (rawTargetStr: string, rawAliasStr: string | undefined, matchOffset: number) => {
-    const rawTarget = rawTargetStr.replace(/"/g, '').toUpperCase()
-    const parts = rawTarget.split('.')
-    const owner = parts.length === 2 ? parts[0] : ''
-    const table = parts.length === 2 ? parts[1] : parts[0]
-    if (!table || SQL_CLAUSE_STOPWORDS.has(table)) return
+    const parsed = splitTargetIdent(rawTargetStr)
+    if (!parsed) return
+    const { owner, baseTable, table } = parsed
 
     const assign = (key: string) => {
       if (!key) return
@@ -136,7 +151,7 @@ function extractAliasTableMap(stmtText: string, cursorInStmt: number): Record<st
       }
     }
 
-    assign(table)
+    assign(baseTable)
     if (rawAliasStr) {
       const alias = rawAliasStr.replace(/"/g, '').toUpperCase()
       if (alias && !SQL_CLAUSE_STOPWORDS.has(alias)) {
@@ -146,9 +161,9 @@ function extractAliasTableMap(stmtText: string, cursorInStmt: number): Record<st
   }
 
   const clauseRe =
-    /\b(FROM|JOIN|UPDATE|INTO)\s+([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?)(?:\s+(?:AS\s+)?([a-zA-Z0-9_$#"]+))?/gi
+    /\b(FROM|JOIN|UPDATE|INTO)\s+([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?(?:@[a-zA-Z0-9_$#."]+)?)(?:\s+(?:AS\s+)?([a-zA-Z0-9_$#"]+))?/gi
   const commaRe =
-    /^\s*,\s*([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?)(?:\s+(?:AS\s+)?([a-zA-Z0-9_$#"]+))?/i
+    /^\s*,\s*([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?(?:@[a-zA-Z0-9_$#."]+)?)(?:\s+(?:AS\s+)?([a-zA-Z0-9_$#"]+))?/i
 
   let m: RegExpExecArray | null
   while ((m = clauseRe.exec(masked)) !== null) {
@@ -233,30 +248,38 @@ export function resolveTablesAtCursor(
     }
   }
 
-  // Priority 2: Cursor directly on an identifier/table token (FROM tbl|, FROM owner.tb|l, SELECT a|.col)
-  const identCharRe = /[a-zA-Z0-9_$#".]/
+  // Priority 2: Cursor directly on an identifier/table token (FROM tbl|, FROM owner.tb|l, FROM tbl@dblink, SELECT a|.col)
+  const identCharRe = /[a-zA-Z0-9_$#".@]/
   let start = cursorInStmt
   let end = cursorInStmt
   while (start > 0 && identCharRe.test(stmtText[start - 1])) start--
   while (end < stmtText.length && identCharRe.test(stmtText[end])) end++
   const token = stmtText.slice(start, end)
   if (token) {
-    const parts = token.split('.').map(cleanIdent)
-    if (parts.length === 2 && parts[0] && parts[1]) {
-      if (aliasMap[parts[0]]) {
-        pushUnique(aliasMap[parts[0]].owner, aliasMap[parts[0]].table)
-      } else if (!SQL_CLAUSE_STOPWORDS.has(parts[0]) && !SQL_CLAUSE_STOPWORDS.has(parts[1])) {
-        pushUnique(parts[0], parts[1])
+    if (token.includes('@')) {
+      const parsed = splitTargetIdent(token)
+      if (parsed) {
+        pushUnique(parsed.owner, parsed.table)
+        if (out.length > 0) return out
       }
-      if (out.length > 0) return out
-    } else if (parts.length === 1 && parts[0]) {
-      const w = parts[0]
-      if (aliasMap[w]) {
-        pushUnique(aliasMap[w].owner, aliasMap[w].table)
-      } else if (isTableContextBefore(stmtText, start)) {
-        pushUnique('', w)
+    } else {
+      const parts = token.split('.').map(cleanIdent)
+      if (parts.length === 2 && parts[0] && parts[1]) {
+        if (aliasMap[parts[0]]) {
+          pushUnique(aliasMap[parts[0]].owner, aliasMap[parts[0]].table)
+        } else if (!SQL_CLAUSE_STOPWORDS.has(parts[0]) && !SQL_CLAUSE_STOPWORDS.has(parts[1])) {
+          pushUnique(parts[0], parts[1])
+        }
+        if (out.length > 0) return out
+      } else if (parts.length === 1 && parts[0]) {
+        const w = parts[0]
+        if (aliasMap[w]) {
+          pushUnique(aliasMap[w].owner, aliasMap[w].table)
+        } else if (isTableContextBefore(stmtText, start)) {
+          pushUnique('', w)
+        }
+        if (out.length > 0) return out
       }
-      if (out.length > 0) return out
     }
   }
 
@@ -287,6 +310,8 @@ function mapObjectCompletionKind(type: string): monaco.languages.CompletionItemK
       return monaco.languages.CompletionItemKind.Function
     case 'SEQUENCE':
       return monaco.languages.CompletionItemKind.Constant
+    case 'DATABASE LINK':
+      return monaco.languages.CompletionItemKind.Reference
     default:
       return monaco.languages.CompletionItemKind.Class
   }
@@ -318,12 +343,9 @@ async function loadOwnerSuggestions(
 }
 
 function parseOwnerTable(rawTarget: string): { owner: string; table: string } | null {
-  const clean = rawTarget.replace(/"/g, '').toUpperCase()
-  const parts = clean.split('.')
-  const owner = parts.length === 2 ? parts[0] : ''
-  const table = parts.length === 2 ? parts[1] : parts[0]
-  if (!table || SQL_CLAUSE_STOPWORDS.has(table)) return null
-  return { owner, table }
+  const parsed = splitTargetIdent(rawTarget)
+  if (!parsed) return null
+  return { owner: parsed.owner, table: parsed.table }
 }
 
 function detectDmlColumnContext(
@@ -332,8 +354,8 @@ function detectDmlColumnContext(
 ): { kind: 'insert' | 'update'; owner: string; table: string; usedCols?: Set<string> } | null {
   const maskedBefore = maskCommentsAndStrings(stmtText.slice(0, cursorInStmt))
 
-  // 1. INSERT [/*+ hint */] INTO [owner.]table (col1, |
-  const insertRe = /\bINTO\s+([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?)\s*\(/gi
+  // 1. INSERT [/*+ hint */] INTO [owner.]table[@dblink] (col1, |
+  const insertRe = /\bINTO\s+([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?(?:@[a-zA-Z0-9_$#."]+)?)\s*\(/gi
   let lastInsert: RegExpExecArray | null = null
   let m: RegExpExecArray | null
   while ((m = insertRe.exec(maskedBefore)) !== null) {
@@ -363,9 +385,9 @@ function detectDmlColumnContext(
     }
   }
 
-  // 2. UPDATE [owner.]table [alias] SET col1 = ...
+  // 2. UPDATE [owner.]table[@dblink] [alias] SET col1 = ...
   const updateRe =
-    /\bUPDATE\s+([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?)(?:\s+(?:AS\s+)?([a-zA-Z0-9_$#"]+))?\s+SET\b/gi
+    /\bUPDATE\s+([a-zA-Z0-9_$#"]+(?:\.[a-zA-Z0-9_$#"]+)?(?:@[a-zA-Z0-9_$#."]+)?)(?:\s+(?:AS\s+)?([a-zA-Z0-9_$#"]+))?\s+SET\b/gi
   let lastUpdate: RegExpExecArray | null = null
   while ((m = updateRe.exec(maskedBefore)) !== null) {
     lastUpdate = m
@@ -395,7 +417,7 @@ export function ensureCodeAssistantRegistered() {
   providerRegistered = true
 
   monaco.languages.registerCompletionItemProvider('plsql', {
-    triggerCharacters: ['.', '('],
+    triggerCharacters: ['.', '(', '@'],
     async provideCompletionItems(model, position, context) {
       const word = model.getWordUntilPosition(position)
       const range: monaco.IRange = {
@@ -430,6 +452,42 @@ export function ensureCodeAssistantRegistered() {
         const { text: stmtText, cursorInStmt } = getStmtCtx()
         const dml = detectDmlColumnContext(stmtText, cursorInStmt)
         if (!dml || dml.kind !== 'insert') {
+          return { suggestions: [] }
+        }
+      }
+
+      // 0. DB Link completion: <object>@<prefix> (must run before dot-completion for dotted links like LINK.WORLD)
+      const dbLinkMatch = /[a-zA-Z0-9_$#"]+@([a-zA-Z0-9_$#."]*)$/i.exec(linePrefix)
+      if (dbLinkMatch) {
+        if (!activeCtx.connected || !activeCtx.tabId || !isWailsRuntime()) {
+          return { suggestions: [] }
+        }
+        const typedLink = dbLinkMatch[1] || ''
+        const linkRange: monaco.IRange = {
+          startLineNumber: position.lineNumber,
+          endLineNumber: position.lineNumber,
+          startColumn: position.column - typedLink.length,
+          endColumn: position.column
+        }
+        try {
+          const objs = await azurApi.getSchemaObjects(
+            activeCtx.tabId,
+            activeCtx.profileKey,
+            '@' + typedLink.replace(/"/g, ''),
+            100
+          )
+          return {
+            suggestions: objs.map((o, idx) => ({
+              label: o.name,
+              kind: monaco.languages.CompletionItemKind.Reference,
+              detail: `${o.owner} (DATABASE LINK)`,
+              insertText: applyInsertCase(o.name),
+              filterText: o.name,
+              sortText: `${o.owner === 'PUBLIC' ? '1_' : '0_'}${String(idx).padStart(4, '0')}_${o.name}`,
+              range: linkRange
+            }))
+          }
+        } catch {
           return { suggestions: [] }
         }
       }
